@@ -9,4 +9,5 @@ const { supabasePublishableKey, supabaseUrl } = getPublicSupabaseConfig();
 export const supabase = createBrowserClient(
   supabaseUrl,
   supabasePublishableKey,
+  { auth: { experimental: { passkey: true } } },
 );

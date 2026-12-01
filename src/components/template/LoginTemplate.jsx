@@ -2,9 +2,10 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { RiArrowLeftLine } from 'react-icons/ri';
+import { RiArrowLeftLine, RiFingerprintLine } from 'react-icons/ri';
 import styled, { keyframes, css } from 'styled-components';
 import { Btnsave } from "../moleculas/Btnsave";
+import { BtnNormal } from "../moleculas/BtnNormal";
 import { InputText2 } from "../organismos/formularios/InputText2";
 import { Title } from "../atomos/Title";
 import { BrandLogo } from "../atomos/BrandLogo.jsx";
@@ -18,16 +19,21 @@ import {
 } from "../../lib/navigation/routes.js";
 import { notify } from "../../lib/notifications/notify.js";
 import PasswordRecoveryRequest from "../organismos/auth/PasswordRecoveryRequest.jsx";
+import { getPasskeyErrorMessage, supportsPasskeys, usePasskeyOrigin } from "../../lib/auth/passkeys.js";
 
 const GoogleIcon = v.iconogoogle;
 const showLoginError = (message) => notify.error(message, { duration: 6000 });
 
-const getLoginErrorMessage = (error) => {
+const getLoginErrorMessage = (error, usingPasskey) => {
     const code = error?.code;
     const message = String(error?.message || '').toLowerCase();
 
     if (code === 'PROFILE_UNAVAILABLE') return 'No fue posible validar tu acceso. Inténtalo nuevamente.';
     if (code === 'UNAUTHORIZED_ROLE') return 'No tienes permisos de acceso.';
+    if (code === 'ACCOUNT_SUSPENDED') return 'Esta cuenta se encuentra bloqueada temporalmente.';
+    if (usingPasskey) {
+        return getPasskeyErrorMessage(error, 'No se completó el acceso con llave. Puedes usar tu contraseña o Google.');
+    }
     if (message.includes('invalid login credentials')) return 'Correo o contraseña incorrectos.';
     if (message.includes('email not confirmed')) return 'Confirma tu correo antes de iniciar sesión.';
     if (message.includes('too many requests') || message.includes('rate limit')) {
@@ -52,13 +58,16 @@ const getOAuthErrorMessage = (errorCode, errorDescription) => {
 };
 
 export function LoginTemplate({ initialRecovery = false }) {
-    const { loginWithEmail, loginGoogle, authLoadingAction } = useAuthStore();
+    const { loginWithEmail, loginWithPasskey, loginGoogle, authLoadingAction } = useAuthStore();
+    const canUsePasskeys = usePasskeyOrigin() && supportsPasskeys();
     const emailRef = useRef(null);
     const passRef = useRef(null);
     const authActionInFlight = useRef(false);
     const [returnPath, setReturnPath] = useState(ROUTES.DASHBOARD);
     const [recoveringPassword, setRecoveringPassword] = useState(initialRecovery);
     const [recoveryEmail, setRecoveryEmail] = useState("");
+    const [usingPasskey, setUsingPasskey] = useState(false);
+    const [passkeyError, setPasskeyError] = useState("");
 
     useEffect(() => {
         if (!recoveringPassword) emailRef.current?.focus();
@@ -105,6 +114,7 @@ export function LoginTemplate({ initialRecovery = false }) {
     const beginAuthAction = () => {
         if (authActionInFlight.current || authLoadingAction) return false;
         authActionInFlight.current = true;
+        setPasskeyError("");
         return true;
     };
 
@@ -124,12 +134,23 @@ export function LoginTemplate({ initialRecovery = false }) {
             await loginWithEmail(email, password);
             window.location.replace(returnPath);
         } catch (err) {
-            if (err.code === 'ACCOUNT_SUSPENDED') {
-                showLoginError('Esta cuenta se encuentra bloqueada temporalmente.');
-                return;
-            }
             showLoginError(getLoginErrorMessage(err));
         } finally {
+            authActionInFlight.current = false;
+        }
+    };
+
+    const handlePasskeyLogin = async () => {
+        if (!beginAuthAction()) return;
+        setUsingPasskey(true);
+
+        try {
+            await loginWithPasskey();
+            window.location.replace(returnPath);
+        } catch (error) {
+            setPasskeyError(getLoginErrorMessage(error, true));
+        } finally {
+            setUsingPasskey(false);
             authActionInFlight.current = false;
         }
     };
@@ -213,7 +234,7 @@ export function LoginTemplate({ initialRecovery = false }) {
                     <div className="actions">
                         <Btnsave
                             tipo="primary"
-                            titulo={authLoadingAction ? "Cargando..." : "Ingresar"}
+                            titulo={authLoadingAction && !usingPasskey ? "Cargando..." : "Ingresar"}
                             bgcolor="#1CB0F6"
                             color="255, 255, 255"
                             width="100%"
@@ -226,14 +247,28 @@ export function LoginTemplate({ initialRecovery = false }) {
                     <span>o</span>
                 </Divider>
 
-                <GoogleWrap>
+                {canUsePasskeys && (
+                    <>
+                        <AlternativeWrap>
+                            <BtnNormal
+                                funcion={handlePasskeyLogin}
+                                titulo={usingPasskey ? "Esperando confirmación…" : "Usar llave de acceso"}
+                                icono={<RiFingerprintLine aria-hidden="true" />}
+                                disabled={authLoadingAction}
+                            />
+                        </AlternativeWrap>
+                        {passkeyError && <PasskeyError role="alert">{passkeyError}</PasskeyError>}
+                    </>
+                )}
+
+                <AlternativeWrap>
                     <Btnsave
                         funcion={handleGoogleLogin}
                         titulo="Continuar con Google"
                         icono={<GoogleIcon />}
                         disabled={authLoadingAction}
                     />
-                </GoogleWrap>
+                </AlternativeWrap>
 
                 <Footer style={{ marginTop: 16 }} />
             </Card>
@@ -460,7 +495,7 @@ const Divider = styled.div`
   }
 `;
 
-const GoogleWrap = styled.div`
+const AlternativeWrap = styled.div`
   display:flex;
   justify-content: center;
   margin-top: 6px;
@@ -480,4 +515,10 @@ const GoogleWrap = styled.div`
   }
 
   ${reducedMotion}
+`;
+
+const PasskeyError = styled.p`
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
 `;
