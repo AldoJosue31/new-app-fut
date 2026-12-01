@@ -18,9 +18,12 @@ import {
 } from "../../services/account";
 import { getDelegateLeagueNames } from "../../services/delegates";
 import { TournamentAutoRedirectPreference } from "../TournamentAutoRedirectPreference";
+import PasskeySettings from "../organismos/auth/PasskeySettings.jsx";
+import { usePasskeyOrigin } from "../../lib/auth/passkeys.js";
 
 export function ConfiguracionTemplate({ state, setState }) {
   const { user, profile, fetchProfile } = useAuthStore();
+  const passkeyOrigin = usePasskeyOrigin();
   const [nombre, setNombre] = useState("");
   const [leagueName, setLeagueName] = useState(null);
   const [loadingUpdate, setLoadingUpdate] = useState(false);
@@ -176,6 +179,13 @@ export function ConfiguracionTemplate({ state, setState }) {
               <h4>Preferencias</h4>
               <TournamentAutoRedirectPreference />
             </PreferencesSection>
+
+            {passkeyOrigin && user?.id && (
+              <>
+                <Divider />
+                <PasskeySettings key={user.id} />
+              </>
+            )}
 
             <Divider />
 

@@ -67,6 +67,72 @@ export const useAuthStore = create((set, get) => {
     }
   };
 
+  const login = async (signIn) => {
+    set({ authLoadingAction: true });
+
+    try {
+      const { data, error } = await signIn();
+      if (error) throw error;
+
+      const sessionUser = data?.user;
+      if (!sessionUser?.id) {
+        const invalidSessionError = new Error('No se recibió una sesión válida.');
+        invalidSessionError.code = 'INVALID_SESSION';
+        throw invalidSessionError;
+      }
+
+      const { data: profile, error: profileError } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', sessionUser.id)
+        .single();
+
+      if (profileError || !profile) {
+        if (!profileError || ["PGRST116", "PGRST123"].includes(profileError.code)) {
+          await discardUnauthorizedSession();
+        }
+        const profileUnavailableError = new Error('No fue posible validar tu acceso.');
+        profileUnavailableError.code = 'PROFILE_UNAVAILABLE';
+        throw profileUnavailableError;
+      }
+
+      const authorizedRoles = [ROLES.MANAGER, ROLES.DELEGATE, ROLES.ADMIN];
+      if (!authorizedRoles.includes(profile.role)) {
+        await discardUnauthorizedSession();
+        const unauthorizedRoleError = new Error('No tienes permisos de acceso.');
+        unauthorizedRoleError.code = 'UNAUTHORIZED_ROLE';
+        throw unauthorizedRoleError;
+      }
+
+      if ([ROLES.MANAGER, ROLES.DELEGATE].includes(profile.role) && profile.is_suspended) {
+        const { error: signOutError } = await supabase.auth.signOut({ scope: 'global' });
+        if (signOutError) await discardUnauthorizedSession();
+        else clearSessionState();
+
+        window.dispatchEvent(new CustomEvent('account-suspended-notice', {
+          detail: {
+            message: 'No puedes iniciar sesión porque esta cuenta se encuentra bloqueada temporalmente. Contacta al administrador para recuperar el acceso.',
+          },
+        }));
+
+        const suspendedError = new Error('Cuenta bloqueada temporalmente.');
+        suspendedError.code = 'ACCOUNT_SUSPENDED';
+        throw suspendedError;
+      }
+
+      set({
+        isLoading: false,
+        profile,
+        serverAuthReason: null,
+        serverAuthStatus: "authenticated",
+        user: sessionUser,
+      });
+      return data;
+    } finally {
+      set({ authLoadingAction: false });
+    }
+  };
+
   const actions = {
     requestPasswordRecovery: async (email) => {
       const normalizedEmail = normalizeRecoveryEmail(email);
@@ -121,71 +187,10 @@ export const useAuthStore = create((set, get) => {
       }
     },
 
-    loginWithEmail: async (email, password) => {
-      set({ authLoadingAction: true });
+    loginWithEmail: (email, password) =>
+      login(() => supabase.auth.signInWithPassword({ email, password })),
 
-      try {
-        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) throw error;
-
-        const sessionUser = data?.user;
-        if (!sessionUser?.id) {
-          const invalidSessionError = new Error('No se recibió una sesión válida.');
-          invalidSessionError.code = 'INVALID_SESSION';
-          throw invalidSessionError;
-        }
-
-        const { data: profile, error: profileError } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('id', sessionUser.id)
-          .single();
-
-        if (profileError || !profile) {
-          if (!profileError || ["PGRST116", "PGRST123"].includes(profileError.code)) {
-            await discardUnauthorizedSession();
-          }
-          const profileUnavailableError = new Error('No fue posible validar tu acceso.');
-          profileUnavailableError.code = 'PROFILE_UNAVAILABLE';
-          throw profileUnavailableError;
-        }
-
-        const authorizedRoles = [ROLES.MANAGER, ROLES.DELEGATE, ROLES.ADMIN];
-        if (!authorizedRoles.includes(profile.role)) {
-          await discardUnauthorizedSession();
-          const unauthorizedRoleError = new Error('No tienes permisos de acceso.');
-          unauthorizedRoleError.code = 'UNAUTHORIZED_ROLE';
-          throw unauthorizedRoleError;
-        }
-
-        if ([ROLES.MANAGER, ROLES.DELEGATE].includes(profile.role) && profile.is_suspended) {
-          const { error: signOutError } = await supabase.auth.signOut({ scope: 'global' });
-          if (signOutError) await discardUnauthorizedSession();
-          else clearSessionState();
-
-          window.dispatchEvent(new CustomEvent('account-suspended-notice', {
-            detail: {
-              message: 'No puedes iniciar sesión porque esta cuenta se encuentra bloqueada temporalmente. Contacta al administrador para recuperar el acceso.',
-            },
-          }));
-
-          const suspendedError = new Error('Cuenta bloqueada temporalmente.');
-          suspendedError.code = 'ACCOUNT_SUSPENDED';
-          throw suspendedError;
-        }
-
-        set({
-          isLoading: false,
-          profile,
-          serverAuthReason: null,
-          serverAuthStatus: "authenticated",
-          user: sessionUser,
-        });
-        return data;
-      } finally {
-        set({ authLoadingAction: false });
-      }
-    },
+    loginWithPasskey: () => login(() => supabase.auth.signInWithPasskey()),
 
     loginGoogle: async (returnPath = ROUTES.DASHBOARD) => {
       set({ authLoadingAction: true });
