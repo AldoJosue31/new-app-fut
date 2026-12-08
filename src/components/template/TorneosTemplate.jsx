@@ -113,7 +113,7 @@ const navigateWithBrowser = (href, { replace = false } = {}) => {
 
 export function TorneosTemplate({ 
   form, onChange, onSubmit, loading, divisionName, activeTournament,
-  allTeams, participatingIds, onInclude, onExclude, minPlayers,
+  allTeams, participatingIds, onApplyParticipants, minPlayers,
   isLoadingData, standings, reglas, setReglas, refreshStandings,
   onTournamentReset, state, setState, partidos,
   onResetSetupDraft,
@@ -391,7 +391,7 @@ export function TorneosTemplate({
                   form={form} onChange={onChange} onSubmit={onSubmit} loading={loading}
                   divisionName={divisionName} activeTournament={activeTournament}
                   allTeams={allTeams} participatingIds={participatingIds}
-                  onInclude={onInclude} onExclude={onExclude} minPlayers={minPlayers}
+                  onApplyParticipants={onApplyParticipants} minPlayers={minPlayers}
                   isLoading={isLoadingData} reglas={reglas} setReglas={setReglas}
                   onTournamentReset={onTournamentReset}
                   onGoToJornadas={() =>

@@ -62,8 +62,7 @@ export function Torneos({
         onChange={actions.handleChange}
         onSubmit={actions.handleSubmit}
         setReglas={actions.setReglas}
-        onInclude={actions.onInclude}
-        onExclude={actions.onExclude}
+        onApplyParticipants={actions.applyParticipants}
         refreshStandings={actions.refreshData}
         onTournamentReset={actions.refreshData}
         onResetSetupDraft={actions.resetDraftToLeagueRules}

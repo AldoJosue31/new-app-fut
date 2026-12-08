@@ -13,7 +13,7 @@ import { v } from "../../../../styles/variables";
 import { 
     RiFileList3Line, RiCoinLine, RiGitMergeLine, RiInformationLine, RiDeleteBinLine, RiArrowRightLine,
     RiFileWarningLine, RiBarChartGroupedLine, RiFlagLine, RiSettings3Line,
-    RiCalendarEventLine, RiFootballLine, RiTimeLine, RiUserStarFill, RiTeamLine, RiRefreshLine
+    RiCalendarEventLine, RiFootballLine, RiTimeLine, RiUserStarFill, RiRefreshLine
 } from "react-icons/ri";
 import { IoMdStopwatch } from "react-icons/io";
 
@@ -25,7 +25,7 @@ import { ConfirmModal } from "../../ConfirmModal";
 import { Tooltip } from "../../../atomos/Tooltip";
 import { DynamicTeamLogo } from "../../equipos/DynamicTeamLogo";
 import { TorneoDefinitionMode } from "../../../TorneoDefinitionMode";
-import { TorneoDashboard } from "./subcomponents/TorneoDashboard";
+import { TournamentTeamsPanel } from "./subcomponents/TournamentTeamsPanel";
 import {
   actualizarConfigTorneoService,
   bulkInsertMatchesService,
@@ -156,7 +156,7 @@ const getDivisionMoveKey = (movement, teamId) => `${movement}:${teamId}`;
 
 export function TorneoDefinicionTab({ 
     form, onChange, onSubmit, loading, divisionName, activeTournament, 
-    allTeams, participatingIds, onInclude, onExclude,
+    allTeams, participatingIds, onApplyParticipants,
     isLoading, reglas, setReglas, onTournamentReset, leagueData,
     onGoToJornadas,
     partidos = [], goleadores = [], standings = []
@@ -221,10 +221,6 @@ export function TorneoDefinicionTab({
 
   const participatingTeams = useMemo(
       () => allTeams?.filter(t => participatingIds.includes(t.id)) || [],
-      [allTeams, participatingIds]
-  );
-  const excludedTeams = useMemo(
-      () => allTeams?.filter(t => !participatingIds.includes(t.id)) || [],
       [allTeams, participatingIds]
   );
 
@@ -2091,15 +2087,13 @@ export function TorneoDefinicionTab({
                 </section>
 
                 <section className="setup-builder active-card">
-                    <div className="section-heading">
-                        <h3><RiTeamLine /> Equipos del Torneo</h3>
-                        <span className="status-pill">{participatingTeams.length >= 2 ? "Equipos listos" : "Faltan equipos"}</span>
-                    </div>
-                    <TorneoDashboard
-                        form={form} reglas={reglas} onEditConfig={() => setShowConfigModal(true)}
-                        participatingTeams={participatingTeams} excludedTeams={excludedTeams}
-                        onInclude={onInclude} onExclude={onExclude} isLoading={isLoading} minPlayers={form.minPlayersToRegister}
-                        showSummary={false}
+                    <TournamentTeamsPanel
+                        allTeams={allTeams}
+                        participatingIds={participatingIds}
+                        participatingTeams={participatingTeams}
+                        onApply={onApplyParticipants}
+                        maxTeams={form.maxTeams}
+                        minPlayers={form.minPlayersToRegister}
                     />
                 </section>
             </SetupTournamentPanel>
@@ -3688,6 +3682,7 @@ const SetupTournamentPanel = styled(ActiveTournamentPanel)`
         --panel-accent: ${({theme}) => theme.tournamentDashboard?.jornada?.accent || "#22d3ee"};
         --panel-accent-soft: ${({theme}) => theme.tournamentDashboard?.jornada?.accentSoft || "rgba(34, 211, 238, 0.16)"};
         grid-area: builder;
+        align-self: start;
         padding: 20px;
         overflow: visible;
     }
@@ -3816,25 +3811,6 @@ const SetupTournamentPanel = styled(ActiveTournamentPanel)`
     @keyframes stepFadeIn {
         from { opacity: 0; transform: translateY(6px); }
         to { opacity: 1; transform: translateY(0); }
-    }
-
-    .setup-builder .section-heading {
-        margin-bottom: 16px;
-    }
-
-    .setup-builder .summary-col,
-    .setup-builder .teams-col {
-        min-width: 0;
-    }
-
-    .setup-builder h4 {
-        color: ${({theme}) => theme.text};
-        opacity: 0.76;
-    }
-
-    .setup-builder .summary-col > div,
-    .setup-builder .teams-col > div {
-        border-color: var(--panel-border);
     }
 
     @media (max-width: 980px) {
