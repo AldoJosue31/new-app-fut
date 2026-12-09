@@ -1025,15 +1025,26 @@ export function TorneoDefinicionTab({
               color: row.color || v.colorPrincipal,
           }))
           .filter((team) => team.id != null);
-      const ascensos = orderedStandings.slice(0, ascensosCount).map((team) => {
-          return {
-              ...team,
-              movement: "Ascenso",
-              targetDivision: upperDivision,
-          };
-      });
+      const championId = tournamentFinalResults?.champion?.teamId ?? tournamentFinalResults?.champion?.id;
+      const champion = orderedStandings.find((team) => String(team.id) === String(championId));
+      const replacedThirdPlace = ascensosCount >= 3 && champion?.rank > 3
+          ? orderedStandings.find((team) => team.rank === 3)
+          : null;
+      const promotionOrder = replacedThirdPlace
+          ? orderedStandings
+              .filter((team) => team !== champion)
+              .map((team) => team === replacedThirdPlace
+                  ? { ...champion, replacedTeamName: team.name }
+                  : team)
+          : orderedStandings;
+      const ascensos = promotionOrder.slice(0, ascensosCount).map((team) => ({
+          ...team,
+          movement: "Ascenso",
+          targetDivision: upperDivision,
+      }));
       const descensos = orderedStandings
           .filter((team, index) => (index + 1) > (orderedStandings.length - descensosCount))
+          .filter((team) => !replacedThirdPlace || team !== champion)
           .map((team) => ({
               ...team,
               movement: "Descenso",
@@ -2211,6 +2222,9 @@ export function TorneoDefinicionTab({
                                                             ? `#${team.rank} · A: ${team.targetDivision.name}`
                                                             : `#${team.rank} · Sin división destino`}
                                                     </small>
+                                                    {team.replacedTeamName && (
+                                                        <small>Campeón del torneo. {team.replacedTeamName} (3.er lugar) fue sustituido.</small>
+                                                    )}
                                                 </span>
                                             </label>
                                         ))}

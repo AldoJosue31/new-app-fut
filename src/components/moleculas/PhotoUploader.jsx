@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, memo } from "react";
+import React, { useState, useRef, useEffect, useId, memo } from "react";
 import { createPortal } from "react-dom";
 import styled, { keyframes } from "styled-components";
 import { getModalRoot } from "../../lib/dom/getModalRoot.js";
@@ -10,6 +10,10 @@ import {
 import { removeBackground } from "../../utils/imageProcessor"; 
 
 const CROP_OUTPUT_SIZE = 640;
+const DEFAULT_LOGO_BORDER_WIDTH = 18;
+const MIN_LOGO_BORDER_WIDTH = 1;
+const MAX_LOGO_BORDER_WIDTH = 36;
+const TRANSPARENT_ALPHA_THRESHOLD = 12;
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 3;
 const ZOOM_STEP = 0.1;
@@ -38,11 +42,10 @@ const fillClosedTransparentAreas = (ctx, size, fillColor) => {
   const totalPixels = size * size;
   const visited = new Uint8Array(totalPixels);
   const queue = new Uint32Array(totalPixels);
-  const alphaThreshold = 12;
   let head = 0;
   let tail = 0;
 
-  const isTransparent = (index) => data[index * 4 + 3] <= alphaThreshold;
+  const isTransparent = (index) => data[index * 4 + 3] <= TRANSPARENT_ALPHA_THRESHOLD;
   const enqueue = (index) => {
     if (visited[index] || !isTransparent(index)) return;
     visited[index] = 1;
@@ -85,6 +88,78 @@ const fillClosedTransparentAreas = (ctx, size, fillColor) => {
     data[pixelIndex + 3] = 255;
   }
 
+  ctx.putImageData(imageData, 0, 0);
+};
+
+const drawLogoBorder = (ctx, size, color, shape, borderWidth) => {
+  const imageData = ctx.getImageData(0, 0, size, size);
+  const { data } = imageData;
+  let hasTransparency = false;
+  for (let alpha = 3; alpha < data.length; alpha += 4) {
+    if (data[alpha] > TRANSPARENT_ALPHA_THRESHOLD) continue;
+    hasTransparency = true;
+    break;
+  }
+
+  if (!hasTransparency) {
+    const inset = borderWidth / 2;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = borderWidth;
+    if (shape === "circle") {
+      ctx.beginPath();
+      ctx.arc(size / 2, size / 2, size / 2 - inset, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.strokeRect(inset, inset, size - 2 * inset, size - 2 * inset);
+    }
+    return;
+  }
+
+  // Pad the distance map so neighbors outside the crop stay infinitely far away.
+  const stride = size + 2;
+  const distances = new Float32Array(stride * stride).fill(Infinity);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const alpha = data[(y * size + x) * 4 + 3];
+      if (alpha > TRANSPARENT_ALPHA_THRESHOLD) distances[(y + 1) * stride + x + 1] = 0;
+    }
+  }
+
+  // Scan in both directions to measure distance to the nearest visible pixel.
+  for (const direction of [1, -1]) {
+    const start = direction === 1 ? 1 : size;
+    const end = direction === 1 ? size + 1 : 0;
+    const rowStep = direction * stride;
+    for (let y = start; y !== end; y += direction) {
+      for (let x = start; x !== end; x += direction) {
+        const index = y * stride + x;
+        if (distances[index] === 0) continue;
+        const neighborRow = index - rowStep;
+        distances[index] = Math.min(
+          distances[index],
+          distances[index - direction] + 1,
+          distances[neighborRow] + 1,
+          distances[neighborRow - 1] + Math.SQRT2,
+          distances[neighborRow + 1] + Math.SQRT2,
+        );
+      }
+    }
+  }
+
+  const { r, g, b } = hexToRgb(color);
+  const outerEdge = borderWidth + 1;
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const distance = distances[(y + 1) * stride + x + 1];
+      if (distance === 0 || distance >= outerEdge) continue;
+
+      const pixel = (y * size + x) * 4;
+      data[pixel] = r;
+      data[pixel + 1] = g;
+      data[pixel + 2] = b;
+      data[pixel + 3] = 255 * Math.min(1, outerEdge - distance);
+    }
+  }
   ctx.putImageData(imageData, 0, 0);
 };
 
@@ -136,6 +211,7 @@ function PhotoUploaderPreview({
 
 function PhotoCropEditor({ state, actions, canvasRef }) {
   const closeButtonRef = useRef(null);
+  const borderWidthId = useId();
   const {
     isCropping,
     bgRemovalEnabled,
@@ -146,6 +222,7 @@ function PhotoCropEditor({ state, actions, canvasRef }) {
     fillEmptySpacesEnabled,
     emptySpacesColor,
     applyBorder,
+    borderWidth,
     themeColor,
   } = state;
   const {
@@ -159,6 +236,7 @@ function PhotoCropEditor({ state, actions, canvasRef }) {
     setFillEmptySpacesEnabled,
     setEmptySpacesColor,
     setApplyBorder,
+    setBorderWidth,
     handleConfirmCrop,
   } = actions;
 
@@ -196,6 +274,8 @@ function PhotoCropEditor({ state, actions, canvasRef }) {
   if (!isCropping || typeof document === "undefined") return null;
 
   const zoomProgress = ((zoom - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN)) * 100;
+  const borderProgress =
+    ((borderWidth - MIN_LOGO_BORDER_WIDTH) / (MAX_LOGO_BORDER_WIDTH - MIN_LOGO_BORDER_WIDTH)) * 100;
   const closeEditor = () => {
     if (!isProcessingBg) setIsCropping(false);
   };
@@ -267,7 +347,7 @@ function PhotoCropEditor({ state, actions, canvasRef }) {
               </div>
               <div
                 className="slider-group"
-                style={{ "--zoom-progress": `${zoomProgress}%` }}
+                style={{ "--slider-progress": `${zoomProgress}%` }}
               >
                 <button
                   type="button"
@@ -378,7 +458,7 @@ function PhotoCropEditor({ state, actions, canvasRef }) {
                   />
                   <span className="option-copy">
                     <strong>Borde con color del uniforme</strong>
-                    <span>Aplica un contorno limpio al resultado.</span>
+                    <span>Sigue la silueta del escudo si el fondo es transparente.</span>
                   </span>
                   <input
                     type="checkbox"
@@ -391,6 +471,30 @@ function PhotoCropEditor({ state, actions, canvasRef }) {
                     <span />
                   </span>
                 </label>
+                {applyBorder && (
+                  <div
+                    className="border-width-control"
+                    style={{ "--slider-progress": `${borderProgress}%` }}
+                  >
+                    <div className="control-heading">
+                      <label htmlFor={borderWidthId}>
+                        <strong>Grosor del borde</strong>
+                      </label>
+                      <output htmlFor={borderWidthId} aria-hidden="true">{borderWidth} px</output>
+                    </div>
+                    <input
+                      id={borderWidthId}
+                      type="range"
+                      min={MIN_LOGO_BORDER_WIDTH}
+                      max={MAX_LOGO_BORDER_WIDTH}
+                      step="1"
+                      value={borderWidth}
+                      onChange={(event) => setBorderWidth(event.target.valueAsNumber)}
+                      disabled={isProcessingBg}
+                      aria-valuetext={`${borderWidth} ${borderWidth === 1 ? "píxel" : "píxeles"}`}
+                    />
+                  </div>
+                )}
               </section>
             )}
           </div>
@@ -443,6 +547,7 @@ export const PhotoUploader = memo(function PhotoUploader({
   
   const [bgRemovalEnabled, setBgRemovalEnabled] = useState(false);
   const [applyBorder, setApplyBorder] = useState(false);
+  const [borderWidth, setBorderWidth] = useState(DEFAULT_LOGO_BORDER_WIDTH);
   const [fillEmptySpacesEnabled, setFillEmptySpacesEnabled] = useState(false);
   const [emptySpacesColor, setEmptySpacesColor] = useState("#ffffff");
 
@@ -774,7 +879,7 @@ export const PhotoUploader = memo(function PhotoUploader({
     const image = imageRef.current;
     if (!isCropping || !imageReady || !canvas || !image) return;
 
-    const context = canvas.getContext("2d");
+    const context = canvas.getContext("2d", { willReadFrequently: isTeamLogo });
     const size = CROP_OUTPUT_SIZE;
     canvas.width = size;
     canvas.height = size;
@@ -794,24 +899,11 @@ export const PhotoUploader = memo(function PhotoUploader({
     }
 
     if (isTeamLogo && applyBorder) {
-      context.strokeStyle = themeColor;
-      context.lineWidth = 18;
-
-      if (shape === "circle") {
-        context.beginPath();
-        context.arc(size / 2, size / 2, size / 2 - context.lineWidth / 2, 0, Math.PI * 2);
-        context.stroke();
-      } else {
-        context.strokeRect(
-          context.lineWidth / 2,
-          context.lineWidth / 2,
-          size - context.lineWidth,
-          size - context.lineWidth
-        );
-      }
+      drawLogoBorder(context, size, themeColor, shape, borderWidth);
     }
   }, [
     applyBorder,
+    borderWidth,
     crop,
     emptySpacesColor,
     fillEmptySpacesEnabled,
@@ -841,8 +933,8 @@ export const PhotoUploader = memo(function PhotoUploader({
         handleFileChange={handleFileChange}
       />
       <PhotoCropEditor
-        state={{ isCropping, bgRemovalEnabled, shape, zoom, isProcessingBg, isTeamLogo, fillEmptySpacesEnabled, emptySpacesColor, applyBorder, themeColor }}
-        actions={{ setIsCropping, handleToggleBgRemoval, handlePointerDown, handlePointerMove, handlePointerUp, handleZoomChange, handleZoomWheel, setFillEmptySpacesEnabled, setEmptySpacesColor, setApplyBorder, handleConfirmCrop }}
+        state={{ isCropping, bgRemovalEnabled, shape, zoom, isProcessingBg, isTeamLogo, fillEmptySpacesEnabled, emptySpacesColor, applyBorder, borderWidth, themeColor }}
+        actions={{ setIsCropping, handleToggleBgRemoval, handlePointerDown, handlePointerMove, handlePointerUp, handleZoomChange, handleZoomWheel, setFillEmptySpacesEnabled, setEmptySpacesColor, setApplyBorder, setBorderWidth, handleConfirmCrop }}
         canvasRef={canvasRef}
       />
     </>
@@ -1395,7 +1487,7 @@ const CropModalOverlay = styled.div`
     }
   }
 
-  .slider-group input[type="range"] {
+  :is(.slider-group, .border-width-control) input[type="range"] {
     width: 100%;
     height: 32px;
     margin: 0;
@@ -1414,8 +1506,8 @@ const CropModalOverlay = styled.div`
       border-radius: 999px;
       background: linear-gradient(
         to right,
-        ${v.colorPrincipal} 0 var(--zoom-progress),
-        ${({ theme }) => theme.bg4} var(--zoom-progress) 100%
+        ${v.colorPrincipal} 0 var(--slider-progress),
+        ${({ theme }) => theme.bg4} var(--slider-progress) 100%
       );
     }
 
@@ -1597,6 +1689,16 @@ const CropModalOverlay = styled.div`
 
   .team-options > .option-label {
     padding: 9px 0;
+  }
+
+  .border-width-control {
+    padding: 10px 0 6px;
+    border-top: 1px solid ${({ theme }) => theme.color2};
+
+    .control-heading {
+      align-items: center;
+      margin-bottom: 0;
+    }
   }
 
   .fill-color-input {
