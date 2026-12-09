@@ -18,6 +18,7 @@ export function Btnsave({
         <Container 
             $width={width}
             disabled={disabled || loading} // Deshabilitamos el botón si está cargando
+            aria-busy={loading || undefined}
             $color={color}
             type="submit"
             $bgcolor={bgcolor}
@@ -26,7 +27,7 @@ export function Btnsave({
             <section className="content">
                 {loading ? (
                     <>
-                        <SpinnerIcon><RiLoader4Line /></SpinnerIcon>
+                        <SpinnerIcon aria-hidden="true"><RiLoader4Line /></SpinnerIcon>
                         <span className="btn">Guardando...</span>
                     </>
                 ) : (
@@ -62,6 +63,10 @@ const SpinnerIcon = styled.div`
   justify-content: center;
   font-size: 1.2rem;
   animation: ${spin} 1s linear infinite; /* Aplica la animación */
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
 `;
 
 const Container = styled.button`
@@ -100,5 +105,11 @@ const Container = styled.button`
     opacity: 0.8;
     transform: translate(0, 0);
     border-bottom: 2px solid rgba(50, 50, 50, 0.2);
+  }
+
+  &[aria-busy="true"] {
+    cursor: progress;
+    transform: translate(0, -3px);
+    border-bottom-width: 5px;
   }
 `;

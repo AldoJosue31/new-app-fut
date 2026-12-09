@@ -340,8 +340,6 @@ export const useEquiposLogic = ({ routeDivisionId } = {}) => {
     }
 
     const loadTeamRequestSummaries = async () => {
-      setTeamRequestSummaries({});
-
       try {
         const summaries = await getTeamDelegateRequestSummaries(teamIds);
         if (!ignore) {
@@ -749,7 +747,7 @@ export const useEquiposLogic = ({ routeDivisionId } = {}) => {
         }
       }
 
-      addEquipoLocal(savedTeam);
+      return { successMessage: "Equipo creado", createdTeam: savedTeam };
     }
 
     setIsFormOpen(false);
@@ -757,9 +755,13 @@ export const useEquiposLogic = ({ routeDivisionId } = {}) => {
     handleClearImage();
     setForm(initialForm);
 
-    return {
-      successMessage: teamToEdit ? "Equipo actualizado" : "Equipo creado",
-    };
+    return { successMessage: "Equipo actualizado" };
+  };
+
+  const completeTeamCreation = (team) => {
+    handleClearImage();
+    setForm(initialForm);
+    addEquipoLocal(team);
   };
 
   const handleSave = async (event) => {
@@ -984,6 +986,7 @@ export const useEquiposLogic = ({ routeDivisionId } = {}) => {
     },
     actions: {
       handleSave,
+      completeTeamCreation,
       confirmDelete,
       openCreateModal,
       openEditModal,

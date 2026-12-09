@@ -441,6 +441,47 @@ test("Editar reutiliza los partidos cargados y conserva el borrador de la jornad
   await expect(weekStart).toHaveValue("2026-11-04");
 });
 
+test("Plantilla Reglas guarda el mínimo para inscribir junto con las reglas existentes", async ({ page }) => {
+  const rules = { minPlayers: 8, maxPlayers: 22, winPoints: 3 };
+  let savedLeague = { ...league, default_config: JSON.stringify(rules) };
+  const updates = [];
+
+  await page.route("**/rest/v1/leagues?*", (route) => {
+    const request = route.request();
+    if (request.method() === "PATCH") {
+      const update = request.postDataJSON();
+      updates.push(update);
+      savedLeague = { ...savedLeague, ...update };
+    }
+    const single = request.headers().accept?.includes("application/vnd.pgrst.object+json");
+    return route.fulfill({ json: single ? savedLeague : [savedLeague] });
+  });
+
+  await page.goto("/liga/rules");
+  const minimum = page.getByRole("spinbutton", { name: "Min. para Inscribir" });
+  const save = page.getByRole("button", { name: "Guardar Cambios" });
+  await expect(minimum).toHaveValue("8");
+  await expect(save).toBeDisabled();
+
+  await minimum.fill("23");
+  await save.click();
+  await expect(page.getByText("Ingresa un mínimo de inscripción entero entre 0 y 22.")).toBeVisible();
+  expect(updates).toHaveLength(0);
+
+  await minimum.fill("0");
+  await save.click();
+  await expect(save).toBeDisabled();
+  expect(updates).toHaveLength(1);
+  expect(updates[0].default_config).toMatchObject({ ...rules, minPlayersToRegister: 0 });
+
+  await page.reload();
+  await expect(minimum).toHaveValue("0");
+
+  await page.getByRole("tab", { name: "Configuración" }).click();
+  await expect(page).toHaveURL("/liga/general");
+  await expect(minimum).toHaveCount(0);
+});
+
 test("Liga cambia las cuatro pestañas sin recargar ni volver a pedir sus datos", async ({ page }) => {
   const tabs = page.getByRole("tablist", { name: "Vistas de la liga" });
   const tab = (label) => tabs.getByTitle(label, { exact: true });

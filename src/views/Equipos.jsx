@@ -48,6 +48,7 @@ export function Equipos({
       onGenerateLogo={form.handleGenerateLogo}
       onRemoveBg={form.handleRemoveBg}
       onSave={actions.handleSave}
+      onTeamCreated={actions.completeTeamCreation}
       isFormOpen={modals.isFormOpen}
       setIsFormOpen={modals.setIsFormOpen}
       teamToEdit={modals.teamToEdit}
