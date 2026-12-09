@@ -97,6 +97,167 @@ const expectMode = async (page, view) => {
 };
 
 const definitionPath = "/division/94/torneos/123/definir";
+
+test("gestiona los equipos del torneo por arrastre y conserva las reglas de inscripción", async ({ page }, testInfo) => {
+  const players = Array.from({ length: 7 }, (_, index) => ({ id: 100 + index }));
+  const setupTeams = [
+    { id: 17, name: "Halcones", logo_url: "/logo_gen.png", color: "#306ca4", status: "Activo", players },
+    { id: 18, name: "Leones", color: "#9c6524", status: "Activo", players },
+    { id: 19, name: "Atlético del Valle", logo_url: "/missing-team-crest.png", color: "#257944", status: "Inactivo", players },
+    { id: 20, name: "Deportivo Norte", color: "#aa3737", status: "Suspendido", players },
+    { id: 21, name: "Real San Miguel", color: "#5953a2", status: "Activo", players: [] },
+    ...Array.from({ length: 5 }, (_, index) => ({
+      id: 22 + index,
+      name: `Club del Parque ${index + 1}`,
+      status: "Inactivo",
+      players: players.slice(0, index + 1),
+    })),
+  ];
+  const setupLeague = { ...league, default_config: { maxTeams: 2, minPlayersToRegister: 7 } };
+  await page.emulateMedia({ colorScheme: testInfo.project.use.hasTouch ? "dark" : "light" });
+  await page.route("**/missing-team-crest.png", (route) => route.fulfill({ status: 404 }));
+  await page.route("**/api/divisions/94/workspace", (route) => route.fulfill({
+    json: { division, league: setupLeague, activeTournament: null, teams: setupTeams, matches: [], standings: [] },
+  }));
+
+  await page.goto("/division/94/torneos/definir");
+  const roster = page.getByRole("list", { name: "Equipos participantes" });
+  await expect(roster.getByRole("listitem")).toHaveCount(2);
+  await expect(roster.getByText("Atlético del Valle")).toHaveCount(0);
+  await expect(roster.locator("img")).toHaveAttribute("src", "/logo_gen.png");
+  await expect.poll(() => roster.locator("img").evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
+  await expect(roster.getByRole("listitem").filter({ hasText: "Leones" }).locator("svg")).toBeVisible();
+
+  const manage = page.getByRole("button", { name: "Gestionar equipos" });
+  await manage.click();
+  const dialog = page.getByRole("dialog", { name: "Gestionar equipos" });
+  const participating = dialog.getByRole("region", { name: "Participantes", exact: true });
+  const excluded = dialog.getByRole("region", { name: "No participantes", exact: true });
+  const apply = dialog.getByRole("button", { name: "Aplicar cambios" });
+  await expect(dialog.getByRole("button", { name: "Cerrar ventana" })).toBeFocused();
+  const dialogBounds = await dialog.boundingBox();
+  expect(dialogBounds.height).toBeGreaterThanOrEqual(page.viewportSize().height - 32);
+  await expect(apply).toBeDisabled();
+  await participating.getByRole("button", { name: "Quitar a Leones" }).click();
+  await expect(dialog.getByText("1 cambio pendiente")).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancelar" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(roster.getByRole("listitem")).toHaveCount(2);
+  await expect(roster.getByText("Leones", { exact: true })).toBeVisible();
+  await manage.click();
+  await expect(apply).toBeDisabled();
+  await expect(excluded.getByRole("button", { name: "Agregar a Atlético del Valle" })).toBeDisabled();
+  await expect(excluded.getByText("Cupo lleno")).toBeVisible();
+  await expect(excluded.getByText("Equipo suspendido")).toBeVisible();
+  await expect(excluded.getByText("0 de 7 jugadores requeridos")).toBeVisible();
+  await expect(excluded.getByRole("listitem").filter({ hasText: "Atlético del Valle" }).locator("svg text")).toHaveText("ADV");
+
+  const search = excluded.getByRole("searchbox", { name: "Buscar equipos no participantes" });
+  const clearSearch = excluded.getByRole("button", { name: "Limpiar búsqueda" });
+  await search.fill("ATLETICO");
+  await expect(excluded.getByRole("listitem")).toHaveCount(1);
+  await expect(excluded.getByText("Atlético del Valle", { exact: true })).toBeVisible();
+  await expect(participating.getByRole("listitem")).toHaveCount(2);
+  await search.fill("sin coincidencias");
+  await expect(excluded.getByText("No se encontraron equipos con ese nombre.")).toBeVisible();
+  await clearSearch.click();
+  await expect(search).toBeFocused();
+  await expect(excluded.getByText("Deportivo Norte", { exact: true })).toBeVisible();
+
+  const touch = testInfo.project.use.hasTouch ? await page.context().newCDPSession(page) : null;
+  const dragTeam = async (source, target, destination) => {
+    await source.scrollIntoViewIfNeeded();
+    const from = await source.boundingBox();
+    const to = await target.boundingBox();
+    const x = from.x + from.width / 2;
+    const y = from.y + from.height / 2;
+    const targetX = to.x + to.width / 2;
+    const targetY = to.y + to.height / 2;
+
+    if (touch) {
+      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await expect(destination.getByText("Suelta aquí")).toBeVisible();
+      await touch.send("Input.dispatchTouchEvent", {
+        type: "touchMove", touchPoints: [{ x: targetX, y: targetY }],
+      });
+      await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } else {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(targetX, targetY, { steps: 8 });
+      await expect(destination.getByText("Suelta aquí")).toBeVisible();
+      await page.mouse.up();
+    }
+  };
+
+  const participantsHeading = participating.getByRole("heading", { name: "Participantes" });
+  const excludedHeading = excluded.getByRole("heading", { name: "No participantes" });
+  const leonName = participating.getByText("Leones", { exact: true });
+  await dragTeam(leonName, participantsHeading, excluded);
+  await expect(participating.getByRole("button", { name: "Quitar a Leones" })).toBeEnabled();
+  await expect(excluded.getByText("Suelta aquí")).toBeHidden();
+  await dragTeam(leonName, excludedHeading, excluded);
+  await expect(excluded.getByRole("button", { name: "Agregar a Leones" })).toBeEnabled();
+
+  if (touch) {
+    const scrollArea = excluded.locator(".column-body");
+    const name = await excluded.getByText("Leones", { exact: true }).boundingBox();
+    const x = name.x + name.width / 2;
+    const y = name.y + name.height / 2;
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - 45 }] });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - 85 }] });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(() => scrollArea.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    await expect(excluded.getByRole("button", { name: "Agregar a Leones" })).toBeEnabled();
+  }
+
+  const atleticoCrest = excluded.getByRole("listitem")
+    .filter({ hasText: "Atlético del Valle" }).locator("svg:has(text)");
+  await dragTeam(atleticoCrest, participantsHeading, participating);
+  await expect(participating.getByRole("button", { name: "Quitar a Atlético del Valle" })).toBeEnabled();
+  await expect(excluded.getByRole("button", { name: "Agregar a Leones" })).toBeDisabled();
+
+  await participating.getByRole("button", { name: "Quitar a Halcones" }).press("Enter");
+  await expect(excluded.getByRole("button", { name: "Agregar a Halcones" })).toBeFocused();
+  await expect(excluded.getByRole("button", { name: "Agregar a Deportivo Norte" })).toBeDisabled();
+  await expect(excluded.getByRole("button", { name: "Agregar a Real San Miguel" })).toBeDisabled();
+
+  await excluded.getByRole("button", { name: "Agregar a Halcones" }).click();
+  await expect(participating.getByRole("listitem")).toHaveCount(2);
+  await search.fill("Leones");
+  const removeAll = participating.getByRole("button", { name: "Quitar todos" });
+  await removeAll.press("Enter");
+  await expect(removeAll).toBeDisabled();
+  await expect(participantsHeading).toBeFocused();
+  await expect(participating.getByText("Agrega equipos para inscribirlos.")).toBeVisible();
+  await expect(excluded.getByRole("listitem")).toHaveCount(1);
+  await clearSearch.click();
+  await expect(excluded.getByRole("button", { name: "Agregar a Halcones" })).toBeEnabled();
+  await expect(excluded.getByRole("button", { name: "Agregar a Atlético del Valle" })).toBeEnabled();
+
+  await expect(dialog.getByText("2 cambios pendientes")).toBeVisible();
+  await apply.click();
+  await expect(dialog).toBeHidden();
+  await expect(manage).toBeFocused();
+  await expect(roster).toBeHidden();
+  await expect(page.getByText("0 equipos participantes · 2 cupos")).toBeVisible();
+
+  await manage.click();
+  await excluded.getByRole("button", { name: "Agregar a Leones" }).click();
+  await expect(apply).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(roster).toBeHidden();
+
+  await manage.click();
+  await excluded.getByRole("button", { name: "Agregar a Leones" }).click();
+  await apply.click();
+  await expect(dialog).toBeHidden();
+  await expect(roster.getByRole("listitem")).toHaveCount(1);
+  await expect(roster.getByText("Leones", { exact: true })).toBeVisible();
+});
+
 const playoffTournament = {
   ...tournament,
   config: {
@@ -278,6 +439,47 @@ test("Editar reutiliza los partidos cargados y conserva el borrador de la jornad
 
   await page.getByRole("button", { name: "Cerrar ventana" }).click();
   await expect(weekStart).toHaveValue("2026-11-04");
+});
+
+test("Plantilla Reglas guarda el mínimo para inscribir junto con las reglas existentes", async ({ page }) => {
+  const rules = { minPlayers: 8, maxPlayers: 22, winPoints: 3 };
+  let savedLeague = { ...league, default_config: JSON.stringify(rules) };
+  const updates = [];
+
+  await page.route("**/rest/v1/leagues?*", (route) => {
+    const request = route.request();
+    if (request.method() === "PATCH") {
+      const update = request.postDataJSON();
+      updates.push(update);
+      savedLeague = { ...savedLeague, ...update };
+    }
+    const single = request.headers().accept?.includes("application/vnd.pgrst.object+json");
+    return route.fulfill({ json: single ? savedLeague : [savedLeague] });
+  });
+
+  await page.goto("/liga/rules");
+  const minimum = page.getByRole("spinbutton", { name: "Min. para Inscribir" });
+  const save = page.getByRole("button", { name: "Guardar Cambios" });
+  await expect(minimum).toHaveValue("8");
+  await expect(save).toBeDisabled();
+
+  await minimum.fill("23");
+  await save.click();
+  await expect(page.getByText("Ingresa un mínimo de inscripción entero entre 0 y 22.")).toBeVisible();
+  expect(updates).toHaveLength(0);
+
+  await minimum.fill("0");
+  await save.click();
+  await expect(save).toBeDisabled();
+  expect(updates).toHaveLength(1);
+  expect(updates[0].default_config).toMatchObject({ ...rules, minPlayersToRegister: 0 });
+
+  await page.reload();
+  await expect(minimum).toHaveValue("0");
+
+  await page.getByRole("tab", { name: "Configuración" }).click();
+  await expect(page).toHaveURL("/liga/general");
+  await expect(minimum).toHaveCount(0);
 });
 
 test("Liga cambia las cuatro pestañas sin recargar ni volver a pedir sus datos", async ({ page }) => {

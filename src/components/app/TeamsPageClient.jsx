@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { Equipos } from "../../views/Equipos.jsx";
@@ -36,6 +36,21 @@ export default function TeamsPageClient({
   const clientInitialView = isClientRouteOverrideCurrent
     ? clientRouteOverride.initialView
     : sanitizeTeamDetailView(searchParams.get("view"));
+
+  useEffect(() => {
+    const restoreBrowserRoute = () => {
+      const { pathname, search } = window.location;
+      setClientRouteOverride({
+        href: `${pathname}${search}`,
+        initialView: sanitizeTeamDetailView(new URLSearchParams(search).get("view")),
+        route: parseTeamsPathname(pathname),
+      });
+    };
+
+    window.addEventListener("popstate", restoreBrowserRoute);
+    return () => window.removeEventListener("popstate", restoreBrowserRoute);
+  }, []);
+
   const navigate = useCallback(
     (
       href,

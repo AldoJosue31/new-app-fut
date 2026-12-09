@@ -1,11 +1,11 @@
 import styled from "styled-components";
 import { Modal } from "../../Modal";
 
-export function TournamentModal(props) {
+export function TournamentModal({ width = "1180px", ...props }) {
     return (
         <Modal
             {...props}
-            width="1180px"
+            width={width}
             compactHeader
             overlayPadding="6px clamp(8px, 2vw, 18px)"
             maxHeight="calc(100dvh - 24px)"

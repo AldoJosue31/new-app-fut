@@ -8,6 +8,7 @@ import { CardHeader } from "../../../moleculas/CardHeader";
 import { Btnsave } from "../../../moleculas/Btnsave";
 import { Skeleton } from "../../../atomos/Skeleton";
 import { notify } from "../../../../lib/notifications/notify.js";
+import { parseTournamentConfig } from "../../../../services/torneos/config.js";
 
 export function LigaRulesTab({ data, onUpdate, loading }) {
   const [config, setConfig] = useState({
@@ -31,13 +32,11 @@ export function LigaRulesTab({ data, onUpdate, loading }) {
   const [hasChanges, setHasChanges] = useState(false);
 
   useEffect(() => {
-    if (data?.default_config) {
-      const parsed = typeof data.default_config === 'string' ? JSON.parse(data.default_config) : data.default_config;
-      if (Object.keys(parsed).length > 0) {
-        setConfig(prev => ({ ...prev, ...parsed }));
-      }
+    const parsed = parseTournamentConfig(data?.default_config);
+    if (Object.keys(parsed).length > 0) {
+      setConfig(prev => ({ ...prev, ...parsed }));
     }
-  }, [data]);
+  }, [data?.default_config]);
 
   const handleChange = (field, value) => {
     setConfig(prev => ({ ...prev, [field]: value }));
@@ -45,9 +44,25 @@ export function LigaRulesTab({ data, onUpdate, loading }) {
   };
 
   const handleSave = async () => {
+    const { minPlayersToRegister, maxPlayers } = config;
+    const registrationMinimum = Number(minPlayersToRegister);
+    if (minPlayersToRegister != null && (
+      minPlayersToRegister === "" ||
+      !Number.isSafeInteger(registrationMinimum) ||
+      registrationMinimum < 0 ||
+      registrationMinimum > maxPlayers
+    )) {
+      notify.error(`Ingresa un mínimo de inscripción entero entre 0 y ${maxPlayers}.`, { duration: 5000 });
+      return;
+    }
+
     setIsSaving(true);
     try {
-      const success = await onUpdate({ default_config: config });
+      const success = await onUpdate({
+        default_config: minPlayersToRegister == null
+          ? config
+          : { ...config, minPlayersToRegister: registrationMinimum },
+      });
       if (success) {
         setHasChanges(false);
         notify.success("Plantilla de reglas guardada con éxito.", { duration: 5000 });
@@ -79,6 +94,20 @@ export function LigaRulesTab({ data, onUpdate, loading }) {
             <FormGroup>
               <label htmlFor="league-rule-1">Mínimo de Jugadores</label>
               <input id="league-rule-1" type="number" className="form__field" value={config.minPlayers} onChange={(e) => handleChange('minPlayers', Number(e.target.value))} />
+            </FormGroup>
+            <FormGroup>
+              <label htmlFor="league-rule-min-players-to-register">Min. para Inscribir</label>
+              <input
+                id="league-rule-min-players-to-register"
+                type="number"
+                className="form__field"
+                min={0}
+                max={config.maxPlayers}
+                step={1}
+                value={config.minPlayersToRegister ?? config.minPlayers}
+                onChange={(event) => handleChange("minPlayersToRegister", event.target.value)}
+                disabled={isSaving}
+              />
             </FormGroup>
             <FormGroup>
               <label htmlFor="league-rule-2">Máximo de Jugadores</label>

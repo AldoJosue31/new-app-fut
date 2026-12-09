@@ -6,7 +6,8 @@ import React, {
   useCallback,
   useMemo,
 } from "react";
-import styled from "styled-components";
+import { flushSync } from "react-dom";
+import styled, { css, keyframes } from "styled-components";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   RiCheckboxCircleLine,
@@ -59,6 +60,9 @@ const teamNameCollator = new Intl.Collator("es", {
   sensitivity: "base",
   numeric: true,
 });
+
+const NEW_TEAM_POP_DELAY_MS = 100;
+const NEW_TEAM_POP_DURATION_MS = 210;
 
 const isDelegateAccountLinked = (delegateAssignment) =>
   Boolean(delegateAssignment?.delegate_profile_id);
@@ -130,6 +134,7 @@ export const EquiposTemplate = ({
   onGenerateLogo,
   onRemoveBg,
   onSave,
+  onTeamCreated,
   onDelete,
   onCreate,
   onEdit,
@@ -197,6 +202,8 @@ export const EquiposTemplate = ({
   const [activeTab, setActiveTab] = useState("info");
   const nextFormTabRef = useRef("info");
   const [teamFilter, setTeamFilter] = useState("all");
+  const [loadedTeamsDivisionId, setLoadedTeamsDivisionId] = useState(null);
+  const [createdTeamId, setCreatedTeamId] = useState(null);
   const [isInvitePanelActive, setIsInvitePanelActive] = useState(false);
   const [isInvitationsModalOpen, setIsInvitationsModalOpen] = useState(false);
   const [delegateInvitations, setDelegateInvitations] = useState([]);
@@ -276,6 +283,12 @@ export const EquiposTemplate = ({
         delegateBindingsLoading ||
         requestSummariesLoading ||
         invitationsInitialLoading));
+  const teamsDivisionKey = String(visibleDivisionId ?? "");
+  const hasLoadedTeamCards = loadedTeamsDivisionId === teamsDivisionKey;
+  if (!teamCardsLoading && !hasLoadedTeamCards) {
+    setLoadedTeamsDivisionId(teamsDivisionKey);
+  }
+  const showTeamSkeletons = loading || (teamCardsLoading && !hasLoadedTeamCards);
   const isDivisionContentReady =
     !teamCardsLoading &&
     Boolean(division) &&
@@ -287,7 +300,8 @@ export const EquiposTemplate = ({
   });
   const allTeamsStatLoading = loading;
   const competitionStatLoading = loading || (hasTeams && participationLoading);
-  const delegateStatsLoading = loading || (hasTeams && delegateBindingsLoading);
+  const delegateStatsLoading = loading ||
+    (hasTeams && delegateBindingsLoading && !hasLoadedTeamCards);
   const participatingTeamCount = useMemo(
     () =>
       orderedTeams.reduce(
@@ -766,8 +780,19 @@ export const EquiposTemplate = ({
   );
 
   useEffect(() => {
+    if (createdTeamId === null) return undefined;
+
+    const timeoutId = window.setTimeout(
+      () => setCreatedTeamId(null),
+      NEW_TEAM_POP_DELAY_MS + NEW_TEAM_POP_DURATION_MS
+    );
+    return () => window.clearTimeout(timeoutId);
+  }, [createdTeamId]);
+
+  useEffect(() => {
     if (!routeDivisionId && division?.id && !isDelegateView) {
       navigate(getEquiposPath(teamId, initialView), {
+        clientOnly: isCreateRoute,
         replace: true,
         preventScrollReset: true,
       });
@@ -776,6 +801,7 @@ export const EquiposTemplate = ({
     division?.id,
     getEquiposPath,
     initialView,
+    isCreateRoute,
     isDelegateView,
     navigate,
     routeDivisionId,
@@ -784,6 +810,7 @@ export const EquiposTemplate = ({
 
   useEffect(() => {
     if (!isCreateRoute) {
+      if (hasOpenedCreateRouteRef.current) setIsFormOpen(false);
       hasOpenedCreateRouteRef.current = false;
       return;
     }
@@ -804,9 +831,9 @@ export const EquiposTemplate = ({
       hasOpenedCreateRouteRef.current = true;
       onCreate();
     }
-  }, [isCreateRoute, isDelegateView, isFormOpen, navigate, onCreate, visibleDivisionId]);
+  }, [isCreateRoute, isDelegateView, isFormOpen, navigate, onCreate, setIsFormOpen, visibleDivisionId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (isFormOpen) {
       setActiveTab(nextFormTabRef.current);
       nextFormTabRef.current = "info";
@@ -889,28 +916,44 @@ export const EquiposTemplate = ({
     if (!canCreateTeams) return;
     hasOpenedCreateRouteRef.current = true;
     onCreate();
-    navigate(getEquiposPath("crear"));
+    navigate(getEquiposPath("crear"), {
+      clientOnly: true,
+      preventScrollReset: true,
+    });
   };
 
   const handleCloseForm = () => {
     setIsFormOpen(false);
     if (isCreateRoute) {
-      navigate(getEquiposPath());
+      navigate(getEquiposPath(), {
+        clientOnly: true,
+        preventScrollReset: true,
+        replace: true,
+      });
     }
   };
 
   const handleSaveWrapper = async (event) => {
     try {
       const result = await onSave(event);
-      showToast(
-        result?.successMessage ||
-          (teamToEdit ? "Equipo actualizado" : "Equipo creado"),
-        "success"
-      );
+      if (!result?.successMessage) return;
 
-      if (isCreateRoute) {
-        navigate(getEquiposPath());
+      if (result.createdTeam) {
+        // Close the dialog and apply the new layout in the same commit.
+        flushSync(() => {
+          handleCloseForm();
+          setLoadedTeamsDivisionId(teamsDivisionKey);
+          if (["participating", "linked"].includes(pendingTeamFilterRef.current)) {
+            clearTeamGridAnimation();
+            pendingTeamFilterRef.current = "all";
+            setTeamFilter("all");
+          }
+          if (!shouldReduceMotion) setCreatedTeamId(result.createdTeam.id);
+          onTeamCreated(result.createdTeam);
+        });
       }
+
+      showToast(result.successMessage);
     } catch (error) {
       showToast("Error al guardar: " + error.message, "error");
     }
@@ -977,7 +1020,7 @@ export const EquiposTemplate = ({
             <OverviewToolbar>
               <StatsStrip
                 aria-label="Resumen de equipos"
-                aria-busy={teamCardsLoading}
+                aria-busy={showTeamSkeletons}
               >
                 <CompactStat
                   type="button"
@@ -992,7 +1035,7 @@ export const EquiposTemplate = ({
                       ? "Cargando total de equipos"
                       : `Mostrar todos los equipos: ${orderedTeams.length}`
                   }
-                  disabled={teamCardsLoading}
+                  disabled={showTeamSkeletons}
                 >
                   <StatIcon $tone={v.colorPrincipal} aria-hidden="true">
                     <RiGroupLine />
@@ -1022,7 +1065,7 @@ export const EquiposTemplate = ({
                       ? "Cargando equipos en competencia"
                       : `Mostrar equipos en competencia: ${participatingTeamCount}`
                   }
-                  disabled={teamCardsLoading}
+                  disabled={showTeamSkeletons}
                 >
                   <StatIcon $tone={v.verde} aria-hidden="true">
                     <IoMdFootball />
@@ -1052,7 +1095,7 @@ export const EquiposTemplate = ({
                       ? "Cargando equipos vinculados"
                       : `Mostrar equipos vinculados: ${delegateLinkCounts.linked}`
                   }
-                  disabled={teamCardsLoading}
+                  disabled={showTeamSkeletons}
                 >
                   <StatIcon $tone={v.verde} aria-hidden="true">
                     <RiCheckboxCircleLine />
@@ -1082,7 +1125,7 @@ export const EquiposTemplate = ({
                       ? "Cargando equipos sin vincular"
                       : `Mostrar equipos sin vincular: ${delegateLinkCounts.unlinked}`
                   }
-                  disabled={teamCardsLoading}
+                  disabled={showTeamSkeletons}
                 >
                   <StatIcon $tone="#f59e0b" aria-hidden="true">
                     <RiCloseCircleLine />
@@ -1122,7 +1165,7 @@ export const EquiposTemplate = ({
             </OverviewToolbar>
           )}
 
-          {!isDelegateView && !requestSummariesLoading && hasPendingDelegateRequests && (
+          {!isDelegateView && !showTeamSkeletons && hasPendingDelegateRequests && (
             <RequestBanner>
               <div style={{ flex: 1 }}>
                 Hay {delegateRequestOverview.pendingCount} solicitud
@@ -1229,10 +1272,10 @@ export const EquiposTemplate = ({
                 <Grid
                   ref={teamsGridRef}
                   id="teams-grid"
-                  aria-busy={teamCardsLoading}
-                  aria-label={teamCardsLoading ? "Cargando equipos" : undefined}
+                  aria-busy={showTeamSkeletons}
+                  aria-label={showTeamSkeletons ? "Cargando equipos" : undefined}
                 >
-                  {teamCardsLoading ? (
+                  {showTeamSkeletons ? (
                     Array.from({ length: 8 }).map((_, index) => (
                       <TeamCardSkeleton key={index} />
                     ))
@@ -1241,30 +1284,34 @@ export const EquiposTemplate = ({
                       <AnimatePresence initial={false} mode="popLayout">
                         {filteredTeams.map((team) => {
                           const isParticipating = participatingTeamIds.has(String(team.id));
+                          const isNewTeam = team.id === createdTeamId;
 
                           return (
                             <AnimatedTeamCard
                               key={team.id}
                               data-team-card=""
-                              layout="position"
+                              layout={shouldReduceMotion ? false : "position"}
                               layoutDependency={teamLayoutDependency}
                               {...teamMotion}
+                              initial={isNewTeam ? false : teamMotion.initial}
                             >
-                              <TeamCard
-                                team={team}
-                                animateEntrance={false}
-                                hasPendingDelegateInvitation={teamsWithPendingInvitation.has(
-                                  String(team.id)
-                                )}
-                                onEdit={onEdit}
-                                onView={handleViewTeam}
-                                onDelete={onDelete}
-                                onTransfer={handleTransferTeam}
-                                isParticipating={isParticipating}
-                                showTransferAction={canTransferTeams}
-                                showDeleteAction={canDeleteTeams}
-                                requestStatusMode="manager"
-                              />
+                              <TeamCardEntrance $isNew={isNewTeam}>
+                                <TeamCard
+                                  team={team}
+                                  animateEntrance={false}
+                                  hasPendingDelegateInvitation={teamsWithPendingInvitation.has(
+                                    String(team.id)
+                                  )}
+                                  onEdit={onEdit}
+                                  onView={handleViewTeam}
+                                  onDelete={onDelete}
+                                  onTransfer={handleTransferTeam}
+                                  isParticipating={isParticipating}
+                                  showTransferAction={canTransferTeams}
+                                  showDeleteAction={canDeleteTeams}
+                                  requestStatusMode="manager"
+                                />
+                              </TeamCardEntrance>
                             </AnimatedTeamCard>
                           );
                         })}
@@ -1315,6 +1362,7 @@ export const EquiposTemplate = ({
         <Modal
           isOpen={isFormOpen}
           onClose={handleCloseForm}
+          closeDisabled={isUploading}
           title={
             teamToEdit
               ? `Editar: ${teamToEdit.name}`
@@ -1336,7 +1384,7 @@ export const EquiposTemplate = ({
           )}
 
           {activeTab === "info" && (
-            <TabContent>
+            <TeamFormContent $animate={Boolean(teamToEdit)}>
               <TeamForm
                 form={form}
                 onFormChange={onFormChange}
@@ -1362,10 +1410,12 @@ export const EquiposTemplate = ({
                     ? editedTeamChangesRequireApproval
                       ? "Enviar cambios"
                       : "Guardar cambios"
-                    : "Guardar Equipo"
+                    : teamToEdit
+                      ? "Guardar Equipo"
+                      : "Crear equipo"
                 }
               />
-            </TabContent>
+            </TeamFormContent>
           )}
 
           {activeTab === "players" && teamToEdit && (
@@ -1799,6 +1849,27 @@ const Grid = styled.div`
 const AnimatedTeamCard = styled(motion.div)`
   width: 250px;
   flex-shrink: 0;
+`;
+
+const popCreatedTeam = keyframes`
+  0% { opacity: 0; transform: scale(0.94); }
+  62% { opacity: 1; transform: scale(1.025); }
+  100% { opacity: 1; transform: scale(1); }
+`;
+
+const TeamCardEntrance = styled.div`
+  ${({ $isNew }) => $isNew && css`
+    animation: ${popCreatedTeam} ${NEW_TEAM_POP_DURATION_MS}ms
+      cubic-bezier(0.22, 1, 0.36, 1) ${NEW_TEAM_POP_DELAY_MS}ms backwards;
+  `}
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+`;
+
+const TeamFormContent = styled(TabContent)`
+  animation: ${({ $animate }) => !$animate && "none"};
 `;
 
 const TabsWrapper = styled.div`

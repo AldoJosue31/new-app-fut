@@ -1178,6 +1178,7 @@ export function FixturePreviewModal({
         <TournamentModal
             isOpen={isOpen}
             onClose={onClose}
+            width="1340px"
             suspended={isCriteriaModalOpen || Boolean(pendingUnlockMatch)}
             closeOnOverlayClick={false}
             title={scanRoundIndex !== null ? "Escanear rol de juegos" : isEditMode ? "Reorganizar Calendario" : "Editor de Fixture"}
@@ -1308,7 +1309,7 @@ export function FixturePreviewModal({
                                 )}
                             </RoundCreationPanel>
                         )}
-                        <Grid $isAnimating={isAnimating}>
+                        <Grid $isAnimating={isAnimating} $textMode={viewMode === "text"}>
                             {displayedRoundIndexes.length === 0 ? (
                                 <EmptyRoundsState>
                                     {isEditMode && confirmedRoundsCount > 0 && !showConfirmedRounds
@@ -1342,7 +1343,6 @@ export function FixturePreviewModal({
                                         $locked={roundIsLocked}
                                         $hasConflict={hasConflict}
                                         $animationState={animationState}
-                                        $textMode={viewMode === "text"}
                                         onDragOver={(e) => { 
                                             if(!roundIsLocked && !roundIsScanned && !roundOnlySwapsTeams && animationState !== "exit") {
                                                 e.preventDefault(); 
@@ -1446,7 +1446,7 @@ export function FixturePreviewModal({
                             {isEditMode ? (
                                 <>
                                     Puedes arrastrar equipos para cambiar rivales o invertir local y visitante.<br/>
-                                    Las jornadas confirmadas (gris oscuro) no se pueden modificar ni generan conflictos.<br/>
+                                    Las jornadas confirmadas están bloqueadas y no generan conflictos.<br/>
                                     Solo se muestran jornadas naturales. Las reposiciones se editan por separado.
                                 </>
                             ) : "Puedes mover partidos entre jornadas."}
@@ -2183,12 +2183,15 @@ const Content = styled.div`
     flex-direction: column;
     min-height: 0;
     overflow: hidden;
-    background: ${({ theme }) => theme.bg2};
+    background: ${({ theme }) => theme.bgtotal || theme.bg};
     &[hidden] { display: none; }
 `;
 
 const RoundScanViewport = styled.div`
-    display:flex;flex:1;min-height:0;background:${({theme})=>theme.bg2};
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    background: ${({ theme }) => theme.bgtotal || theme.bg};
 `;
 
 const Toolbar = styled.div`
@@ -2254,10 +2257,15 @@ const CorrectionNotice = styled.div`
 `;
 
 const Grid = styled.div`
-    display: flex; flex-wrap: wrap; gap: 16px; 
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, ${({ $textMode }) => $textMode ? "320px" : "280px"}), 1fr));
+    gap: 16px;
+    align-items: start;
     opacity: ${props => props.$isAnimating ? 0.5 : 1};
     pointer-events: ${props => props.$isAnimating ? "none" : "auto"};
-    transition: opacity 0.3s ease; align-items: flex-start;
+    transition: opacity 0.3s ease;
+
+    @media (max-width: 600px) { grid-template-columns: minmax(0, 1fr); }
 `;
 
 const RoundCreationPanel = styled.div`
@@ -2322,6 +2330,7 @@ const RoundCreationPanel = styled.div`
 `;
 
 const EmptyRoundsState = styled.div`
+    grid-column: 1 / -1;
     width: 100%;
     min-height: 180px;
     display: flex;
@@ -2337,17 +2346,14 @@ const EmptyRoundsState = styled.div`
 `;
 
 const JornadaColumn = styled.div`
-    background: ${({ theme, $hasConflict, $locked }) => 
-        $locked ? theme.bg2 : ($hasConflict ? `${v.colorError}05` : theme.bgcards)}; 
-    border: 1px solid ${({ theme, $hasConflict, $locked }) => 
-        $locked ? theme.bg4 : ($hasConflict ? v.colorError : theme.bg4)}; 
+    background: ${({ theme, $hasConflict, $locked }) =>
+        $locked ? theme.bgNav : ($hasConflict ? `${v.colorError}05` : theme.tournamentDashboard.surface)};
+    border: 1px solid ${({ theme, $hasConflict, $locked }) =>
+        $hasConflict && !$locked ? v.colorError : theme.tournamentDashboard.border};
     border-radius: 12px; overflow: hidden;
-    width: ${({ $textMode }) => ($textMode ? "calc((100% - 32px) / 3)" : "280px")};
-    min-width: ${({ $textMode }) => ($textMode ? "320px" : "280px")};
-    flex-shrink: ${({ $textMode }) => ($textMode ? 1 : 0)};
+    min-width: 0;
     display: flex; flex-direction: column; 
     box-shadow: ${({$locked}) => $locked ? 'none' : '0 2px 4px rgba(0,0,0,0.03)'}; 
-    opacity: ${({$locked}) => $locked ? 0.8 : 1};
     transform-origin: top center;
     pointer-events: ${({ $animationState }) => $animationState === "exit" ? "none" : "auto"};
     transition: box-shadow 0.2s ease, border-color 0.2s ease, background 0.2s ease;
@@ -2360,20 +2366,19 @@ const JornadaColumn = styled.div`
         }
         return "none";
     }};
-    @media (max-width: 600px) { width: 100%; min-width: 0; }
 `;
 
 const JornadaTitle = styled.div`
     padding: 10px 15px; 
-    background: ${({ theme, $locked }) => $locked ? theme.bg4 : theme.bg3}; 
-    border-bottom: 1px solid ${({ theme }) => theme.bg4}; 
+    background: ${({ theme, $locked }) => $locked ? theme.tournamentDashboard.border : theme.bgNav};
+    border-bottom: 1px solid ${({ theme }) => theme.tournamentDashboard.border};
     display: flex; justify-content: space-between; align-items: center; gap: 8px;
     
     .title-text {
         font-size: 0.85rem; 
         font-weight: 700;
-        color: ${({ theme, $hasConflict, $locked }) => 
-            $locked ? theme.textFade : ($hasConflict ? v.colorError : v.colorPrincipal)}; 
+        color: ${({ theme, $hasConflict, $locked }) =>
+            $locked ? theme.text : ($hasConflict ? v.colorError : theme.tournamentDashboard.jornada.accentStrong)};
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -2420,12 +2425,12 @@ const RoundCountBadge = styled.div`
 
 const LockBadge = styled.div`
     display: flex; align-items: center; gap: 4px;
-    font-size: 0.7rem; color: ${({theme})=>theme.textFade}; font-weight: 600;
+    font-size: 0.7rem; color: ${({ theme }) => theme.text}; font-weight: 600;
     text-transform: uppercase;
 `;
 
 const MatchesList = styled.div`padding: 8px; display: flex; flex-direction: column; gap: 8px; min-height: 50px;`;
-const EmptySlot = styled.div`padding: 10px; border: 2px dashed ${({theme})=>theme.bg4}; border-radius: 8px; color: ${({theme})=>theme.textFade}; font-size: 0.8rem; text-align: center;`;
+const EmptySlot = styled.div`padding: 10px; border: 2px dashed ${({ theme }) => theme.tournamentDashboard.border}; border-radius: 8px; color: ${({ theme }) => theme.tournamentDashboard.muted}; font-size: 0.8rem; text-align: center;`;
 
 const TextEditorBox = styled.div`
     padding: 8px;
@@ -2439,9 +2444,9 @@ const TextInputLayer = styled.div`
     position: relative;
     height: 172px;
     --fixture-text-left-pad: ${({ $numberGutter }) => ($numberGutter ? "38px" : "12px")};
-    border: 1px solid ${({ theme }) => theme.bg4};
+    border: 1px solid ${({ theme }) => theme.tournamentDashboard.border};
     border-radius: 8px;
-    background: ${({ theme }) => theme.bg2};
+    background: ${({ theme }) => theme.tournamentDashboard.itemSurface};
     overflow: hidden;
     transition: border-color 0.2s ease, box-shadow 0.2s ease;
 

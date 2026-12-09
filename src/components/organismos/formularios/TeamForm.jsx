@@ -1199,10 +1199,10 @@ export function TeamForm({
 
           <div className="actions">
             <Btnsave
-              titulo={isUploading ? "Guardando..." : saveLabel}
+              titulo={saveLabel}
               bgcolor={v.colorPrincipal}
               icono={<v.iconoguardar />}
-              disabled={isUploading}
+              loading={isUploading}
               width="100%"
             />
           </div>

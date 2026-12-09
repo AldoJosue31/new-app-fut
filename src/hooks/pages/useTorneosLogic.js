@@ -415,24 +415,28 @@ export const useTorneosLogic = ({ routeDivisionId } = {}) => {
     }
   };
 
-  const moveTeamToParticipating = (teamId) => {
-    if(activeTournament) return;
+  const applyParticipants = (teamIds) => {
+    if (activeTournament) return "El torneo ya está activo.";
+
+    const nextIds = [...new Set(teamIds)];
+    const max = parseInt(form.maxTeams, 10) || 0;
+    if (max > 0 && nextIds.length > max) {
+      return `El cupo del torneo es de ${max} equipos.`;
+    }
+
     const minToRegister = parseInt(form.minPlayersToRegister, 10) || 0;
-    const team = allTeams.find((item) => item.id === teamId);
-    if (team && minToRegister > 0 && (team.playerCount || 0) < minToRegister) {
-        showToast(`"${team.name}" no cumple el mÃ­nimo de ${minToRegister} jugadores.`, "warning");
-        return;
+    const teamsById = new Map(allTeams.map((team) => [team.id, team]));
+    for (const teamId of nextIds) {
+      const team = teamsById.get(teamId);
+      if (!team) return "Uno de los equipos seleccionados ya no está disponible.";
+      if (team.status === TEAM_STATUS.SUSPENDED) return `${team.name} está suspendido.`;
+      if ((team.playerCount || 0) < minToRegister) {
+        return `${team.name} necesita al menos ${minToRegister} jugadores para participar.`;
+      }
     }
-    const max = parseInt(form.maxTeams || 0);
-    if (max > 0 && participatingIds.length >= max) {
-        showToast(`Cupo lleno. El límite es de ${max} equipos.`, "warning");
-        return;
-    }
-    setParticipatingIds(prev => [...prev, teamId]);
-  };
-  
-  const moveTeamToExcluded = (teamId) => {
-    if(!activeTournament) setParticipatingIds(prev => prev.filter(id => id !== teamId));
+
+    setParticipatingIds(nextIds);
+    return null;
   };
 
   const handleChange = (e) => {
@@ -557,8 +561,7 @@ export const useTorneosLogic = ({ routeDivisionId } = {}) => {
     actions: {
       handleSubmit, 
       handleChange,
-      onInclude: moveTeamToParticipating,
-      onExclude: moveTeamToExcluded,
+      applyParticipants,
       setReglas,
       resetDraftToLeagueRules,
       refreshData: fetchData,
