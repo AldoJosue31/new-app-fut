@@ -5,7 +5,9 @@ import styled, { keyframes } from "styled-components";
 import {
   RiArrowLeftLine,
   RiArrowRightLine,
+  RiCheckLine,
   RiCloseCircleLine,
+  RiCloseLine,
   RiErrorWarningLine,
   RiFileImageLine,
   RiFootballLine,
@@ -21,6 +23,7 @@ import {
   getScannedTeamNameMismatches,
   getScannedDateReview,
   resolveScannedPlayerMatches,
+  reviewScannedPlayers,
   resolveScannedTeamSides,
 } from "../../../../../../utils/cedulaScanMatching";
 import { normalizeScannedTime } from "../../../../../../utils/scannedScheduleUtils";
@@ -97,6 +100,64 @@ const playerDorsal = (player) => {
 };
 
 const toStatNumber = (value) => parseInt(value, 10) || 0;
+
+const playerLabel = player => {
+  const dorsal = playerDorsal(player);
+  return dorsal ? `${playerName(player)} · #${dorsal}` : playerName(player);
+};
+
+const reviewPlayerName = player => {
+  if (player.matched) return playerName(player.matched);
+  if (player.reviewStatus === "pending") {
+    return player.reviewCandidates.length === 1 ? playerLabel(player.reviewCandidates[0]) : "Varias coincidencias";
+  }
+  if (player.reviewStatus === "rejected") return "Sin asignar";
+  if (player.reviewStatus === "taken" || player.matchReason === "candidate-conflict") return "Jugador ya asignado";
+  return "Sin coincidencia";
+};
+
+function PlayerMatchReview({ player, scannedName, disabled, onDecide }) {
+  const [selection, setSelection] = useState("");
+  const { reviewCandidates, reviewStatus } = player;
+  if (reviewStatus !== "pending") {
+    return (
+      <MatchActions>
+        <span>{reviewStatus === "accepted" ? "Confirmado" : "Descartado"}</span>
+        <button type="button" disabled={disabled} onClick={() => onDecide(undefined)}
+          aria-label={`Cambiar decisión para ${scannedName}`}>Cambiar</button>
+      </MatchActions>
+    );
+  }
+
+  const multiple = reviewCandidates.length > 1;
+  const candidate = multiple
+    ? reviewCandidates.find(option => String(option.id) === selection)
+    : reviewCandidates[0];
+  return (
+    <MatchActions role="group" aria-label={`Revisar ${scannedName}`}>
+      {multiple && (
+        <select aria-label={`Jugador para ${scannedName}`} value={candidate?.id ?? ""}
+          disabled={disabled} onChange={event => setSelection(event.target.value)}>
+          <option value="">Elige un jugador</option>
+          {reviewCandidates.map(option => (
+            <option key={option.id} value={option.id}>{playerLabel(option)}</option>
+          ))}
+        </select>
+      )}
+      <span>{player.matchReason === "dorsal-name-conflict" ? "Revisa el dorsal" : "¿Coincide?"}</span>
+      <button type="button" className="confirm" title="Confirmar jugador"
+        aria-label={`Confirmar ${candidate ? playerLabel(candidate) : "jugador"} para ${scannedName}`}
+        disabled={disabled || !candidate} onClick={() => onDecide(candidate.id)}>
+        <RiCheckLine aria-hidden="true" />
+      </button>
+      <button type="button" className="reject" title="Dejar sin asignar"
+        aria-label={`Descartar sugerencia para ${scannedName}`}
+        disabled={disabled} onClick={() => onDecide(null)}>
+        <RiCloseLine aria-hidden="true" />
+      </button>
+    </MatchActions>
+  );
+}
 
 const createPlayerDetailImages = async (decoded) => {
   const regions = getCedulaPlayerDetailRegions(decoded.width, decoded.height);
@@ -225,6 +286,8 @@ export function CedulaScanFlow({
   const [applyScannedDate, setApplyScannedDate] = useState(false);
   const [applyScannedTime, setApplyScannedTime] = useState(false);
   const [scoreResolutions, setScoreResolutions] = useState({});
+  const [playerDecisions, setPlayerDecisions] = useState({});
+  const reviewPanelRef = useRef(null);
   const [hasAcceptedTeamMismatch, setHasAcceptedTeamMismatch] = useState(false);
   const progressTimerRef = useRef(null);
   const preparedImageRef = useRef(null);
@@ -396,7 +459,7 @@ export function CedulaScanFlow({
 
   const { zoomClicks: reviewPreviewZoomClicks, handlers: reviewPreviewZoomHandlers } = useCedulaPreviewZoom({ coarseDevice });
 
-  const interpretation = useMemo(() => {
+  const scanInterpretation = useMemo(() => {
     if (!rawScan) return null;
     const actualTeams = [
       { side: "local", id: match?.local?.id, name: match?.local?.name || "Local" },
@@ -414,8 +477,6 @@ export function CedulaScanFlow({
       minMargin: 0.05,
       strongThreshold: 0.82,
     });
-    const localPool = localPlayers.map(player => ({ player, scanSide: "local" }));
-    const visitPool = visitPlayers.map(player => ({ player, scanSide: "visit" }));
     const scannedRows = (rawScan.players || []).map((scannedPlayer, index) => ({
       scannedPlayer,
       index,
@@ -424,37 +485,28 @@ export function CedulaScanFlow({
         : scannedPlayer.team === "local" ? localSide : null,
     }));
     const resolvedPlayers = Array(scannedRows.length);
-    const claimedPlayerIds = new Set();
     const resolveRows = (rows, pool, skippedReason = null) => {
       const matches = resolveScannedPlayerMatches(
         rows.map(row => row.scannedPlayer),
         pool,
         {
-          getRowName: row => row.name,
+          getRowName: row => row.observedName || row.name,
           getRowDorsal: row => row.jerseyNumber,
-          getCandidateName: candidate => playerName(candidate.player),
-          getCandidateDorsal: candidate => playerDorsal(candidate.player),
-          getCandidateKey: (candidate, candidateIndex) => (
-            `${candidate.scanSide}:${candidate.player.id ?? candidate.player.player_id ?? candidateIndex}`
-          ),
+          getCandidateName: playerName,
+          getCandidateDorsal: playerDorsal,
         },
       );
       rows.forEach((row, rowIndex) => {
         const matchResult = matches[rowIndex];
-        const candidate = matchResult?.matched || null;
-        const candidateId = candidate
-          ? `${candidate.scanSide}:${candidate.player.id ?? candidate.player.player_id ?? `${playerName(candidate.player)}|${playerDorsal(candidate.player)}`}`
-          : "";
-        const conflictsWithResolvedGroup = candidateId && claimedPlayerIds.has(candidateId);
-        if (candidateId && !conflictsWithResolvedGroup) claimedPlayerIds.add(candidateId);
         resolvedPlayers[row.index] = {
           ...row.scannedPlayer,
+          scanIndex: row.index,
           side: row.side,
-          matched: candidate && !conflictsWithResolvedGroup ? candidate.player : null,
-          confidence: candidate && !conflictsWithResolvedGroup ? matchResult.score : 0,
-          matchMethod: candidate && !conflictsWithResolvedGroup ? matchResult.method : null,
-          matchReason: skippedReason
-            || (conflictsWithResolvedGroup ? "candidate-conflict" : matchResult?.reason || null),
+          matched: matchResult.matched,
+          reviewCandidates: matchResult.reviewCandidates,
+          confidence: matchResult.matched ? matchResult.score : 0,
+          matchMethod: matchResult.matched ? matchResult.method : null,
+          matchReason: skippedReason || matchResult.reason,
         };
       });
     };
@@ -463,16 +515,15 @@ export function CedulaScanFlow({
     // plantel rival para completar un nombre dudoso o un dorsal coincidente.
     resolveRows(
       scannedRows.filter(row => row.side === "local"),
-      localPool,
-      localPool.length === 0 ? "no-registered-players" : null,
+      localPlayers,
+      localPlayers.length === 0 ? "no-registered-players" : null,
     );
     resolveRows(
       scannedRows.filter(row => row.side === "visit"),
-      visitPool,
-      visitPool.length === 0 ? "no-registered-players" : null,
+      visitPlayers,
+      visitPlayers.length === 0 ? "no-registered-players" : null,
     );
     resolveRows(scannedRows.filter(row => !row.side), [], "unassigned-team");
-    const players = resolvedPlayers.filter(Boolean);
     const scores = { local: 0, visit: 0 };
     scores[localSide] = Number(rawScan.localTeam?.score) || 0;
     scores[visitorSide] = Number(rawScan.visitorTeam?.score) || 0;
@@ -510,7 +561,7 @@ export function CedulaScanFlow({
       localSide,
       visitorSide,
       referee: refereeMatch?.option || null,
-      players,
+      players: resolvedPlayers,
       scores,
       penalties,
       walkover,
@@ -519,6 +570,11 @@ export function CedulaScanFlow({
       observations: rawScan.observations || "",
     };
   }, [localPlayers, match, rawScan, referees, visitPlayers]);
+
+  const interpretation = scanInterpretation && {
+    ...scanInterpretation,
+    players: reviewScannedPlayers(scanInterpretation.players, playerDecisions),
+  };
 
   const scanImage = async () => {
     if (!file || !cooldownHydrated || cooldownScope !== scanScope || !scanScope || scanInFlightRef.current) return;
@@ -573,6 +629,7 @@ export function CedulaScanFlow({
       const data = await waitForCedulaScan(request, controller.signal);
       if (!isCurrent()) return;
       setScanProgress(100);
+      setPlayerDecisions({});
       setRawScan({ ...emptyScan, ...data.scan });
       setHasCachedScan(Boolean(fingerprint));
     } catch (error) {
@@ -753,9 +810,19 @@ export function CedulaScanFlow({
     );
   }
 
+  const pendingCount = interpretation.players.filter(player => player.reviewStatus === "pending").length;
+  const focusPendingPlayer = () => {
+    const row = reviewPanelRef.current?.querySelector("li.pending");
+    row?.scrollIntoView({ block: "center" });
+    row?.querySelector("select, button:enabled")?.focus({ preventScroll: true });
+  };
+  const decidePlayer = (index, decision) => {
+    setPlayerDecisions(current => ({ ...current, [index]: decision }));
+    setScoreResolutions({});
+  };
   const teamsWithoutMatchedPlayers = interpretation.teams.filter(team => (
     Number(interpretation.scores[team.side]) > 0
-    && !interpretation.players.some(player => player.side === team.side && player.matched)
+    && !interpretation.players.some(player => player.side === team.side && (player.matched || player.reviewStatus === "pending"))
   ));
   const automaticallyUnassignedSides = new Set(
     teamsWithoutMatchedPlayers.map(team => team.side),
@@ -771,6 +838,7 @@ export function CedulaScanFlow({
   );
   const unlinkedPlayers = interpretation.players.filter(
     player => !player.matched
+      && player.reviewStatus !== "pending"
       && !automaticallyUnassignedSides.has(player.side)
       && !sidesWithoutRegisteredPlayers.has(player.side),
   ).length;
@@ -865,7 +933,7 @@ export function CedulaScanFlow({
     ? `W.O. · ${rawScan.walkover.evidence || "Inasistencia detectada"}`
     : "Resultado regular";
   const applyScan = async () => {
-    if (applying) return;
+    if (applying || pendingCount || hasUnresolvedScores) return;
     setApplying(true);
     try {
       await onApply({
@@ -1149,7 +1217,7 @@ export function CedulaScanFlow({
               />
             </ReviewDataPanel>
 
-            {scoreDiscrepancies.length > 0 && (
+            {!pendingCount && scoreDiscrepancies.length > 0 && (
               <ScoreDiscrepancyPanel aria-labelledby="score-discrepancy-title">
                 <ScoreDiscrepancyHeading>
                   <RiErrorWarningLine aria-hidden="true" />
@@ -1213,11 +1281,13 @@ export function CedulaScanFlow({
               </ScoreDiscrepancyPanel>
             )}
 
-            <ReviewPlayersPanel aria-labelledby="review-players-title">
+            <ReviewPlayersPanel ref={reviewPanelRef} aria-labelledby="review-players-title">
               <ReviewSectionHeader>
                 <div>
                   <strong id="review-players-title">Jugadores interpretados</strong>
-                  <span>El nombre interpretado va arriba, la lectura escaneada debajo y las tarjetas quedan junto al nombre.</span>
+                  <span>{pendingCount
+                    ? "Compara cada sugerencia con la cédula. Confirma con la palomita o descarta con la tache."
+                    : "El nombre del plantel aparece arriba y la lectura de la cédula debajo."}</span>
                 </div>
               </ReviewSectionHeader>
               <PlayerGroups aria-label="Jugadores interpretados con lectura escaneada por equipo">
@@ -1225,7 +1295,7 @@ export function CedulaScanFlow({
                   <TeamPlayerGroup key={group.side}>
                     <PlayerGroupHeading>
                       <div className="group-copy">
-                        <span>{group.side === "local" ? "Equipo local" : "Equipo B"}</span>
+                        <span>{group.side === "local" ? "Equipo local" : "Equipo visitante"}</span>
                         <strong>{group.name}</strong>
                       </div>
                       <span>{group.registeredPlayerCount === 0
@@ -1242,24 +1312,24 @@ export function CedulaScanFlow({
                     )}
                     {group.players.length ? (
                       <GroupedPlayerList>
-                        {group.players.map((player, index) => {
-                          const registeredName = player.matched ? playerName(player.matched) : "";
-                          const scannedName = player.name || "Nombre ilegible";
+                        {group.players.map(player => {
+                          const pending = player.reviewStatus === "pending";
+                          const scannedName = player.observedName || player.name || "Nombre ilegible";
                           const goalCount = Math.max(0, toStatNumber(player.goals));
                           const yellowCards = Math.max(0, toStatNumber(player.yellowCards));
                           const redCards = Math.max(0, toStatNumber(player.redCards));
                           const needsGoalReview = player.goalsLegible === false || player.goalsConfidence === "low";
                           return (
                             <li
-                              key={group.side + "-" + (player.matched?.id || player.name) + "-" + index}
+                              key={player.scanIndex}
                               className={[
-                                !player.matched ? "unlinked" : "",
+                                pending ? "pending" : !player.matched ? "unlinked" : "",
                                 needsGoalReview ? "goal-review" : "",
                               ].filter(Boolean).join(" ")}
                             >
                               <div className="player-copy">
                                 <div className="player-header">
-                                  <span className="player-name">{registeredName || "Sin coincidencia"}</span>
+                                  <span className="player-name">{reviewPlayerName(player)}</span>
                                   {(yellowCards > 0 || redCards > 0) && (
                                     <div className="player-badges" aria-label="Tarjetas detectadas">
                                       {yellowCards > 0 && (
@@ -1283,13 +1353,21 @@ export function CedulaScanFlow({
                                     </div>
                                   )}
                                 </div>
-                                <small className="scanned-value">Escaneado: {scannedName}{player.jerseyNumber ? " ? #" + player.jerseyNumber : ""}</small>
+                                <small className="scanned-value">Escaneado: {scannedName}{player.jerseyNumber ? " · #" + player.jerseyNumber : ""}</small>
                                 {needsGoalReview && <small className="goal-status">Revisar GOL: {player.goalEvidence || "celda poco legible"}</small>}
+                                {player.reviewStatus && player.reviewStatus !== "taken" && (
+                                  <PlayerMatchReview
+                                    player={player}
+                                    scannedName={scannedName}
+                                    disabled={applying}
+                                    onDecide={decision => decidePlayer(player.scanIndex, decision)}
+                                  />
+                                )}
                               </div>
                               {goalCount > 0 && (
                                 <span
                                   className="player-stats player-badge player-badge--goal"
-                                  title={player.goalEvidence || (!registeredName ? "Estas estadisticas individuales no se asignaran a un jugador" : undefined)}
+                                  title={player.goalEvidence || (!player.matched && !pending ? "Estas estadísticas individuales quedarán sin asignar" : undefined)}
                                 >
                                   <RiFootballLine aria-hidden="true" />
                                   {goalCount}
@@ -1312,7 +1390,7 @@ export function CedulaScanFlow({
               return (
                 <ReviewNotice $tone="warning" key={'unassigned-' + team.side}>
                   {hasRegisteredRoster
-                    ? "Ningun nombre escaneado de " + team.name + " coincide de forma segura con su plantel. Se conservara el marcador de " + teamScore + " " + (teamScore === 1 ? "gol" : "goles") + "; los goles quedaran sin asignar."
+                    ? `No se asignaron jugadores de ${team.name}. Se conservará el marcador de ${teamScore} ${teamScore === 1 ? "gol" : "goles"} sin asignar.`
                     : team.name + " no tiene jugadores registrados. Se omite la interpretacion de nombres y el marcador de " + teamScore + " " + (teamScore === 1 ? "gol quedara" : "goles quedaran") + " sin asignar."}
                 </ReviewNotice>
               );
@@ -1325,7 +1403,7 @@ export function CedulaScanFlow({
             )}
             {unlinkedPlayers > 0 && (
               <ReviewNotice $tone="warning">
-                {unlinkedPlayers} {unlinkedPlayers === 1 ? "nombre detectado no tiene" : "nombres detectados no tienen"} un jugador equivalente en el plantel registrado. El marcador se conservara; sus estadisticas individuales quedaran sin asignar.
+                {unlinkedPlayers} {unlinkedPlayers === 1 ? "fila quedó sin jugador" : "filas quedaron sin jugador"}. Sus estadísticas individuales no se aplicarán.
               </ReviewNotice>
             )}
             {uncertainGoalRows.length > 0 && (
@@ -1346,11 +1424,13 @@ export function CedulaScanFlow({
         <SecondaryAction type="button" onClick={onBack} disabled={applying}>Cancelar</SecondaryAction>
         <PrimaryAction
           type="button"
-          disabled={hasUnresolvedScores || applying}
-          title={hasUnresolvedScores ? "Resuelve las diferencias de goles antes de continuar" : undefined}
-          onClick={applyScan}
+          disabled={(!pendingCount && hasUnresolvedScores) || applying}
+          title={!pendingCount && hasUnresolvedScores ? "Resuelve las diferencias de goles antes de continuar" : undefined}
+          onClick={pendingCount ? focusPendingPlayer : applyScan}
         >
-          {applying ? "Preparando foto…" : hasUnresolvedScores ? "Elige como guardar los goles" : "Aplicar escaneo"}
+          {applying ? "Preparando foto…" : pendingCount
+            ? `Revisar ${pendingCount} ${pendingCount === 1 ? "nombre" : "nombres"}`
+            : hasUnresolvedScores ? "Elige cómo guardar los goles" : "Aplicar escaneo"}
         </PrimaryAction>
       </ScanReviewFooter>
     </ScanShell>
@@ -1777,7 +1857,7 @@ const PlayerList = styled.ul`
 `;
 const PlayerGroups = styled.div`
   display:grid;
-  grid-template-columns:repeat(2,minmax(0,1fr));
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));
   gap:12px;
   margin-top:12px;
 
@@ -1811,6 +1891,25 @@ const GroupedPlayerList = styled(PlayerList)`
   .player-copy .scanned-value{color:${({theme})=>theme.text};opacity:.62;}
   li.unlinked{color:${v.rojo};}
   li.unlinked .player-stats{color:inherit;opacity:.9;}
+  li.pending{background:${({theme})=>theme.bgcards};box-shadow:inset 3px 0 ${v.colorPrincipal};}
+`;
+const MatchActions = styled.div`
+  display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:3px;color:${({theme})=>theme.text};
+  font-size:.75rem;font-weight:600;
+  span{flex:1 1 46px;}
+  select,button{
+    min-height:36px;min-width:0;border-radius:9px;border:1px solid ${({theme})=>theme.bg4};
+    background:${({theme})=>theme.bgcards};color:inherit;font:inherit;cursor:pointer;
+    &:focus-visible{outline:2px solid ${v.colorPrincipal};outline-offset:2px;}
+    &:disabled{opacity:.45;cursor:default;}
+  }
+  select{width:100%;padding:4px;}
+  button{display:grid;place-items:center;min-width:36px;padding:4px 8px;}
+  button:hover:not(:disabled){border-color:currentColor;}
+  button.confirm,button.reject{font-size:1.15rem;}
+  button.confirm{color:${({theme})=>theme.tournamentDashboard?.metrics?.accentStrong || v.verde};background:${v.verde}20;}
+  button.reject{color:${({theme})=>theme.tournamentDashboard?.metrics?.danger || v.rojo};background:${v.rojo}18;}
+  @media(pointer:coarse){button,select{min-height:44px;}button{min-width:44px;}}
 `;
 const PlayerGroupEmpty = styled.p`
   margin:0;padding:6px 8px;color:${({theme})=>theme.text};font-size:.78rem;line-height:1.4;opacity:.64;
