@@ -34,11 +34,10 @@ export const createDivisionForCurrentUser = async (name) => {
   if (error) throw error;
 };
 
-export const deleteDivisionById = async (divisionId) => {
-  const { error } = await supabase
-    .from("divisions")
-    .delete()
-    .eq("id", divisionId);
+export const deleteDivisionById = async (divisionId, leagueId) => {
+  const query = supabase.from("divisions").delete().eq("id", divisionId);
+  if (leagueId != null) query.eq("league_id", leagueId);
 
+  const { error } = await query.select("id").single();
   if (error) throw error;
 };

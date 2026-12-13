@@ -98,6 +98,84 @@ const expectMode = async (page, view) => {
 
 const definitionPath = "/division/94/torneos/123/definir";
 
+test("resalta y selecciona divisiones del sidebar compacto al mantener pulsado el ratón", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.use.hasTouch, "El sidebar compacto se muestra en pantallas de escritorio");
+  await page.setViewportSize({ width: 1280, height: 650 });
+  await page.addInitScript(() => window.localStorage.setItem("theme", "light"));
+  await page.route("**/rest/v1/divisions?**", (route) => route.fulfill({
+    json: [division, { ...division, id: 95, name: "Segunda" }, { ...division, id: 96, name: "Tercera" }],
+  }));
+
+  await page.goto("/dashboard");
+  const sidebar = page.locator("#app-sidebar");
+  const trigger = sidebar.getByRole("button", { name: /^Cambiar división/ });
+  const menu = page.getByRole("menu", { name: "Divisiones" });
+  const option = (name) => menu.getByRole("menuitemradio", { name, exact: true });
+
+  await trigger.click();
+  await expect(menu).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(option("Primera")).toHaveAttribute("aria-checked", "true");
+  await expect(option("Primera")).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(option("Tercera")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(trigger).toBeFocused();
+
+  await trigger.click();
+  await option("Tercera").click();
+  await expect(trigger).toHaveAccessibleName("Cambiar división (Tercera)");
+  await expect(trigger).toBeEnabled();
+  await expect(menu).toBeHidden();
+
+  await page.locator('label[for="theme-switch"]').click();
+  await trigger.hover();
+  await page.mouse.down({ button: "left" });
+  await expect(menu).toHaveCSS("background-color", "rgb(16, 25, 29)");
+  await expect(option("Tercera")).toHaveAttribute("aria-checked", "true");
+  await option("Segunda").hover();
+  await expect(option("Segunda")).toHaveCSS("background-color", "rgb(19, 31, 36)");
+  await page.mouse.up({ button: "left" });
+  await expect(trigger).toHaveAccessibleName("Cambiar división (Segunda)");
+  await expect(trigger).toBeEnabled();
+  await expect(menu).toBeHidden();
+
+  await trigger.hover();
+  await page.mouse.down({ button: "right" });
+  await expect(menu).toBeVisible();
+  await option("Primera").hover();
+  await expect(option("Primera")).toHaveCSS("background-color", "rgb(19, 31, 36)");
+  await option("Tercera").hover();
+  await expect(option("Tercera")).toHaveCSS("background-color", "rgb(19, 31, 36)");
+  await expect(option("Primera")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(option("Segunda")).toHaveAttribute("aria-checked", "true");
+  await page.mouse.move(900, 320);
+  await expect(option("Tercera")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await option("Tercera").hover();
+  await page.mouse.up({ button: "right" });
+  await expect(trigger).toHaveAccessibleName("Cambiar división (Tercera)");
+  await expect(trigger).toBeEnabled();
+  await expect(menu).toBeHidden();
+
+  await trigger.hover();
+  await page.mouse.down({ button: "left" });
+  await expect(menu).toBeVisible();
+  await page.mouse.move(900, 320);
+  await page.mouse.up({ button: "left" });
+  await expect(menu).toBeHidden();
+  await expect(trigger).toHaveAccessibleName("Cambiar división (Tercera)");
+
+  await trigger.click();
+  await expect(menu).toBeVisible();
+  await trigger.click();
+  await expect(menu).toBeHidden();
+
+  await trigger.click();
+  await page.getByRole("button", { name: "Abrir menú", exact: true }).click();
+  await expect(menu).toBeHidden();
+  await expect(sidebar.getByRole("combobox", { name: "División actual" })).toHaveValue("96");
+});
+
 test("gestiona los equipos del torneo por arrastre y conserva las reglas de inscripción", async ({ page }, testInfo) => {
   const players = Array.from({ length: 7 }, (_, index) => ({ id: 100 + index }));
   const setupTeams = [

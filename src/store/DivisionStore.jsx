@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { supabase } from "../lib/supabase/browserClient.js";
 
+let latestStructureRequest = 0;
+
 export const useDivisionStore = create(
   persist(
     (set, get) => ({
@@ -13,12 +15,15 @@ export const useDivisionStore = create(
 
       // ACCIONES
       fetchDivisiones: async () => {
+        const requestId = ++latestStructureRequest;
         set({ isLoading: true });
         try {
           const { data: { user } } = await supabase.auth.getUser();
           if (!user) {
-             set({ categorias: [], divisiones: [], selectedDivision: null, isLoading: false });
-             return;
+            if (requestId === latestStructureRequest) {
+              set({ categorias: [], divisiones: [], selectedDivision: null });
+            }
+            return false;
           }
 
           // 1. Traer Categorías
@@ -39,24 +44,16 @@ export const useDivisionStore = create(
 
           if (divError) throw divError;
 
-          set({ categorias: catData, divisiones: divData });
-
-          // Autoseleccionar si no hay nada seleccionado
-          const state = get();
-          if (divData && divData.length > 0) {
-            const currentSelected = state.selectedDivision;
-            const stillExists = currentSelected && divData.find(d => d.id === currentSelected.id);
-            if (!currentSelected || !stillExists) {
-              set({ selectedDivision: divData[0] });
-            }
-          } else {
-            set({ selectedDivision: null });
+          if (requestId === latestStructureRequest) {
+            const selectedDivision = divData.find(d => d.id === get().selectedDivision?.id) ?? divData[0] ?? null;
+            set({ categorias: catData, divisiones: divData, selectedDivision });
           }
+          return true;
         } catch (error) {
           console.error("Error cargando estructura:", error.message);
-          set({ categorias: [], divisiones: [], selectedDivision: null });
+          return false;
         } finally {
-          set({ isLoading: false });
+          if (requestId === latestStructureRequest) set({ isLoading: false });
         }
       },
 
@@ -64,35 +61,24 @@ export const useDivisionStore = create(
         set({ selectedDivision: divisionObject });
       },
 
-      // --- ESTA ES LA FUNCIÓN QUE FALTABA ---
-      // Reordenar jerarquías (Drag & Drop)
       updateDivisionTiers: async (reorderedDivisions) => {
-        const previousDivisions = get().divisiones;
-        // Optimistic update para la vista
-        set({ divisiones: reorderedDivisions });
-
-        try {
-          const updates = reorderedDivisions.map((div) => ({
-            id: div.id,
-            league_id: div.league_id,
-            name: div.name,
-            category_id: div.category_id, // Apuntando a la nueva llave foránea
-            tier: div.tier 
+        const currentDivisions = new Map(get().divisiones.map((division) => [division.id, division]));
+        const changes = reorderedDivisions
+          .filter((division) => currentDivisions.get(division.id)?.tier !== division.tier)
+          .map(({ id, category_id, tier }) => ({
+            id,
+            category_id,
+            tier,
+            previous_tier: currentDivisions.get(id)?.tier ?? null,
           }));
+        if (changes.length === 0) return;
 
-          const { error } = await supabase
-            .from('divisions')
-            .upsert(updates, { onConflict: 'id' });
-
-          if (error) throw error;
-        } catch (error) {
-          console.error("Error actualizando jerarquías:", error);
-          // Revertir si hay error en base de datos
-          set({ divisiones: previousDivisions });
-        }
+        const { error } = await supabase.rpc('update_division_tiers', { changes });
+        if (error) throw error;
       },
 
       resetStore: () => {
+        latestStructureRequest++;
         set({ categorias: [], divisiones: [], selectedDivision: null, isLoading: false });
       }
     }),
