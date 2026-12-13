@@ -16,6 +16,7 @@ export type RawScheduleSection = RawScheduleFields & {
     RawScheduleFields & { localTeam?: unknown; visitorTeam?: unknown }
   >;
   byeTeam?: unknown;
+  ambiguousBye?: boolean;
 };
 
 export type RawScheduleEntry = RawScheduleFields & {
@@ -244,6 +245,7 @@ const resolveTeam = (rawName: unknown, teams: RegisteredTeam[]) => {
 const canonicalizeSection = (
   section: RawScheduleSection,
   context: SelectionContext,
+  minimumTeamConfidence = 0,
 ) => {
   const usedIds = new Set<string>();
   const acceptedMatches = [] as Array<{
@@ -268,7 +270,8 @@ const canonicalizeSection = (
       .map((rawMatch, sourceIndex) => {
         const local = resolveTeam(rawMatch?.localTeam, context.teams);
         const visitor = resolveTeam(rawMatch?.visitorTeam, context.teams);
-        if (!local || !visitor || local.team.id === visitor.team.id) {
+        if (!local || !visitor || local.team.id === visitor.team.id ||
+          local.score < minimumTeamConfidence || visitor.score < minimumTeamConfidence) {
           rejectedMatches += 1;
           return null;
         }
@@ -326,7 +329,7 @@ const canonicalizeSection = (
     }));
 
   let bye = resolveTeam(section.byeTeam, context.teams);
-  if (bye && usedIds.has(bye.team.id)) bye = null;
+  if (bye && (usedIds.has(bye.team.id) || bye.score < minimumTeamConfidence)) bye = null;
   let byeInferred = false;
   if (
     !bye && context.teams.length % 2 === 1 && matches.length === expectedMatches
@@ -374,22 +377,26 @@ const canonicalizeSection = (
   };
 };
 
-export const selectScheduleForDivision = (
-  raw: RawScheduleScan,
-  context: SelectionContext,
-) => {
+const normalizeHeader = (value: unknown) =>
+  text(value).normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+const officialRoundNumber = (value: unknown) => {
+  const match = text(value).match(/^(?:(?:jornada|fecha)\s+)?#?\s*(\d+)$/i);
+  return match ? Number(match[1]) : null;
+};
+
+const getScheduleSections = (raw: RawScheduleScan) => {
   const groupedEntries = new Map<string, RawScheduleSection>();
   for (
     const entry of (Array.isArray(raw?.entries) ? raw.entries : []).slice(
       0,
-      100,
+      300,
     )
   ) {
     const divisionLabel = text(entry?.divisionLabel);
     const roundLabel = text(entry?.roundLabel);
-    const key = `${normalizeTeamName(divisionLabel)}::${
-      normalizeTeamName(roundLabel)
-    }`;
+    const key = JSON.stringify([normalizeHeader(divisionLabel), normalizeHeader(roundLabel)]);
     const section = groupedEntries.get(key) || {
       divisionLabel,
       roundLabel,
@@ -410,20 +417,41 @@ export const selectScheduleForDivision = (
       });
     }
     const byeTeam = text(entry?.byeTeam);
-    if (byeTeam) section.byeTeam = byeTeam;
+    if (byeTeam) {
+      if (section.byeTeam) section.ambiguousBye = true;
+      section.byeTeam = byeTeam;
+    }
     groupedEntries.set(key, section);
   }
 
-  const sections = groupedEntries.size
+  return groupedEntries.size
     ? [...groupedEntries.values()]
     : Array.isArray(raw?.sections) && raw.sections.length
     ? raw.sections.slice(0, 24)
     : [{ matches: raw?.matches, byeTeam: raw?.byeTeam }];
+};
+
+export const selectScheduleForDivision = (
+  raw: RawScheduleScan,
+  context: SelectionContext,
+  { requireExactHeadings = false } = {},
+) => {
+  const sections = getScheduleSections(raw);
+  const division = normalizeHeader(context.divisionName);
+  const roundNumber = officialRoundNumber(context.roundTitle);
   const candidates = sections
-    .map((section) => canonicalizeSection(section || {}, context))
+    .filter((section) => !requireExactHeadings || (
+      section && division && roundNumber !== null &&
+      normalizeHeader(section.divisionLabel) === division &&
+      officialRoundNumber(section.roundLabel) === roundNumber &&
+      section.matches?.length === Math.floor(context.teams.length / 2) &&
+      !section.ambiguousBye &&
+      Boolean(section.byeTeam) === (context.teams.length % 2 === 1)
+    ))
+    .map((section) => canonicalizeSection(section || {}, context, requireExactHeadings ? 0.86 : 0))
     .filter((candidate) => candidate.matches.length > 0)
     .sort((a, b) => b.score - a.score);
-  const selected = candidates[0];
+  const selected = requireExactHeadings && candidates.length !== 1 ? null : candidates[0];
   const expectedTeamCount = context.teams.length;
 
   if (!selected) {
@@ -448,7 +476,10 @@ export const selectScheduleForDivision = (
     expectedTeamCount,
     sourceDivision: selected.divisionLabel,
     sourceRound: selected.roundLabel,
-    complete: selected.isComplete,
+    complete: selected.isComplete && (!requireExactHeadings || (
+      selected.rejectedMatches === 0 && !selected.byeInferred &&
+      selected.matchedTeamCount === expectedTeamCount
+    )),
     byeInferred: selected.byeInferred,
   };
 };

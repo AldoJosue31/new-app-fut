@@ -519,6 +519,121 @@ test("Editar reutiliza los partidos cargados y conserva el borrador de la jornad
   await expect(weekStart).toHaveValue("2026-11-04");
 });
 
+test("un solo escaneo deja roles revisables en tres divisiones tras recargar", async ({ page, isMobile }) => {
+  const groups = ["Primera", "Segunda", "Tercera", "Cuarta"].map((name, index) => {
+    const groupDivision = { ...division, id: division.id + index, name };
+    const groupTournament = { ...tournament, id: tournament.id + index, division: groupDivision, division_id: groupDivision.id };
+    const jornada = { ...jornadas[1], id: 500 + index, tournament_id: groupTournament.id, name: "Jornada 5" };
+    const groupTeams = teams.map((team) => ({ ...team, id: team.id + 10 * index, division_id: groupDivision.id }));
+    groupTournament.jornadas = [jornada];
+    groupTournament.config = { ...tournament.config, participatingIds: groupTeams.map((team) => team.id) };
+    const match = {
+      ...matches[1], id: 600 + index, jornada_id: jornada.id, jornadas: jornada,
+      team1_id: groupTeams[0].id, team2_id: groupTeams[1].id, result_revision: 1,
+    };
+    return { division: groupDivision, tournament: groupTournament, jornada, teams: groupTeams, match };
+  });
+  const [source, ...destinations] = groups;
+  const drafts = new Map();
+  let scanRequests = 0;
+  const scanFor = ({ teams: [local, visitor] }) => ({
+    matches: [{ localTeamId: String(local.id), visitorTeamId: String(visitor.id), date: "2026-11-06", time: "17:00" }],
+  });
+  await page.addInitScript(() => { window.Worker = undefined; });
+  await page.route("**/api/divisions/*/workspace", (route) => {
+    const id = Number(new URL(route.request().url()).pathname.split("/").at(-2));
+    const group = groups.find(({ division }) => division.id === id);
+    return route.fulfill({ json: { division: group.division, activeTournament: group.tournament, league,
+      teams: group.teams, matches: [group.match], standings: [] } });
+  });
+  await page.route("**/functions/v1/procesar-rol-juego", async (route) => {
+    scanRequests += 1;
+    const request = route.request();
+    const form = await new Response(request.postDataBuffer(), { headers: { "content-type": request.headers()["content-type"] } }).formData();
+    const context = JSON.parse(form.get("scanContext"));
+    expect(context.reuseTargets.map((target) => target.jornadaId)).toEqual(destinations.map(({ jornada }) => String(jornada.id)));
+    return route.fulfill({ json: { scan: scanFor(source), reusableScans: destinations.map((group) => ({
+      jornadaId: String(group.jornada.id), scan: scanFor(group),
+    })) } });
+  });
+  await page.route("**/rest/v1/**", (route) => {
+    const request = route.request();
+    const { pathname, searchParams } = new URL(request.url());
+    const table = pathname.split("/").at(-1);
+    const eq = (key) => Number(searchParams.get(key)?.replace(/^eq\./, ""));
+    const group = groups.find(({ tournament, jornada }) =>
+      tournament.id === eq("id") || tournament.id === eq("tournament_id") ||
+      tournament.id === eq("jornadas.tournament_id") || jornada.id === eq("jornada_id"));
+    if (table === "shared_role_scan_drafts") {
+      if (request.method() === "POST") {
+        const draft = request.postDataJSON();
+        drafts.set(Number(draft.destination_jornada_id), draft);
+        return route.fulfill({ status: 201 });
+      }
+      if (request.method() === "DELETE") {
+        const id = eq("destination_jornada_id");
+        expect(searchParams.get("revision")).toBe(`eq.${drafts.get(id).revision}`);
+        drafts.delete(id);
+        return route.fulfill({ status: 204 });
+      }
+      const ids = searchParams.get("destination_jornada_id").slice(4, -1).split(",").map(Number);
+      return route.fulfill({ json: ids.flatMap((id) => drafts.has(id) ? [drafts.get(id)] : []) });
+    }
+    if (table === "divisions" && searchParams.get("select")?.includes("tournaments(")) {
+      return route.fulfill({ json: destinations.map(({ division, tournament }) => ({ ...division, tournaments: [tournament] })) });
+    }
+    if (table === "divisions") return route.fulfill({ json: groups.map(({ division }) => division) });
+    if (table === "teams") return route.fulfill({ json: groups.flatMap(({ teams }) => teams) });
+    if (table === "save_match_result_atomic") {
+      const body = request.postDataJSON();
+      const { match } = groups.find(({ match }) => match.id === body.p_match_id);
+      Object.assign(match, body.p_updates, { result_revision: match.result_revision + 1 });
+      return route.fulfill({ json: { match } });
+    }
+    if (table === "tournaments" && group && request.method() === "PATCH") {
+      Object.assign(group.tournament, request.postDataJSON());
+      return route.fulfill({ status: 204 });
+    }
+    if (table === "tournaments" && group) return route.fulfill({ json: group.tournament });
+    if (table === "jornadas" && group) return route.fulfill({ json: [group.jornada] });
+    if (table === "matches") return route.fulfill({ json: group ? [group.match] : [] });
+    return route.fallback();
+  });
+
+  const openEditor = async ({ division, tournament, jornada }) => {
+    await page.goto(`/division/${division.id}/torneos/${tournament.id}/jornadas/${jornada.id}/list`);
+    if (isMobile) await page.getByRole("button", { name: "Mostrar controles" }).click();
+    await page.getByRole("button", { name: "Reorganizar partidos futuros" }).click();
+  };
+  const applyAndSave = async () => {
+    await page.getByRole("button", { name: "Aplicar y bloquear jornada" }).click();
+    await page.getByRole("button", { name: "Guardar Cambios" }).click();
+    await expect(page.getByRole("heading", { name: "Reorganizar Calendario" })).toBeHidden();
+  };
+  await openEditor(source);
+  await page.getByRole("button", { name: "Escanear rol de juego de Jornada 5" }).click();
+  const image = await page.evaluate(() => document.createElement("canvas").toDataURL("image/png").split(",")[1]);
+  await page.locator('input[type="file"]:not([capture])').setInputFiles({
+    name: "rol.png", mimeType: "image/png", buffer: Buffer.from(image, "base64"),
+  });
+  await page.getByRole("button", { name: "Escanear rol", exact: true }).click();
+  for (const { division } of destinations) await page.getByRole("checkbox", { name: `${division.name} · Jornada 5` }).check();
+  expect(drafts.size).toBe(0);
+  await applyAndSave();
+  expect(drafts.size).toBe(3);
+
+  for (const group of destinations) {
+    await openEditor(group);
+    await page.getByRole("button", { name: "Revisar rol guardado de Jornada 5" }).click();
+    await expect(page.getByLabel("Local", { exact: true })).toHaveValue(String(group.teams[0].id));
+    await expect(page.getByLabel("Guardar fechas y horas detectadas")).toBeChecked();
+    await applyAndSave();
+    expect(group.match.date).toMatch(/^2026-11-06[T ]17:00/);
+  }
+  expect(drafts.size).toBe(0);
+  expect(scanRequests).toBe(1);
+});
+
 test("Plantilla Reglas guarda el mínimo para inscribir junto con las reglas existentes", async ({ page }) => {
   const rules = { minPlayers: 8, maxPlayers: 22, winPoints: 3 };
   let savedLeague = { ...league, default_config: JSON.stringify(rules) };

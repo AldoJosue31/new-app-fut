@@ -103,8 +103,12 @@ Variables de las funciones:
 | `GEMINI_CEDULA_MODEL` | ID de modelo | Principal para cedulas; predeterminado `gemini-4-hydrogen`, con thinking `low` para reducir latencia |
 | `GEMINI_CEDULA_FALLBACK_MODEL` | ID de modelo | Respaldo para cedulas; predeterminado `gemini-3.8-flash` |
 | `GEMINI_CEDULA_EXTRA_FALLBACK_MODEL` | ID de modelo u `off` | Ultimo respaldo de cedulas cuando los anteriores fallan; predeterminado `gemini-3.6-flash`, dentro del mismo plazo total |
-| `GEMINI_MODEL` | ID de modelo | Principal para roles; predeterminado `gemini-3.8-flash` |
-| `GEMINI_FALLBACK_MODEL` | ID de modelo | Respaldo para roles; predeterminado `gemini-3.6-flash` |
+| `GEMINI_MODEL` | ID de modelo | Principal para roles. El valor predeterminado es `gemini-4-hydrogen`, con thinking `low`. |
+| `GEMINI_FALLBACK_MODEL` | ID de modelo | Respaldo para roles. El valor predeterminado es `gemini-3.8-flash`. |
+
+Los valores configurados para roles tienen prioridad sobre los predeterminados. La función incluye ambos modelos en la huella de la lectura y prueba el respaldo si el principal devuelve JSON inválido o una respuesta sin la estructura esperada.
+
+El escáner de roles concede hasta 50 segundos al principal y 60 al respaldo dentro de un plazo total de 120 segundos. La preparación de la solicitud y el margen de respuesta reducen el tiempo restante cuando corresponde.
 
 Ambas funciones cambian al modelo de respaldo cuando el principal no esta disponible, presenta un error temporal o alcanza una cuota temporal o diaria. En cedulas, un timeout tambien activa el respaldo: cada intento dispone de hasta 45 segundos y hasta tres modelos distintos comparten un presupuesto total de 90 segundos. El ultimo respaldo solo se intenta si queda tiempo despues de los anteriores. Vision dispone de hasta 12 segundos y el cliente cancela el transporte a los 120 segundos. Los errores de autenticacion o facturacion no activan otra llamada porque cambiar de modelo no corrige esas condiciones.
 

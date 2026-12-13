@@ -9,6 +9,7 @@ type SelectionContext = Parameters<typeof selectScheduleForDivision>[1];
 type CachedReading = {
   raw: RawScheduleScan;
   contextKey: string;
+  usedFallbackModel: boolean;
 };
 type CacheEntry = {
   readings: CachedReading[];
@@ -33,6 +34,7 @@ export const createRoleScanFingerprint = async (
   imageBase64: string,
   mimeType: string,
   authorization: string,
+  extractionScope = "",
 ) => {
   const imageHash = await sha256Hex(imageBase64);
   return sha256Hex(JSON.stringify({
@@ -40,6 +42,7 @@ export const createRoleScanFingerprint = async (
     imageHash,
     mimeType: mimeType.toLowerCase(),
     authorization,
+    extractionScope,
   }));
 };
 
@@ -70,6 +73,10 @@ export class RoleScanCache {
   }
 
   find(key: string, context: SelectionContext) {
+    return this.findReading(key, context)?.scan ?? null;
+  }
+
+  findReading(key: string, context: SelectionContext) {
     const entry = this.#entries.get(key);
     if (!entry) return null;
     if (entry.expiresAt <= this.#now()) {
@@ -85,7 +92,8 @@ export class RoleScanCache {
       if (!scan.complete || scan.matchedTeamCount !== context.teams.length) {
         continue;
       }
-      if (reading.contextKey === requestedContext) return scan;
+      const result = { scan, raw: reading.raw, usedFallbackModel: reading.usedFallbackModel };
+      if (reading.contextKey === requestedContext) return result;
       // Otra division solo puede usar la lectura si ambos encabezados visibles
       // coinciden de forma exacta. Los resultados ambiguos vuelven a Gemini.
       if (
@@ -94,12 +102,12 @@ export class RoleScanCache {
           normalizeLabel(context.divisionName) ||
         normalizeLabel(scan.sourceRound) !== normalizeLabel(context.roundTitle)
       ) continue;
-      return scan;
+      return result;
     }
     return null;
   }
 
-  store(key: string, context: SelectionContext, raw: RawScheduleScan) {
+  store(key: string, context: SelectionContext, raw: RawScheduleScan, usedFallbackModel = false) {
     const selected = selectScheduleForDivision(raw, context);
     if (
       !selected.complete || selected.matchedTeamCount !== context.teams.length
@@ -114,7 +122,7 @@ export class RoleScanCache {
       ...validReadings.filter((reading) =>
         reading.contextKey !== selectedContext
       ),
-      { raw, contextKey: selectedContext },
+      { raw, contextKey: selectedContext, usedFallbackModel },
     ].slice(-MAX_READINGS_PER_IMAGE);
     this.#entries.delete(key);
     this.#entries.set(key, { readings, expiresAt: this.#now() + this.#ttlMs });

@@ -13,6 +13,7 @@ import {
   shouldRetryProviderError,
   summarizeProviderFailures,
 } from "./scanErrors.ts";
+import { parseGeminiRoleScan } from "./scanResponse.ts";
 
 const assertEquals = (actual: unknown, expected: unknown, message: string) => {
   if (actual !== expected) {
@@ -37,7 +38,8 @@ Deno.test("reemplaza modelos retirados y conserva modelos vigentes", () => {
     "gemini-3.5-flash",
     "modelo vigente",
   );
-  assertEquals(DEFAULT_GEMINI_MODEL, "gemini-3.8-flash", "modelo principal");
+  assertEquals(DEFAULT_GEMINI_MODEL, "gemini-4-hydrogen", "modelo principal");
+  assertEquals(selectGeminiModel("models/gemini-4-hydrogen"), DEFAULT_GEMINI_MODEL, "ID de Hydrogen");
 });
 
 Deno.test("elige un modelo alterno vigente y distinto del principal", () => {
@@ -56,7 +58,27 @@ Deno.test("elige un modelo alterno vigente y distinto del principal", () => {
     DEFAULT_GEMINI_MODEL,
     "fallback inverso",
   );
-  assertEquals(DEFAULT_GEMINI_FALLBACK_MODEL, "gemini-3.6-flash", "modelo de respaldo");
+  assertEquals(DEFAULT_GEMINI_FALLBACK_MODEL, "gemini-3.8-flash", "modelo de respaldo");
+  assertEquals(
+    selectGeminiFallbackModel("models/gemini-4-hydrogen", DEFAULT_GEMINI_MODEL),
+    DEFAULT_GEMINI_FALLBACK_MODEL,
+    "el segundo intento no repite Hydrogen",
+  );
+});
+
+Deno.test("una respuesta inválida de Hydrogen permite intentar Flash", () => {
+  for (const output of [undefined, "{", "{}", "null", '{"entries":null}']) {
+    let error;
+    try {
+      parseGeminiRoleScan(output);
+    } catch (caught) {
+      error = caught;
+    }
+    assertEquals(classifyProviderError(error).responseCode, "SCAN_INCOMPLETE_RESPONSE", "respuesta inválida");
+    assertEquals(shouldFallbackProviderError(error), true, "activa el modelo secundario");
+    assertEquals(shouldRetryProviderError(error), false, "evita repetir el modelo principal");
+  }
+  assertEquals(parseGeminiRoleScan('{"entries":[]}').entries?.length, 0, "acepta una imagen sin cruces visibles");
 });
 
 Deno.test("no reintenta modelo retirado, configuracion, auth, cuota ni timeout", () => {
@@ -72,6 +94,8 @@ Deno.test("no reintenta modelo retirado, configuracion, auth, cuota ni timeout",
     assertEquals(classifyProviderError(error).responseCode, code, `codigo ${code}`);
     assertEquals(shouldRetryProviderError(error), false, `retry ${code}`);
   }
+  assertEquals(shouldFallbackProviderError({ status: 400 }), true, "respaldo ante configuración incompatible");
+  assertEquals(shouldFallbackProviderError({ status: 403 }), false, "autenticación no activa respaldo");
 });
 
 Deno.test("un timeout permite un unico modelo alterno dentro del presupuesto seguro", () => {
@@ -88,12 +112,12 @@ Deno.test("un timeout permite un unico modelo alterno dentro del presupuesto seg
   );
   assertEquals(
     selectGeminiAttemptTimeoutMs(0, GEMINI_PRIMARY_MAX_TIMEOUT_MS),
-    45_000,
+    50_000,
     "intento principal limitado",
   );
   assertEquals(
-    selectGeminiAttemptTimeoutMs(45_000, GEMINI_FALLBACK_MAX_TIMEOUT_MS),
-    35_000,
+    selectGeminiAttemptTimeoutMs(GEMINI_PRIMARY_MAX_TIMEOUT_MS, GEMINI_FALLBACK_MAX_TIMEOUT_MS),
+    60_000,
     "alterno limitado despues del timeout principal",
   );
   assertEquals(
@@ -105,6 +129,11 @@ Deno.test("un timeout permite un unico modelo alterno dentro del presupuesto seg
     selectGeminiAttemptTimeoutMs(105_001, GEMINI_FALLBACK_MAX_TIMEOUT_MS),
     0,
     "no inicia una llamada que no pueda terminar de forma segura",
+  );
+  assertEquals(
+    selectGeminiAttemptTimeoutMs(58_000, GEMINI_FALLBACK_MAX_TIMEOUT_MS),
+    57_000,
+    "respeta el plazo total si la preparación consumió tiempo",
   );
 });
 
@@ -155,11 +184,11 @@ Deno.test("reconoce los limites reales de Gemini y conserva ambos intentos", () 
   const now = new Date("2026-09-23T21:44:00.000Z");
   const primary = classifyProviderError({
     status: 429,
-    message: "429 Rate limit exceeded for model gemini-3.8-flash (limit: 5 requests per minute on Free Tier). Please retry in 41s.",
+    message: `429 Rate limit exceeded for model ${DEFAULT_GEMINI_MODEL} (limit: 5 requests per minute on Free Tier). Please retry in 41s.`,
   }, now);
   const fallback = classifyProviderError({
     status: 429,
-    message: "429 Rate limit exceeded for model gemini-3.6-flash (limit: 20 requests per day on Free Tier). Please retry in 41s.",
+    message: `429 Rate limit exceeded for model ${DEFAULT_GEMINI_FALLBACK_MODEL} (limit: 20 requests per day on Free Tier). Please retry in 41s.`,
   }, now);
   assertEquals(primary.responseCode, "SCAN_RATE_LIMITED", "cuota por minuto");
   assertEquals(fallback.responseCode, "SCAN_DAILY_QUOTA_EXCEEDED", "cuota diaria con espacios");
@@ -172,8 +201,8 @@ Deno.test("reconoce los limites reales de Gemini y conserva ambos intentos", () 
   assertEquals(summary.responseCode, "SCAN_RATE_LIMITED", "puede reintentarse por el primario");
   assertEquals(summary.retryAfterSeconds, 41, "espera por el primario disponible antes");
   assertEquals(summary.attempts.length, 2, "registra los dos modelos");
-  assertEquals(summary.responseMessage.includes("gemini-3.8-flash"), true, "explica el primario");
-  assertEquals(summary.responseMessage.includes("gemini-3.6-flash"), true, "explica el respaldo");
+  assertEquals(summary.responseMessage.includes(DEFAULT_GEMINI_MODEL), true, "explica el primario");
+  assertEquals(summary.responseMessage.includes(DEFAULT_GEMINI_FALLBACK_MODEL), true, "explica el respaldo");
   assertEquals(summary.responseMessage.includes("cuota diaria"), true, "explica el limite del respaldo");
 });
 
@@ -196,7 +225,7 @@ Deno.test("informa el limite del principal y la alta demanda del respaldo", () =
   const primary = classifyProviderError({ status: 429, message: "Please retry in 41s." });
   const fallback = classifyProviderError({
     status: 503,
-    message: "503 gemini-3.6-flash is currently experiencing high demand",
+    message: `503 ${DEFAULT_GEMINI_FALLBACK_MODEL} is currently experiencing high demand`,
   });
   const summary = summarizeProviderFailures(
     { model: DEFAULT_GEMINI_MODEL, classification: primary },
