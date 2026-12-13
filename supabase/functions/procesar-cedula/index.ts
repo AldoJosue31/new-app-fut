@@ -1,5 +1,6 @@
 import "@supabase/functions-js/edge-runtime.d.ts";
 import { GoogleGenAI } from "@google/genai";
+import { Buffer } from "node:buffer";
 import {
   classifyProviderError,
   selectGeminiFallbackModel,
@@ -20,6 +21,7 @@ import {
 import { validateClientCedulaScan } from "./clientScan.ts";
 import { normalizeScannedPlayers } from "./playerScan.ts";
 import { sanitizeMatchObservations } from "./scanObservations.ts";
+import { type GeminiScan, parseGeminiScan } from "./scanResponse.ts";
 import {
   authorizeRateLimitedRequest,
   corsJsonResponse,
@@ -31,7 +33,8 @@ import {
 const MAX_BASE64_LENGTH = 17_500_000;
 const MAX_DETAIL_IMAGES = 2;
 const MAX_DETAIL_IMAGE_BYTES = 2.5 * 1024 * 1024;
-const MAX_DETAIL_TOTAL_BYTES = 5 * 1024 * 1024;
+// Deja margen para el prompt y el JSON dentro del límite de 20 MB de Gemini.
+const MAX_INLINE_IMAGE_BYTES = 14_500_000;
 // Hydrogen usa high por defecto; fijar low mantiene la lectura interactiva.
 const GEMINI_THINKING_LEVEL = "low";
 const ALLOWED_MIME_TYPES = new Set([
@@ -91,7 +94,7 @@ const matchSheetSchema = {
         properties: {
           block: { type: "string", enum: ["first", "second"] },
           name: textField("Nombre visible del equipo. Si coincide de forma aproximada con un equipo registrado del contexto, usar su escritura registrada."),
-          score: countField("Marcador final escrito para este mismo equipo. No usar el orden local/visitante ni recalcularlo con los jugadores."),
+          score: { type: ["integer", "null"] },
           penaltyScore: countField("Goles de tanda de penales escritos para este mismo equipo; cero si no hay tanda."),
           players: {
             type: "array",
@@ -124,10 +127,10 @@ Analiza esta imagen como una cedula arbitral de futbol amateur y transcribe sola
 
 # Regla critica para equipos y marcadores
 - NO decidas cual equipo es local o visitante. En ligas amateur las etiquetas, columnas y posiciones pueden estar invertidas o no respetarse.
-- Extrae dos bloques neutrales: first es el primer bloque visual (arriba o izquierda) y second es el otro (abajo o derecha).
+- Extrae dos bloques neutrales: first es el primer bloque visual (arriba o izquierda) y second es el otro (abajo o derecha). Si falta un bloque, conserva su posición con nombre vacío, score=null y sin jugadores.
 - Trata nombre del equipo, marcador final y penales como una sola unidad inseparable. Lee el bloque o renglon completo antes de pasar al siguiente.
 - Un marcador pertenece al nombre escrito en su mismo renglon, columna, recuadro o referencia explicita. Nunca intercambies marcadores para que coincidan con un orden local/visitante, con el equipo ganador esperado ni con la lista de jugadores.
-- No recalcules el marcador final sumando marcas de jugadores; transcribe el marcador general visible. Los goles por jugador se extraen por separado.
+- No recalcules el marcador final sumando marcas de jugadores; transcribe el marcador general visible. Para cada bloque usa score=null cuando su marcador falte o sea ilegible. Usa 0 solo si el cero es visible. Los goles por jugador se extraen por separado.
 
 Ejemplo conceptual: si el primer bloque dice "Tigres" junto a 3 y el segundo dice "Leones" junto a 1, devuelve first={name:"Tigres",score:3} y second={name:"Leones",score:1}, aunque otra etiqueta del formato sugiera que Leones es local. La aplicacion resolvera los lados despues usando los nombres registrados.
 
@@ -170,12 +173,14 @@ const createJsonResponse = (cors: CorsDecision) =>
     corsJsonResponse(cors, body, status, headers);
 
 type ScanDetailImage = {
-  imageBase64: string;
   mimeType: string;
   inputBytes: number;
   bytes: Uint8Array;
+  block: "first" | "second";
   label: string;
 };
+
+type GeminiDetailImage = Pick<ScanDetailImage, "mimeType" | "label"> & { imageBase64: string };
 
 const createScanInteraction = (
   client: GoogleGenAI,
@@ -183,7 +188,8 @@ const createScanInteraction = (
   imageBase64: string,
   mimeType: string,
   scanInstructions: string,
-  detailImages: ScanDetailImage[] = [],
+  fullImageResolution: "medium" | "high",
+  detailImages: GeminiDetailImage[],
   timeoutMs = 45_000,
   signal?: AbortSignal,
 ) => client.interactions.create({
@@ -195,10 +201,10 @@ const createScanInteraction = (
   input: [
     { type: "text", text: scanInstructions },
     { type: "text", text: "Imagen completa de la cedula: autoridad para equipos, bloques, marcador y geometria general." },
-    // Los recortes de jugadores conservan alta resolucion; cuando existen,
+    // Los recortes conservan alta resolucion; cuando cubren ambas tablas,
     // la imagen completa usa resolucion media para reducir latencia sin perder
     // el detalle fino que se concentra en los recortes.
-    { type: "image", data: imageBase64, mime_type: mimeType, resolution: detailImages.length ? "medium" : "high" },
+    { type: "image", data: imageBase64, mime_type: mimeType, resolution: fullImageResolution },
     ...detailImages.flatMap(detail => [
       { type: "text" as const, text: detail.label },
       { type: "image" as const, data: detail.imageBase64, mime_type: detail.mimeType, resolution: "high" as const },
@@ -214,30 +220,6 @@ const createScanInteraction = (
   maxRetries: 0,
   signal,
 });
-
-type GeminiTeamBlock = {
-  block?: "first" | "second";
-  name?: string;
-  score?: number;
-  penaltyScore?: number;
-  players?: GeminiPlayer[];
-};
-
-type GeminiPlayer = Record<string, unknown>;
-
-type GeminiScan = {
-  teamBlocks?: GeminiTeamBlock[];
-  referee?: string;
-  date?: string;
-  time?: string;
-  observations?: string;
-  walkover?: {
-    detected?: boolean;
-    absentTeamBlock?: "first" | "second" | "both" | "unknown" | "none";
-    absentTeamName?: string;
-    evidence?: string;
-  };
-};
 
 type ScanContextTeam = {
   side: "local" | "visitor";
@@ -352,22 +334,19 @@ const toNonNegativeInteger = (value: unknown, maximum = 99) => {
 };
 
 const normalizeGeminiScan = (raw: GeminiScan) => {
-  const blocks = Array.isArray(raw.teamBlocks) ? raw.teamBlocks : [];
-  const firstBlock = blocks.find(block => block?.block === "first") || blocks[0] || {};
-  const secondBlock = blocks.find(block => block?.block === "second" && block !== firstBlock)
-    || blocks.find(block => block !== firstBlock)
-    || {};
+  const firstBlock = raw.teamBlocks.find(block => block.block === "first");
+  const secondBlock = raw.teamBlocks.find(block => block.block === "second");
   const first = {
     block: "first",
-    name: sanitizeCandidateText(firstBlock.name),
-    score: toNonNegativeInteger(firstBlock.score, 99),
-    penaltyScore: toNonNegativeInteger(firstBlock.penaltyScore, 99),
+    name: sanitizeCandidateText(firstBlock?.name),
+    score: toNonNegativeInteger(firstBlock?.score, 99),
+    penaltyScore: toNonNegativeInteger(firstBlock?.penaltyScore, 99),
   };
   const second = {
     block: "second",
-    name: sanitizeCandidateText(secondBlock.name),
-    score: toNonNegativeInteger(secondBlock.score, 99),
-    penaltyScore: toNonNegativeInteger(secondBlock.penaltyScore, 99),
+    name: sanitizeCandidateText(secondBlock?.name),
+    score: toNonNegativeInteger(secondBlock?.score, 99),
+    penaltyScore: toNonNegativeInteger(secondBlock?.penaltyScore, 99),
   };
   const blockToLegacySide = {
     first: "local",
@@ -376,9 +355,9 @@ const normalizeGeminiScan = (raw: GeminiScan) => {
     unknown: "unknown",
     none: "none",
   } as const;
-  const walkover = raw.walkover || {};
-  const firstPlayers = normalizeScannedPlayers(firstBlock.players);
-  const secondPlayers = normalizeScannedPlayers(secondBlock.players);
+  const walkover = raw.walkover;
+  const firstPlayers = normalizeScannedPlayers(firstBlock?.players);
+  const secondPlayers = normalizeScannedPlayers(secondBlock?.players);
 
   // localTeam/visitorTeam se conservan solo como contrato legado del cliente.
   // Semanticamente representan el primer y segundo bloque visual, respectivamente.
@@ -416,14 +395,8 @@ const scanResultCache = new EphemeralScanCache<CachedScanResult>({
 });
 const providerCircuit = new ScanProviderCircuitBreaker();
 
-const bytesToBase64 = (bytes: Uint8Array) => {
-  const chunkSize = 0x8000;
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
-  }
-  return btoa(binary);
-};
+const bytesToBase64 = (bytes: Uint8Array) =>
+  Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
 
 const base64ToBytes = (value: string) => {
   const encoded = value.replace(/^data:[^;,]+;base64,/i, "").replace(/\s+/g, "");
@@ -463,22 +436,25 @@ const readImageRequest = async (req: Request) => {
       const detailMimeType = String(detail.type || "").toLowerCase();
       if (!ALLOWED_MIME_TYPES.has(detailMimeType)) throw new Error("INVALID_DETAIL_IMAGE_TYPE");
       if (!detail.size || detail.size > MAX_DETAIL_IMAGE_BYTES) throw new Error("INVALID_DETAIL_IMAGE_SIZE");
+      if (imageBytes.byteLength + detailInputBytes + detail.size > MAX_INLINE_IMAGE_BYTES) continue;
       detailInputBytes += detail.size;
-      if (detailInputBytes > MAX_DETAIL_TOTAL_BYTES) throw new Error("INVALID_DETAIL_IMAGE_TOTAL_SIZE");
       const bytes = new Uint8Array(await detail.arrayBuffer());
+      const namedBlock = detail.name.match(/^(first|second)-player-table\./i)?.[1].toLowerCase();
+      const positionalBlock = index === 0 ? "first" : "second";
+      const block = namedBlock === "first" || namedBlock === "second" ? namedBlock : positionalBlock;
       detailImages.push({
         bytes,
-        imageBase64: bytesToBase64(bytes),
         mimeType: detailMimeType,
         inputBytes: bytes.byteLength,
-        label: index === 0
+        block,
+        label: block === "first"
           ? "Detalle ampliado del primer bloque visual de jugadores. Verifica cada banda horizontal y busca goles manuscritos al inicio o final del nombre, incluso sobre texto preimpreso; no dupliques filas."
           : "Detalle ampliado del segundo bloque visual de jugadores. Verifica cada banda horizontal y busca goles manuscritos al inicio o final del nombre, incluso sobre texto preimpreso; no dupliques filas.",
       });
     }
     return {
       imageBytes,
-      imageBase64: bytesToBase64(imageBytes),
+      imageBase64: null,
       mimeType,
       inputBytes: imageBytes.byteLength,
       detailImages,
@@ -544,10 +520,6 @@ Deno.serve(async (req) => {
     if (!ALLOWED_MIME_TYPES.has(mimeType)) {
       return jsonResponse({ error: "Formato de imagen no admitido.", requestId }, 400, responseHeaders);
     }
-    if (typeof imageBase64 !== "string" || !imageBase64.length || imageBase64.length > MAX_BASE64_LENGTH) {
-      return jsonResponse({ error: "La imagen esta vacia o excede el tamano permitido.", requestId }, 400, responseHeaders);
-    }
-
     const normalizedClientOcr = normalizeClientOcr(clientOcr);
     const ocrPolicy = normalizeDocumentOcrPolicy(Deno.env.get("CEDULA_OCR_PROVIDER"), "client-only");
     // Incluir el perfil en la huella evita reutilizar lecturas de otro modelo.
@@ -561,6 +533,7 @@ Deno.serve(async (req) => {
     const cacheKey = await createScanRequestFingerprint(imageBytes, mimeType, {
       actor,
       matchContext: fingerprintContext(matchContext),
+      detailBlocks: detailImages.map(detail => detail.block),
       ocrPolicy,
       modelProfile: { model, fallbackModel, extraFallbackModel, thinkingLevel: GEMINI_THINKING_LEVEL },
       clientOcr: normalizedClientOcr
@@ -581,7 +554,9 @@ Deno.serve(async (req) => {
         fetcher: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(6_000) }),
       }));
       const visionApiKey = Deno.env.get("GOOGLE_CLOUD_VISION_API_KEY") || "";
-      if (!normalizedClientOcr && visionApiKey.trim() && ["auto", "google-vision"].includes(ocrPolicy)) {
+      const willReadVision = !normalizedClientOcr && Boolean(visionApiKey.trim()) && ["auto", "google-vision"].includes(ocrPolicy);
+      let providerImageBase64 = imageBase64;
+      if (willReadVision) {
         // Este rechazo debe propagarse; no es un fallo OCR recuperable.
         await ensureRateLimit();
       }
@@ -590,7 +565,7 @@ Deno.serve(async (req) => {
       try {
         const resolved = await resolveDocumentOcr({
           clientOcr: normalizedClientOcr,
-          imageBase64,
+          imageBase64: willReadVision ? (providerImageBase64 ??= bytesToBase64(imageBytes)) : "",
           mimeType,
           apiKey: visionApiKey,
           policy: ocrPolicy,
@@ -640,22 +615,36 @@ Deno.serve(async (req) => {
         ? new GoogleGenAI({ apiKey: fallbackApiKey })
         : client;
       const scanInstructions = buildScanInstructions(matchContext, ocrResult);
+      const fullImageResolution = new Set(detailImages.map(detail => detail.block)).size === MAX_DETAIL_IMAGES ? "medium" : "high";
       const geminiStartedAt = performance.now();
-      const primaryResourceKey = await createProviderResourceKey(apiKey, model);
-      const fallbackResourceKey = await createProviderResourceKey(fallbackApiKey || apiKey, fallbackModel);
-      const extraFallbackResourceKey = extraFallbackModel
-        ? await createProviderResourceKey(fallbackApiKey || apiKey, extraFallbackModel)
-        : "";
+      const [primaryResourceKey, fallbackResourceKey, extraFallbackResourceKey] = await Promise.all([
+        createProviderResourceKey(apiKey, model),
+        fallbackModel ? createProviderResourceKey(fallbackApiKey || apiKey, fallbackModel) : "",
+        extraFallbackModel ? createProviderResourceKey(fallbackApiKey || apiKey, extraFallbackModel) : "",
+      ]);
+      let encodedDetails: GeminiDetailImage[] | undefined;
       const providerResult = await runScanWithFallback({
         primary: { model, resourceKey: primaryResourceKey },
         fallback: fallbackModel ? { model: fallbackModel, resourceKey: fallbackResourceKey } : undefined,
         additionalFallback: extraFallbackModel ? { model: extraFallbackModel, resourceKey: extraFallbackResourceKey } : undefined,
         circuit: providerCircuit,
         beforeExecute: ensureRateLimit,
-        execute: (target, timeoutMs, signal) => createScanInteraction(
-          target.resourceKey === primaryResourceKey ? client : fallbackClient,
-          target.model, imageBase64, mimeType, scanInstructions, detailImages, timeoutMs, signal,
-        ),
+        execute: async (target, timeoutMs, signal) => {
+          const interaction = await createScanInteraction(
+            target.resourceKey === primaryResourceKey ? client : fallbackClient,
+            target.model,
+            providerImageBase64 ??= bytesToBase64(imageBytes),
+            mimeType,
+            scanInstructions,
+            fullImageResolution,
+            encodedDetails ??= detailImages.map(({ bytes, mimeType, label }) => ({
+              mimeType, label, imageBase64: bytesToBase64(bytes),
+            })),
+            timeoutMs,
+            signal,
+          );
+          return { scan: normalizeGeminiScan(parseGeminiScan(interaction.output_text)), usage: interaction.usage };
+        },
         onFallback: (previousError, target, previousTarget) => console.warn("procesar-cedula: usando modelo de respaldo", JSON.stringify({
           requestId, model: previousTarget.model, fallbackModel: target.model,
           code: previousError.responseCode,
@@ -664,12 +653,10 @@ Deno.serve(async (req) => {
           retryAfterSeconds: previousError.retryAfterSeconds,
         })),
       });
-      const interaction = providerResult.value;
+      const { scan, usage } = providerResult.value;
       const activeModel = providerResult.model;
       const attemptedModels = providerResult.attemptedModels;
 
-      const outputText = interaction.output_text;
-      if (!outputText) throw new Error("Gemini no devolvio contenido.");
       console.info("procesar-cedula: metricas", JSON.stringify({
         requestId,
         durationMs: Math.round(performance.now() - geminiStartedAt),
@@ -681,13 +668,13 @@ Deno.serve(async (req) => {
         detailInputBytes: detailImages.reduce((total, detail) => total + detail.inputBytes, 0),
         mimeType,
         thinkingLevel: GEMINI_THINKING_LEVEL,
-        visualResolution: detailImages.length ? "medium+high-details" : "high",
-        inputTokens: interaction.usage?.total_input_tokens,
-        thoughtTokens: interaction.usage?.total_thought_tokens,
-        outputTokens: interaction.usage?.total_output_tokens,
+        visualResolution: fullImageResolution,
+        inputTokens: usage?.total_input_tokens,
+        thoughtTokens: usage?.total_thought_tokens,
+        outputTokens: usage?.total_output_tokens,
       }));
       return {
-        scan: normalizeGeminiScan(JSON.parse(outputText) as GeminiScan),
+        scan,
         scanMeta: createScanMeta({
           provider: "gemini",
           fallbackUsed: ocrAttempted || activeModel !== model,

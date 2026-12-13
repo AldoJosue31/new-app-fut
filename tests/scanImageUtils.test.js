@@ -135,3 +135,49 @@ test("recomprime una imagen ligera con dimensiones mayores al limite de escaneo"
     assert.equal(getCloseCalls(), 1);
   });
 });
+
+test("codifica la imagen completa mientras prepara los recortes y mantiene la fuente disponible", async () => {
+  const file = fakeFile([0xff, 0xd8, 0xff], "cedula.jpg", "image/jpeg");
+  const encoding = Promise.withResolvers();
+  const details = Promise.withResolvers();
+  const imageBlob = new Blob(["imagen"], { type: "image/jpeg" });
+  const detailImages = [{ blob: imageBlob, mimeType: imageBlob.type }];
+  const canvas = {
+    getContext: () => ({ fillRect: () => {}, drawImage: () => {} }),
+    toBlob: callback => {
+      encoding.resolve(callback);
+    },
+  };
+
+  await withImageEnvironment({ width: 4032, height: 3024, canvas }, async ({ getCloseCalls }) => {
+    const result = prepareImageForScan(file, {
+      createDetailImages: () => details.promise,
+    });
+    const completeEncoding = await encoding.promise;
+    completeEncoding(imageBlob);
+    assert.equal(getCloseCalls(), 0);
+
+    details.resolve(detailImages);
+    assert.deepEqual((await result).detailImages, detailImages);
+    assert.equal(getCloseCalls(), 1);
+  });
+});
+
+test("acepta el formato de salida real del navegador aunque fallen los recortes", async () => {
+  const file = fakeFile([...Buffer.from("RIFF0000WEBP")], "cedula.webp", "image/webp");
+  const png = new Blob(["imagen"], { type: "image/png" });
+  const canvas = {
+    getContext: () => ({ drawImage: () => {} }),
+    toBlob: callback => callback(png),
+  };
+
+  await withImageEnvironment({ width: 4032, height: 3024, canvas }, async () => {
+    const result = await prepareImageForScan(file, {
+      createDetailImages: () => { throw new Error("Los recortes fallaron"); },
+    });
+    assert.equal(result.blob, png);
+    assert.equal(result.mimeType, "image/png");
+    assert.equal(result.fileName, "imagen-optimizada.png");
+    assert.deepEqual(result.detailImages, []);
+  });
+});

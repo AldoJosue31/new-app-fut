@@ -94,7 +94,12 @@ console.log(JSON.stringify({
   scores: body?.scan ? { local: body.scan.localTeam?.score, visitor: body.scan.visitorTeam?.score } : null,
   playerCount: body?.scan?.players?.length || 0,
 }, null, 2));
-if (!response.ok || !body?.scan) process.exitCode = 1;
+if (imagePath === "--smoke") {
+  // La imagen de 1 px comprueba el servicio sin producir un marcador ficticio.
+  if (response.status !== 422 || body?.code !== "SCAN_UNREADABLE_DOCUMENT" || body?.scan) process.exitCode = 1;
+} else if (!response.ok || !body?.scan) {
+  process.exitCode = 1;
+}
 if (imagePath === "--client-smoke" && (body?.scanMeta?.provider !== "client"
   || body?.scan?.localTeam?.name !== matchContext.teams[0].name
   || body?.scan?.visitorTeam?.name !== matchContext.teams[1].name)) process.exitCode = 1;

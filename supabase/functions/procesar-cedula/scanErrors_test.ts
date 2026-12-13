@@ -101,6 +101,11 @@ Deno.test("clasifica indisponibilidad del proveedor", () => {
   assertEquals(shouldFallbackProviderError({ status: 503 }), true, "usa respaldo");
 });
 
+Deno.test("un 503 respeta la pausa indicada por Gemini", () => {
+  const classified = classifyProviderError({ status: 503, headers: { "Retry-After": "45" } });
+  assertEquals(classified.retryAfterSeconds, 45, "espera del proveedor");
+});
+
 Deno.test("usa respaldo por indisponibilidad o agotamiento del modelo principal", () => {
   assertEquals(
     shouldFallbackProviderError({ status: 404, message: "Model is not available" }),
