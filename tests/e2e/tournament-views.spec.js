@@ -321,7 +321,11 @@ test("gestiona los equipos del torneo por arrastre y conserva las reglas de insc
   await expect(roster).toBeHidden();
   await expect(page.getByText("0 equipos participantes · 2 cupos")).toBeVisible();
 
+  await page.reload();
+  await expect(page.getByText("0 equipos participantes · 2 cupos")).toBeVisible();
   await manage.click();
+  await expect(participating.getByRole("listitem")).toHaveCount(0);
+  await expect(excluded.getByRole("button", { name: "Agregar a Halcones" })).toBeEnabled();
   await excluded.getByRole("button", { name: "Agregar a Leones" }).click();
   await expect(apply).toBeEnabled();
   await page.keyboard.press("Escape");
@@ -334,6 +338,17 @@ test("gestiona los equipos del torneo por arrastre y conserva las reglas de insc
   await expect(dialog).toBeHidden();
   await expect(roster.getByRole("listitem")).toHaveCount(1);
   await expect(roster.getByText("Leones", { exact: true })).toBeVisible();
+
+  const views = page.getByRole("tablist", { name: "Vistas del torneo" });
+  await views.getByRole("tab", { name: "Jornadas" }).click();
+  await expect(manage).toBeHidden();
+  await views.getByRole("tab", { name: "Torneo", exact: true }).click();
+  await page.reload();
+  await manage.click();
+  await expect(participating.getByRole("listitem")).toHaveCount(1);
+  await expect(participating.getByRole("button", { name: "Quitar a Leones" })).toBeEnabled();
+  await expect(excluded.getByRole("button", { name: "Agregar a Halcones" })).toBeEnabled();
+  await expect(apply).toBeDisabled();
 });
 
 const playoffTournament = {

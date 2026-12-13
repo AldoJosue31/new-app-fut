@@ -12,6 +12,7 @@ import {
 } from "../../utils/constants";
 import { addDaysToDate, isValidDate } from "../../utils/dateUtils";
 import {
+  getTournamentParticipantsDraftKey,
   LEGACY_TOURNAMENT_RULES_DRAFT_STORAGE_KEY,
   TOURNAMENT_RULES_DRAFT_STORAGE_KEY,
 } from "../../utils/storageKeys";
@@ -158,6 +159,25 @@ const writeStoredTournamentRulesDraft = (draftData) => {
   }
 };
 
+const readStoredTournamentParticipants = (divisionId) => {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(getTournamentParticipantsDraftKey(divisionId)));
+    return Array.isArray(saved) ? saved : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeStoredTournamentParticipants = (divisionId, teamIds) => {
+  try {
+    const key = getTournamentParticipantsDraftKey(divisionId);
+    if (teamIds === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, JSON.stringify(teamIds));
+  } catch {
+    // The selection remains usable in memory when browser storage is unavailable.
+  }
+};
+
 export const useTorneosLogic = ({ routeDivisionId } = {}) => {
   const [loading, setLoading] = useState(false);
   const [isLoadingData, setIsLoadingData] = useState(true);
@@ -173,6 +193,7 @@ export const useTorneosLogic = ({ routeDivisionId } = {}) => {
   const [divisionContext, setDivisionContext] = useState(null);
   const [allTeams, setAllTeams] = useState([]);
   const [participatingIds, setParticipatingIds] = useState([]); 
+  const [hasAppliedParticipants, setHasAppliedParticipants] = useState(false);
   const [standings, setStandings] = useState([]);
   const [partidos, setPartidos] = useState([]);
 
@@ -225,16 +246,18 @@ export const useTorneosLogic = ({ routeDivisionId } = {}) => {
   }, [form.hasRepechaje, form.repechajeTeams]);
 
   useEffect(() => {
+    if (hasAppliedParticipants) return;
+
     const max = parseInt(form.maxTeams || 0);
     if (max > 0 && participatingIds.length > max) {
         const excessCount = participatingIds.length - max;
         setParticipatingIds(prev => prev.slice(0, max));
         showToast(`Se movieron ${excessCount} equipos a 'No Participantes' por límite de cupo (${max}).`, "warning");
     }
-  }, [form.maxTeams, participatingIds.length]);
+  }, [form.maxTeams, hasAppliedParticipants, participatingIds.length]);
 
   useEffect(() => {
-    if (activeTournament) return;
+    if (activeTournament || hasAppliedParticipants) return;
 
     const minToRegister = parseInt(form.minPlayersToRegister, 10) || 0;
     if (minToRegister <= 0 || participatingIds.length === 0) return;
@@ -252,7 +275,7 @@ export const useTorneosLogic = ({ routeDivisionId } = {}) => {
       `Se movieron ${underMinimumIds.size} equipo(s) a 'No Participantes' por falta de jugadores (${minToRegister}).`,
       "warning"
     );
-  }, [activeTournament, allTeams, form.minPlayersToRegister, participatingIds]);
+  }, [activeTournament, allTeams, form.minPlayersToRegister, hasAppliedParticipants, participatingIds]);
 
   const fetchData = useCallback(async () => {
     if (!activeDivisionId) {
@@ -286,6 +309,7 @@ export const useTorneosLogic = ({ routeDivisionId } = {}) => {
       setAllTeams(processedTeams);
 
       if (torneo) {
+        setHasAppliedParticipants(false);
         setForm(prev => ({
             ...prev,
             season: torneo.season,
@@ -338,16 +362,23 @@ export const useTorneosLogic = ({ routeDivisionId } = {}) => {
       } else {
         setStandings([]);
         setPartidos([]);
-        const minPlayersToRegister =
-          parseInt(formRef.current.minPlayersToRegister, 10) || 0;
-        const defaultParticipating = processedTeams
-            .filter(
-              (team) =>
-                team.status === TEAM_STATUS.ACTIVE &&
-                team.playerCount >= minPlayersToRegister,
-            )
-            .map(t => t.id);
-        setParticipatingIds(defaultParticipating);
+        const storedIds = readStoredTournamentParticipants(activeDivisionId);
+        setHasAppliedParticipants(storedIds !== null);
+
+        if (storedIds !== null) {
+          const availableTeamIds = new Set(processedTeams.map((team) => team.id));
+          setParticipatingIds([...new Set(storedIds)].filter((teamId) => availableTeamIds.has(teamId)));
+        } else {
+          const minPlayersToRegister = parseInt(formRef.current.minPlayersToRegister, 10) || 0;
+          const defaultParticipating = processedTeams
+              .filter(
+                (team) =>
+                  team.status === TEAM_STATUS.ACTIVE &&
+                  team.playerCount >= minPlayersToRegister,
+              )
+              .map((team) => team.id);
+          setParticipatingIds(defaultParticipating);
+        }
       }
 
     } catch (error) {
@@ -435,6 +466,8 @@ export const useTorneosLogic = ({ routeDivisionId } = {}) => {
       }
     }
 
+    writeStoredTournamentParticipants(activeDivisionId, nextIds);
+    setHasAppliedParticipants(true);
     setParticipatingIds(nextIds);
     return null;
   };
@@ -472,9 +505,21 @@ export const useTorneosLogic = ({ routeDivisionId } = {}) => {
     );
 
     if (underMinimumIds.size > 0) {
+        if (hasAppliedParticipants) {
+          showToast(`Hay equipos participantes que necesitan al menos ${minToRegister} jugadores. Revisa la selección.`, "warning");
+          return;
+        }
         setParticipatingIds((prev) => prev.filter((teamId) => !underMinimumIds.has(teamId)));
         showToast(`Se movieron ${underMinimumIds.size} equipo(s) a 'No Participantes' por falta de jugadores.`, "warning");
         return;
+    }
+
+    const suspendedParticipant = allTeams.find(
+      (team) => participatingIds.includes(team.id) && team.status === TEAM_STATUS.SUSPENDED,
+    );
+    if (suspendedParticipant) {
+      showToast(`${suspendedParticipant.name} está suspendido. Revisa la selección.`, "warning");
+      return;
     }
 
     if (!effectiveDivision || !form.startDate) {
@@ -534,6 +579,7 @@ export const useTorneosLogic = ({ routeDivisionId } = {}) => {
         jornadas: jornadasArray 
       }, fixtureData);
 
+      writeStoredTournamentParticipants(effectiveDivision.id, null);
       showToast("¡Torneo iniciado correctamente!", "success");
       await fetchData(); 
 
