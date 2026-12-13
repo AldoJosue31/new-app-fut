@@ -767,6 +767,7 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
     <TournamentModal
       isOpen={isOpen}
       onClose={onClose}
+      width="1340px"
       closeDisabled={isSaving || cedulaPhoto.busy}
       title={onBack ? (
         <ResultTitle>

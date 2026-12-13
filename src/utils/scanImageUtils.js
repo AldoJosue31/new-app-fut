@@ -169,6 +169,54 @@ const originalFilePayload = (file, mimeType, fallbackName, detailImages) => ({
   detailImages,
 });
 
+const prepareScanImagePayload = async (file, decoded, sourceMimeType, {
+  fallbackName,
+  optimizedName,
+  maxImageSide,
+}) => {
+  const longestSide = Math.max(decoded.width, decoded.height);
+  if (DIRECT_SCAN_MIME_TYPES.has(sourceMimeType)
+    && file.size <= PASSTHROUGH_IMAGE_BYTES
+    && longestSide <= maxImageSide) {
+    return originalFilePayload(file, sourceMimeType, fallbackName, []);
+  }
+
+  const scale = Math.min(1, maxImageSide / longestSide);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(decoded.width * scale));
+  canvas.height = Math.max(1, Math.round(decoded.height * scale));
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Canvas no disponible");
+
+  const preferredMimeType = sourceMimeType === "image/png" && file.size < 3 * 1024 * 1024
+    ? "image/png"
+    : sourceMimeType === "image/webp" ? "image/webp" : "image/jpeg";
+  if (preferredMimeType === "image/jpeg") {
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  context.drawImage(decoded.source, 0, 0, canvas.width, canvas.height);
+
+  let outputMimeType = preferredMimeType;
+  let optimizedBlob = await canvasToBlob(canvas, preferredMimeType, 0.9);
+  if (!optimizedBlob && preferredMimeType !== "image/jpeg") {
+    outputMimeType = "image/jpeg";
+    optimizedBlob = await canvasToBlob(canvas, outputMimeType, 0.9);
+  }
+  if (!optimizedBlob) throw new Error("No se pudo convertir la imagen.");
+
+  // Los navegadores pueden devolver PNG si el codificador solicitado no está disponible.
+  outputMimeType = optimizedBlob.type || outputMimeType;
+  const extension = outputMimeType === "image/png"
+    ? "png"
+    : outputMimeType === "image/webp" ? "webp" : "jpg";
+  return {
+    blob: optimizedBlob,
+    mimeType: outputMimeType,
+    fileName: `${optimizedName}.${extension}`,
+  };
+};
+
 export const prepareImageForScan = async (file, {
   fallbackName = "imagen",
   optimizedName = "imagen-optimizada",
@@ -193,55 +241,13 @@ export const prepareImageForScan = async (file, {
       throw new Error("La imagen no contiene dimensiones validas.");
     }
 
-    if (typeof createDetailImages === "function") {
-      try {
-        detailImages = await createDetailImages(decoded);
-      } catch {
-        // Los recortes son opcionales; la imagen completa sigue siendo util.
-      }
-    }
-
-    if (
-      DIRECT_SCAN_MIME_TYPES.has(sourceMimeType)
-      && file.size <= PASSTHROUGH_IMAGE_BYTES
-      && Math.max(decoded.width, decoded.height) <= maxImageSide
-    ) {
-      return originalFilePayload(file, sourceMimeType, fallbackName, detailImages);
-    }
-
-    const scale = Math.min(1, maxImageSide / Math.max(decoded.width, decoded.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(decoded.width * scale));
-    canvas.height = Math.max(1, Math.round(decoded.height * scale));
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Canvas no disponible");
-
-    const preferredMimeType = sourceMimeType === "image/png" && file.size < 3 * 1024 * 1024
-      ? "image/png"
-      : sourceMimeType === "image/webp" ? "image/webp" : "image/jpeg";
-    if (preferredMimeType === "image/jpeg") {
-      context.fillStyle = "#fff";
-      context.fillRect(0, 0, canvas.width, canvas.height);
-    }
-    context.drawImage(decoded.source, 0, 0, canvas.width, canvas.height);
-
-    let outputMimeType = preferredMimeType;
-    let optimizedBlob = await canvasToBlob(canvas, preferredMimeType, 0.9);
-    if (!optimizedBlob && preferredMimeType !== "image/jpeg") {
-      outputMimeType = "image/jpeg";
-      optimizedBlob = await canvasToBlob(canvas, outputMimeType, 0.9);
-    }
-    if (!optimizedBlob) throw new Error("No se pudo convertir la imagen.");
-
-    const extension = outputMimeType === "image/png"
-      ? "png"
-      : outputMimeType === "image/webp" ? "webp" : "jpg";
-    return {
-      blob: optimizedBlob,
-      mimeType: outputMimeType,
-      fileName: `${optimizedName}.${extension}`,
-      detailImages,
-    };
+    const [image, details] = await Promise.allSettled([
+      prepareScanImagePayload(file, decoded, sourceMimeType, { fallbackName, optimizedName, maxImageSide }),
+      typeof createDetailImages === "function" ? Promise.resolve().then(() => createDetailImages(decoded)) : [],
+    ]);
+    if (details.status === "fulfilled") detailImages = details.value;
+    if (image.status === "rejected") throw image.reason;
+    return { ...image.value, detailImages };
   } catch (error) {
     if (DIRECT_SCAN_MIME_TYPES.has(sourceMimeType)) {
       return originalFilePayload(file, sourceMimeType, fallbackName, detailImages);

@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import styled from "styled-components";
 import { v } from "../../../../styles/variables";
 import { 
@@ -18,10 +18,12 @@ import { InputText2 } from "../../formularios/InputText2";
 import { Btnsave } from "../../../moleculas/Btnsave";
 import { ConfirmModal } from "../../ConfirmModal";
 import { Skeleton } from "../../../atomos/Skeleton";
+import { notify } from "../../../../lib/notifications/notify.js";
 import { useDivisionStore } from "../../../../store/DivisionStore";
 
 // Opciones predefinidas para facilitar la creación de categorías
 const PRESET_CATEGORIES = ["Varonil", "Femenil", "Infantil", "Veteranos", "Libre"];
+const UNCATEGORIZED = { id: null, name: "Sin categoría" };
 
 export function LigaDivisionsTab({ 
   onAddCategory, 
@@ -32,7 +34,11 @@ export function LigaDivisionsTab({
   onDeleteDivision, 
   loading 
 }) {
-  const { categorias, divisiones, fetchDivisiones, updateDivisionTiers } = useDivisionStore();
+  const { categorias, divisiones, isLoading, fetchDivisiones, updateDivisionTiers } = useDivisionStore();
+
+  useEffect(() => {
+    void fetchDivisiones();
+  }, [fetchDivisiones]);
 
   const [modal, setModal] = useState({ open: false, type: '', data: null, targetCategory: null });
   const [deleteModal, setDeleteModal] = useState({ open: false, type: '', id: null, name: '' });
@@ -40,193 +46,149 @@ export function LigaDivisionsTab({
 
   const [formValue, setFormValue] = useState("");
   const [categoryName, setCategoryName] = useState("");
+  const [formError, setFormError] = useState("");
+  const [pendingAction, setPendingAction] = useState(null);
+  const pendingActionRef = useRef(false);
 
-  const handleSuccessAction = async (actionFunction, ...args) => {
-     const success = await actionFunction(...args);
-     if(success) {
-         await fetchDivisiones();
-         setModal({ ...modal, open: false });
-     }
+  const runAction = async (type, action) => {
+    if (pendingActionRef.current) return;
+    pendingActionRef.current = true;
+    setPendingAction(type);
+    try {
+      await action();
+    } catch (error) {
+      console.error("Error al actualizar la estructura de la liga:", error);
+      notify.error("No se pudo completar la operación.");
+    } finally {
+      pendingActionRef.current = false;
+      setPendingAction(null);
+    }
+  };
+
+  const refreshStructure = async () => {
+    const refreshed = await fetchDivisiones();
+    if (refreshed === false) {
+      notify.warning("Se guardó el cambio. Recarga la página para ver la estructura actualizada.");
+    }
   };
 
   const handleOpen = (type, data = null, targetCategoryObj = null) => {
     setModal({ open: true, type, data, targetCategory: targetCategoryObj });
-    setCategoryName(type === 'addCategory' ? "" : (data?.name || targetCategoryObj?.name || ""));
-    setFormValue(type === 'editDivision' ? data?.name : "");
+    setCategoryName(type === 'editCategory' ? data.name : "");
+    setFormValue(type === 'editDivision' ? data.name : "");
+    setFormError("");
   };
 
-  const handleSubmit = () => {
-    if (modal.type === 'addCategory') {
-        if (!categoryName.trim()) return alert("El nombre es requerido");
-        handleSuccessAction(onAddCategory, categoryName.trim());
-        return;
-    }
-    
-    if (modal.type === 'editCategory') {
-        if (!categoryName.trim()) return alert("El nombre es requerido");
-        handleSuccessAction(onEditCategory, modal.data.id, categoryName.trim());
-        return;
-    }
+  const isCategoryForm = modal.type === 'addCategory' || modal.type === 'editCategory';
+  const saving = pendingAction === "save";
+  const deleting = pendingAction === "delete";
+  const moving = pendingAction === "move";
+  const categoryGroups = divisiones.some((division) => division.category_id == null)
+    ? [...categorias, UNCATEGORIZED]
+    : categorias;
 
-    if (modal.type === 'addDivision') {
-        if (!formValue.trim() || !modal.targetCategory) return alert("Faltan datos");
-        const divEnEstaCat = divisiones.filter(d => d.category_id === modal.targetCategory.id);
-        
-        handleSuccessAction(onAddDivision, { 
-            name: formValue.trim(), 
-            category_id: modal.targetCategory.id, 
-            tier: divEnEstaCat.length + 1 
-        });
-        return;
-    }
+  const nextTier = (categoryId) => divisiones
+    .filter((division) => division.category_id === categoryId)
+    .reduce((maxTier, division) => Math.max(maxTier, division.tier ?? 0), 0) + 1;
 
-    if (modal.type === 'editDivision') {
-        if (!formValue.trim()) return alert("El nombre es requerido");
-        handleSuccessAction(onEditDivision, modal.data.id, { 
-            name: formValue.trim(), 
-            category_id: modal.data.category_id 
-        });
-    }
-  };
-
-  // --- AUTO-AJUSTE ANTI-FALLAS PARA BORRADOS ---
-  const confirmDelete = async () => {
-    if(deleteModal.type === 'category') {
-        const success = await onDeleteCategory(deleteModal.id);
-        if(success) await fetchDivisiones();
-    } else {
-        const divToDelete = divisiones.find(d => d.id === deleteModal.id);
-        const success = await onDeleteDivision(deleteModal.id);
-        
-        if(success) {
-            // Normalizar la categoría para evitar "huecos"
-            if (divToDelete) {
-                const divsToNormalize = divisiones
-                    .filter(d => d.category_id === divToDelete.category_id && d.id !== deleteModal.id)
-                    .sort((a, b) => a.tier - b.tier);
-
-                const fullUpdatedArray = divisiones
-                    .filter(d => d.id !== deleteModal.id)
-                    .map(div => {
-                        if (div.category_id === divToDelete.category_id) {
-                            const newIndex = divsToNormalize.findIndex(d => d.id === div.id);
-                            if (newIndex !== -1) return { ...div, tier: newIndex + 1 };
-                        }
-                        return div;
-                    });
-
-                await updateDivisionTiers(fullUpdatedArray);
-            }
-            await fetchDivisiones();
-        }
-    }
-    setDeleteModal({ ...deleteModal, open: false });
-  };
-
-  // --- DRAG AND DROP MULTI-CATEGORÍA ---
-  const dragItem = useRef(null);
-  const dragOverItem = useRef(null);
-  const dragOverCategory = useRef(null);
-
-  const handleDragStart = (e, categoryId, index, div) => {
-    dragItem.current = { categoryId, index, div };
-  };
-
-  const handleDragEnter = (e, categoryId, index) => {
-    e.stopPropagation();
-    dragOverItem.current = { categoryId, index };
-    dragOverCategory.current = categoryId;
-  };
-
-  const handleDragEnterCategory = (e, categoryId) => {
-    e.preventDefault();
-    dragOverCategory.current = categoryId;
-    dragOverItem.current = null;
-  };
-
-  const handleDragEnd = () => {
-    const source = dragItem.current;
-    const targetCatId = dragOverCategory.current;
-    
-    if (!source || !targetCatId) {
-      resetDragRefs();
+  const handleSubmit = (event) => {
+    event.preventDefault();
+    const name = (isCategoryForm ? categoryName : formValue).trim();
+    if (!name) {
+      setFormError("Escribe un nombre para guardar.");
       return;
     }
 
-    if (source.categoryId !== targetCatId) {
-      // Diferente categoría: Abre modal de mover
-      const catDestino = categorias.find(c => c.id === targetCatId);
-      setMoveModal({ open: true, source, targetCategoryId: targetCatId, targetCategoryName: catDestino?.name });
-    } else {
-      // Misma categoría: Reordenamiento y Auto-ajuste automático
-      const divsEnCategoria = divisiones.filter(d => d.category_id === source.categoryId).sort((a,b)=> a.tier - b.tier);
-      const targetIndex = dragOverItem.current ? dragOverItem.current.index : divsEnCategoria.length - 1;
-      
-      if (source.index !== targetIndex) {
-        const list = [...divsEnCategoria];
-        const [draggedItem] = list.splice(source.index, 1);
-        list.splice(targetIndex, 0, draggedItem);
-
-        const newDivisionsMap = [...divisiones].map(div => {
-          if (div.category_id === source.categoryId) {
-            const newIndex = list.findIndex(l => l.id === div.id);
-            return { ...div, tier: newIndex + 1 };
-          }
-          return div;
-        });
-
-        updateDivisionTiers(newDivisionsMap);
+    void runAction("save", async () => {
+      let success;
+      switch (modal.type) {
+        case 'addCategory':
+          success = await onAddCategory(name);
+          break;
+        case 'editCategory':
+          success = await onEditCategory(modal.data.id, name);
+          break;
+        case 'addDivision': {
+          const categoryId = modal.targetCategory.id;
+          success = await onAddDivision({ name, category_id: categoryId, tier: nextTier(categoryId) });
+          break;
+        }
+        case 'editDivision':
+          success = await onEditDivision(modal.data.id, { name });
+          break;
       }
-      resetDragRefs();
+      if (success) {
+        setModal({ ...modal, open: false });
+        await refreshStructure();
+      } else {
+        setFormError("No se pudo guardar el cambio. Inténtalo de nuevo.");
+      }
+    });
+  };
+
+  const confirmDelete = () => runAction("delete", async () => {
+    const deleteItem = deleteModal.type === 'category' ? onDeleteCategory : onDeleteDivision;
+    const success = await deleteItem(deleteModal.id);
+    setDeleteModal({ ...deleteModal, open: false });
+    if (success) await refreshStructure();
+  });
+
+  const dragItem = useRef(null);
+  const divisionsInCategory = (categoryId) => divisiones
+    .filter((division) => (division.category_id ?? null) === categoryId)
+    .sort((a, b) => (a.tier ?? Infinity) - (b.tier ?? Infinity) || a.id - b.id);
+
+  const handleDragStart = (e, categoryId, div) => {
+    if (pendingActionRef.current) {
+      e.preventDefault();
+      return;
     }
+    dragItem.current = { categoryId, div };
   };
 
-  const resetDragRefs = () => {
+  const handleDrop = (e, targetCategory, targetIndex) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const source = dragItem.current;
     dragItem.current = null;
-    dragOverItem.current = null;
-    dragOverCategory.current = null;
+    if (!source || pendingActionRef.current) return;
+
+    if (source.categoryId !== targetCategory.id) {
+      if (targetCategory.id === null) return;
+      setMoveModal({
+        open: true,
+        source,
+        targetCategoryId: targetCategory.id,
+        targetCategoryName: targetCategory.name,
+      });
+      return;
+    }
+
+    const ordered = divisionsInCategory(source.categoryId);
+    const sourceIndex = ordered.findIndex((division) => division.id === source.div.id);
+    const destinationIndex = targetIndex ?? ordered.length - 1;
+    if (sourceIndex < 0 || sourceIndex === destinationIndex) return;
+
+    const [division] = ordered.splice(sourceIndex, 1);
+    ordered.splice(destinationIndex, 0, division);
+    void runAction("reorder", async () => {
+      await updateDivisionTiers(ordered.map((entry, index) => ({ ...entry, tier: index + 1 })));
+      await refreshStructure();
+    });
   };
 
-  // --- AUTO-AJUSTE ANTI-FALLAS PARA MOVER ENTRE CATEGORÍAS ---
-  const confirmCategoryMove = async () => {
+  const confirmCategoryMove = () => runAction("move", async () => {
     const { source, targetCategoryId } = moveModal;
-    const divsEnDestino = divisiones.filter(d => d.category_id === targetCategoryId);
-    const newTier = divsEnDestino.length + 1; // Se pone al final
-    
-    // 1. Mueve el elemento a la BD
-    const success = await onEditDivision(source.div.id, { 
-      name: source.div.name, 
+    const success = await onEditDivision(source.div.id, {
       category_id: targetCategoryId,
-      tier: newTier
+      tier: nextTier(targetCategoryId),
     });
 
-    if(success) {
-        // 2. Normaliza los huecos que dejó en la categoría original
-        const divsToNormalize = divisiones
-            .filter(d => d.category_id === source.categoryId && d.id !== source.div.id)
-            .sort((a, b) => a.tier - b.tier);
+    setMoveModal({ ...moveModal, open: false });
+    if (success) await refreshStructure();
+  });
 
-        const fullUpdatedArray = divisiones.map(div => {
-            if (div.id === source.div.id) {
-                return { ...div, category_id: targetCategoryId, tier: newTier };
-            }
-            if (div.category_id === source.categoryId) {
-                const newIndex = divsToNormalize.findIndex(d => d.id === div.id);
-                if (newIndex !== -1) return { ...div, tier: newIndex + 1 };
-            }
-            return div;
-        });
-
-        // 3. Aplica los niveles corregidos y recarga info real
-        await updateDivisionTiers(fullUpdatedArray);
-        await fetchDivisiones();
-    }
-
-    setMoveModal({ open: false, source: null, targetCategoryId: null, targetCategoryName: '' });
-    resetDragRefs();
-  };
-
-  if (loading || !categorias) {
+  if (loading || (isLoading && categoryGroups.length === 0 && !pendingAction)) {
     return (
       <Card maxWidth="900px">
         <HeaderContainer>
@@ -250,6 +212,7 @@ export function LigaDivisionsTab({
                 <BtnGreen 
                     titulo="Nueva Categoría" 
                     icono={<RiAddLine/>} 
+                    disabled={!!pendingAction}
                     funcion={() => handleOpen('addCategory')} 
                 />
             </div>
@@ -260,25 +223,27 @@ export function LigaDivisionsTab({
         )}
 
         <CategoriesWrapper>
-            {categorias.map((cat) => {
-                const divsOfCat = divisiones.filter(d => d.category_id === cat.id).sort((a,b)=> a.tier - b.tier);
+            {categoryGroups.map((cat) => {
+                const divsOfCat = divisionsInCategory(cat.id);
 
                 return (
                 <CategoryBlock 
-                  key={cat.id}
-                  onDragEnter={(e) => handleDragEnterCategory(e, cat.id)}
+                  key={cat.id ?? "uncategorized"}
+                  onDrop={(e) => handleDrop(e, cat)}
                   onDragOver={(e) => e.preventDefault()}
                 >
                     <CategoryHeader>
                         <div className="cat-title">
                             <RiFolder3Line />
                             <h3 title={cat.name}>{cat.name}</h3>
-                            <button type="button" className="icon-btn edit-cat" onClick={() => handleOpen('editCategory', cat)} aria-label={`Editar categoría ${cat.name}`}><RiSettings3Line/></button>
-                            <button type="button" className="icon-btn del-cat" onClick={() => setDeleteModal({open:true, type:'category', id:cat.id, name:cat.name})} aria-label={`Eliminar categoría ${cat.name}`}><RiDeleteBinLine/></button>
+                            {cat.id !== null && <>
+                              <button type="button" disabled={!!pendingAction} className="icon-btn edit-cat" onClick={() => handleOpen('editCategory', cat)} aria-label={`Editar categoría ${cat.name}`}><RiSettings3Line/></button>
+                              <button type="button" disabled={!!pendingAction} className="icon-btn del-cat" onClick={() => setDeleteModal({open:true, type:'category', id:cat.id, name:cat.name})} aria-label={`Eliminar categoría ${cat.name}`}><RiDeleteBinLine/></button>
+                            </>}
                         </div>
-                        <button type="button" className="add-div-btn" onClick={() => handleOpen('addDivision', null, cat)}>
+                        {cat.id !== null && <button type="button" disabled={!!pendingAction} className="add-div-btn" aria-label={`Agregar división a ${cat.name}`} onClick={() => handleOpen('addDivision', null, cat)}>
                             <RiAddLine /> <span className="btn-text">Agregar</span>
-                        </button>
+                        </button>}
                     </CategoryHeader>
 
                     <ListGrid>
@@ -290,9 +255,9 @@ export function LigaDivisionsTab({
                         {divsOfCat.map((div, index) => (
                             <ListItem 
                               key={div.id} draggable
-                              onDragStart={(e) => handleDragStart(e, cat.id, index, div)}
-                              onDragEnter={(e) => handleDragEnter(e, cat.id, index)}
-                              onDragEnd={handleDragEnd}
+                              onDragStart={(e) => handleDragStart(e, cat.id, div)}
+                              onDrop={(e) => handleDrop(e, cat, index)}
+                              onDragEnd={() => { dragItem.current = null; }}
                               onDragOver={(e) => e.preventDefault()}
                             >
                                 <div className="drag-handle"><RiDraggable /></div>
@@ -301,8 +266,8 @@ export function LigaDivisionsTab({
                                     <span className="meta">Nivel: {div.tier || index + 1}</span>
                                 </div>
                                 <div className="actions">
-                                    <button type="button" className="btn-edit" onClick={() => handleOpen('editDivision', div)} aria-label={`Editar división ${div.name}`}><RiPencilLine/></button>
-                                    <button type="button" className="btn-del" onClick={() => setDeleteModal({open:true, type:'division', id:div.id, name:div.name})} aria-label={`Eliminar división ${div.name}`}><RiDeleteBinLine/></button>
+                                    <button type="button" disabled={!!pendingAction} className="btn-edit" onClick={() => handleOpen('editDivision', div, cat)} aria-label={`Editar división ${div.name}`}><RiPencilLine/></button>
+                                    <button type="button" disabled={!!pendingAction} className="btn-del" onClick={() => setDeleteModal({open:true, type:'division', id:div.id, name:div.name})} aria-label={`Eliminar división ${div.name}`}><RiDeleteBinLine/></button>
                                 </div>
                             </ListItem>
                         ))}
@@ -313,15 +278,16 @@ export function LigaDivisionsTab({
 
         {/* Modales... */}
         <Modal 
-            isOpen={modal.open} onClose={() => setModal({...modal, open:false})} 
+            isOpen={modal.open} onClose={() => setModal({...modal, open:false})}
+            closeDisabled={saving}
             title={
                 modal.type === 'addCategory' ? "Nueva Categoría" : 
                 modal.type === 'editCategory' ? "Renombrar Categoría" : 
                 modal.type === 'addDivision' ? "Nueva División" : "Editar División"
             }
         >
-           <ModalContent>
-               {(modal.type === 'addCategory' || modal.type === 'editCategory') && (
+           <ModalContent onSubmit={handleSubmit}>
+               {isCategoryForm && (
                    <>
                        {modal.type === 'addCategory' && (
                            <>
@@ -332,7 +298,8 @@ export function LigaDivisionsTab({
                                            key={preset}
                                            type="button"
                                            $active={categoryName === preset}
-                                           onClick={() => setCategoryName(preset)}
+                                           disabled={saving}
+                                           onClick={() => { setCategoryName(preset); setFormError(""); }}
                                        >
                                            {preset}
                                        </PresetChip>
@@ -348,7 +315,10 @@ export function LigaDivisionsTab({
                               id="category-name"
                               className="form__field" 
                               value={categoryName} 
-                              onChange={(e)=>setCategoryName(e.target.value)} 
+                              onChange={(e) => { setCategoryName(e.target.value); setFormError(""); }}
+                              disabled={saving}
+                              aria-invalid={!!formError && !categoryName.trim()}
+                              aria-describedby={formError ? "structure-form-error" : undefined}
                               autoFocus 
                               placeholder="Ej. Juvenil B" 
                           />
@@ -360,18 +330,19 @@ export function LigaDivisionsTab({
                    <>
                        <label htmlFor="division-category">Categoría</label>
                        <InputText2>
-                          <input id="division-category" className="form__field" value={modal.targetCategory?.name || modal.data?.categories?.name} disabled style={{ opacity: 0.6 }} />
+                          <input id="division-category" className="form__field" value={modal.targetCategory?.name ?? ""} disabled style={{ opacity: 0.6 }} />
                        </InputText2>
                        <br/>
                        <label htmlFor="division-name">Nombre de la División</label>
                        <InputText2>
-                          <input id="division-name" className="form__field" value={formValue} onChange={(e)=>setFormValue(e.target.value)} autoFocus placeholder="Ej. Primera División" />
+                          <input id="division-name" className="form__field" value={formValue} onChange={(e) => { setFormValue(e.target.value); setFormError(""); }} disabled={saving} aria-invalid={!!formError && !formValue.trim()} aria-describedby={formError ? "structure-form-error" : undefined} autoFocus placeholder="Ej. Primera División" />
                        </InputText2>
                    </>
                )}
 
+               {formError && <p id="structure-form-error" className="form-error" role="alert">{formError}</p>}
                <div className="footer-modal">
-                   <Btnsave titulo="Guardar" bgcolor={v.colorPrincipal} funcion={handleSubmit} />
+                   <Btnsave titulo="Guardar" bgcolor={v.colorPrincipal} loading={saving} />
                </div>
            </ModalContent>
         </Modal>
@@ -380,11 +351,13 @@ export function LigaDivisionsTab({
             isOpen={deleteModal.open} onClose={() => setDeleteModal({...deleteModal, open:false})}
             onConfirm={confirmDelete} 
             title={`Eliminar ${deleteModal.type === 'category' ? 'Categoría' : 'División'}`} 
-            message={`¿Eliminar "${deleteModal.name}"? Los torneos/equipos asociados pueden dar error.`}
+            message={`¿Eliminar "${deleteModal.name}"? Esta acción es permanente.`}
+            loading={deleting}
+            loadingMessage="Eliminando…"
         />
 
         <ConfirmModal 
-            isOpen={moveModal.open} onClose={() => { setMoveModal({...moveModal, open:false}); resetDragRefs(); }}
+            isOpen={moveModal.open} onClose={() => setMoveModal({...moveModal, open:false})}
             onConfirm={confirmCategoryMove} 
             title="Cambiar de Categoría" 
             message={`¿Mover la división "${moveModal.source?.div?.name}"?`}
@@ -392,6 +365,8 @@ export function LigaDivisionsTab({
             confirmText="Sí, Mover"
             confirmColor={v.colorPrincipal}
             thinButtons={true}
+            loading={moving}
+            loadingMessage="Moviendo división…"
         />
     </Card>
   );
@@ -486,7 +461,15 @@ const ListItem = styled.div`
 `;
 
 const EmptyMsg = styled.div` width: 100%; text-align: center; padding: 30px; opacity: 0.5; font-style: italic; background: ${({theme})=>theme.bgtotal}; border-radius: 12px; `;
-const ModalContent = styled.div` display: flex; flex-direction: column; gap: 5px; padding-top: 10px; .footer-modal { display: flex; justify-content: flex-end; margin-top: 15px; } label, .field-label { font-size: 13px; font-weight: 600; margin-bottom: 2px; }`;
+const ModalContent = styled.form`
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 10px;
+  .footer-modal { display: flex; justify-content: flex-end; margin-top: 15px; }
+  label, .field-label { font-size: 13px; font-weight: 600; margin-bottom: 2px; }
+  .form-error { color: ${v.rojo}; font-size: 13px; margin: 4px 0; }
+`;
 
 // --- NUEVOS ESTILOS PARA LOS CHIPS (PRESETS) ---
 const PresetsContainer = styled.div`

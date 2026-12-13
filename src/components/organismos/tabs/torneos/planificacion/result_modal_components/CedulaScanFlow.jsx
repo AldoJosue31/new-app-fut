@@ -100,7 +100,7 @@ const toStatNumber = (value) => parseInt(value, 10) || 0;
 
 const createPlayerDetailImages = async (decoded) => {
   const regions = getCedulaPlayerDetailRegions(decoded.width, decoded.height);
-  const details = await Promise.all(regions.map(async (region) => {
+  const details = await Promise.allSettled(regions.map(async (region) => {
     const scale = Math.min(
       2,
       MAX_PLAYER_DETAIL_SIDE / Math.max(region.width, region.height),
@@ -139,7 +139,7 @@ const createPlayerDetailImages = async (decoded) => {
     };
   }));
 
-  return details.filter(Boolean);
+  return details.flatMap(detail => detail.status === "fulfilled" && detail.value ? [detail.value] : []);
 };
 
 const fileToScanPayload = (file) => prepareImageForScan(file, {
@@ -164,9 +164,19 @@ const prepareFileForScan = (file) => {
 
 const fingerprintImage = async (image, context) => {
   const detailHashes = await Promise.all((image.detailImages || []).map(detail => (
-    createCedulaScanFingerprint(detail.blob, { mimeType: detail.mimeType })
+    createCedulaScanFingerprint(detail.blob, { mimeType: detail.mimeType, fileName: detail.fileName })
   )));
-  return createCedulaScanFingerprint(image.blob, { ...context, detailHashes }, "cedula-scan-v5-hydrogen-low");
+  return createCedulaScanFingerprint(image.blob, { ...context, detailHashes }, "cedula-scan-v6-validated-score");
+};
+
+const getPreparedFingerprint = (preparation, context) => {
+  if (preparation.fingerprintContext !== context) {
+    preparation.fingerprintContext = context;
+    preparation.fingerprint = preparation.image.then(({ payload }) => (
+      payload ? fingerprintImage(payload, context) : ""
+    ));
+  }
+  return preparation.fingerprint;
 };
 
 const emptyScan = {
@@ -222,6 +232,13 @@ export function CedulaScanFlow({
   const cooldownUntilRef = useRef(0);
   const scanWaitRef = useRef(null);
   const scanGenerationRef = useRef(0);
+
+  const getPreparedImage = useCallback((imageFile) => {
+    if (preparedImageRef.current?.file !== imageFile) {
+      preparedImageRef.current = { file: imageFile, image: prepareFileForScan(imageFile) };
+    }
+    return preparedImageRef.current;
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -293,15 +310,11 @@ export function CedulaScanFlow({
     let active = true;
     setHasCachedScan(false);
     if (!file || !scanScope) return undefined;
-    const preparation = preparedImageRef.current || prepareFileForScan(file);
-    preparedImageRef.current = preparation;
-    preparation.then(async ({ payload }) => {
-      if (!payload) return;
-      const fingerprint = await fingerprintImage(payload, fingerprintContext);
+    getPreparedFingerprint(getPreparedImage(file), fingerprintContext).then((fingerprint) => {
       if (active) setHasCachedScan(Boolean(getCachedCedulaScanResult(fingerprint)));
     }).catch(() => { /* El escaneo puede continuar sin cache en navegadores antiguos. */ });
     return () => { active = false; };
-  }, [file, fingerprintContext, scanScope]);
+  }, [file, fingerprintContext, getPreparedImage, scanScope]);
 
   useEffect(() => () => {
     if (previewUrl && previewUrl !== savedPhoto?.url) URL.revokeObjectURL(previewUrl);
@@ -366,7 +379,7 @@ export function CedulaScanFlow({
     setUsingSavedPhoto(false);
     setPreviewUrl(URL.createObjectURL(nextFile));
     setFile(nextFile);
-    preparedImageRef.current = prepareFileForScan(nextFile);
+    getPreparedImage(nextFile);
     setPreviewAvailable(null);
     setRawScan(null);
     setScanError(null);
@@ -376,7 +389,7 @@ export function CedulaScanFlow({
     setApplyScannedTime(false);
     setScoreResolutions({});
     setHasAcceptedTeamMismatch(false);
-  }, []);
+  }, [getPreparedImage]);
 
   const imageInput = useCedulaImageInput({ onSelect: selectFile, showToast, disabled: scanning || applying });
   const { coarseDevice } = imageInput;
@@ -527,17 +540,18 @@ export function CedulaScanFlow({
       if (isCurrent()) setScanElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
     }, 1000);
     try {
-      const prepared = await waitForCedulaScan(preparedImageRef.current || prepareFileForScan(file), controller.signal);
+      const preparation = getPreparedImage(file);
+      const prepared = await waitForCedulaScan(preparation.image, controller.signal);
+      if (!isCurrent()) return;
       if (prepared.error || !prepared.payload) {
-        preparedImageRef.current = null;
+        if (preparedImageRef.current === preparation) preparedImageRef.current = null;
         throw prepared.error || new Error("No se pudo preparar la imagen.");
       }
       const image = prepared.payload;
-      if (!isCurrent()) return;
       setScanProgress(18);
       let fingerprint = "";
       try {
-        fingerprint = await waitForCedulaScan(fingerprintImage(image, fingerprintContext), controller.signal);
+        fingerprint = await waitForCedulaScan(getPreparedFingerprint(preparation, fingerprintContext), controller.signal);
       } catch { /* Navegadores antiguos pueden continuar sin cache local. */ }
       if (!isCurrent()) return;
       const requestFactory = async () => {
@@ -1321,14 +1335,14 @@ export function CedulaScanFlow({
             )}
           </ReviewSidebar>
         </ReviewWorkspace>
+      </ReviewScrollArea>
+      <ScanReviewFooter>
         {usingSavedPhoto ? <SavedPhotoHint role="status">{savedPhoto?.pending ? 'La foto se guardará con el resultado.' : 'La foto ya está guardada con este partido.'}</SavedPhotoHint> : (
           <PhotoRetentionChoice>
             <input type="checkbox" checked={savePhoto} disabled={applying} onChange={event => setSavePhoto(event.target.checked)} />
             <span>Guardar foto de la cédula con el marcador <small>La copia se comprime y se elimina al finalizar el torneo.</small></span>
           </PhotoRetentionChoice>
         )}
-      </ReviewScrollArea>
-      <ModalFooter>
         <SecondaryAction type="button" onClick={onBack} disabled={applying}>Cancelar</SecondaryAction>
         <PrimaryAction
           type="button"
@@ -1338,14 +1352,27 @@ export function CedulaScanFlow({
         >
           {applying ? "Preparando foto…" : hasUnresolvedScores ? "Elige como guardar los goles" : "Aplicar escaneo"}
         </PrimaryAction>
-      </ModalFooter>
+      </ScanReviewFooter>
     </ScanShell>
   );
 
 }
 
+const ScanReviewFooter = styled(ModalFooter)`
+  align-items: center;
+
+  > :first-child {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  @container modal (max-width: 640px) {
+    > :first-child { flex-basis: 100%; }
+  }
+`;
+
 const PhotoRetentionChoice = styled.label`
-  display: flex; align-items: center; gap: 10px; padding: 12px 16px;
+  display: flex; align-items: center; gap: 10px; min-height: 44px;
   color: ${({ theme }) => theme.text}; cursor: pointer; font-size: .85rem;
   input { width: 18px; height: 18px; flex-shrink: 0; }
   small { display: block; font-size: .75rem; margin-top: 4px; }
@@ -1489,15 +1516,19 @@ const reviewRevealRight = keyframes`
 const ReviewWorkspace = styled.div`
   display:grid;
   grid-template-columns:minmax(460px,540px) minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr);
   gap:18px;
   align-items:stretch;
-  height:min(66dvh,700px);
+  flex:1 1 0;
+  min-height:min(320px,66dvh);
   animation:${reviewReveal} 320ms cubic-bezier(.16,1,.3,1) both;
 
   @media(max-width:960px){
     grid-template-columns:1fr;
+    grid-template-rows:auto;
     gap:14px;
-    height:auto;
+    flex:none;
+    min-height:0;
   }
 
   @media(prefers-reduced-motion:reduce){
@@ -1513,16 +1544,9 @@ const ReviewMediaPanel = styled.aside`
   border:1px solid ${({theme})=>theme.bg4};
   border-radius:16px;
   background:${({theme})=>theme.bgcards};
-  height:100%;
   min-height:0;
   overflow:hidden;
-  align-self:stretch;
   animation:${reviewRevealLeft} 380ms cubic-bezier(.16,1,.3,1) both;
-
-  @media(max-width:960px){
-    height:min(52dvh,520px);
-    overflow:visible;
-  }
 
   @media(prefers-reduced-motion:reduce){
     animation:none;
@@ -1546,13 +1570,13 @@ const ReviewMediaHeader = styled.header`
   }
 `;
 const ReviewPreviewFrame = styled(PreviewFrame)`
-  flex:1 1 auto;
-  height:100%;
+  flex:1 1 0;
+  height:auto;
   min-height:0;
   ${cedulaPreviewZoomStyles}
 
   @media(max-width:960px){
-    height:min(58vh,580px);
+    height:min(58dvh,580px);
     flex:none;
   }
 `;
@@ -1623,7 +1647,6 @@ const ReviewScrollArea = styled(ScanBody)`
   gap:18px;
   flex:1 1 0;
   min-height:0;
-  > * { flex-shrink: 0; }
   &:focus-visible{
     outline:3px solid ${v.colorPrincipal}44;
     outline-offset:-1px;

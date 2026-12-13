@@ -1,4 +1,4 @@
-export const CEDULA_SCAN_CACHE_VERSION = "cedula-scan-v4-hydrogen-low";
+export const CEDULA_SCAN_CACHE_VERSION = "cedula-scan-v5-validated-score";
 
 type CacheEntry<T> = {
   value: T;

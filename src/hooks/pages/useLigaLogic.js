@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { supabase } from "../../lib/supabase/browserClient.js";
+import { notify } from "../../lib/notifications/notify.js";
+import { deleteDivisionById } from "../../services/divisions.js";
 import { useAuthStore } from "../../store/AuthStore";
 
 let ligaCache = {
@@ -8,6 +10,17 @@ let ligaCache = {
   allDivisions: [],
   referees: [],
 };
+
+function notifyDeleteError(error, dependencyMessage, fallbackMessage) {
+  if (error.code === "PT409") {
+    notify.warning(error.message);
+  } else if (error.code === "23503") {
+    notify.warning(dependencyMessage);
+  } else {
+    console.error(fallbackMessage, error);
+    notify.error(fallbackMessage);
+  }
+}
 
 export const useLigaLogic = () => {
   const { user } = useAuthStore();
@@ -119,31 +132,46 @@ export const useLigaLogic = () => {
       return true;
     } catch (error) {
       console.error(error);
-      alert("Error al crear categoría: " + error.message);
+      notify.error("No se pudo crear la categoría.");
       return false;
     }
   };
 
   const handleEditCategory = async (id, name) => {
     try {
-      const { error } = await supabase.from("categories").update({ name }).eq("id", id);
+      const { error } = await supabase
+        .from("categories")
+        .update({ name })
+        .eq("id", id)
+        .eq("league_id", leagueData.id)
+        .select("id")
+        .single();
       if (error) throw error;
       return true;
     } catch (error) {
       console.error(error);
-      alert("Error al editar categoría");
+      notify.error("No se pudo editar la categoría.");
       return false;
     }
   };
 
   const handleDeleteCategory = async (id) => {
     try {
-      const { error } = await supabase.from("categories").delete().eq("id", id);
+      const { error } = await supabase
+        .from("categories")
+        .delete()
+        .eq("id", id)
+        .eq("league_id", leagueData.id)
+        .select("id")
+        .single();
       if (error) throw error;
       return true;
     } catch (error) {
-      console.error(error);
-      alert("No se puede eliminar: tiene divisiones asociadas.");
+      notifyDeleteError(
+        error,
+        "No se puede eliminar la categoría porque tiene divisiones asociadas.",
+        "No se pudo eliminar la categoría.",
+      );
       return false;
     }
   };
@@ -170,51 +198,52 @@ export const useLigaLogic = () => {
       return true;
     } catch (error) {
       console.error("Error al crear división:", error);
-      alert("Error al crear división: " + error.message);
+      notify.error("No se pudo crear la división.");
       return false;
     }
   };
 
-  const handleEditDivision = async (id, divisionData) => {
+  const handleEditDivision = async (id, { name, category_id, tier }) => {
     try {
-      const updateData = {
-        name: divisionData.name,
-        category_id: divisionData.category_id,
-        tier: divisionData.tier ? Number(divisionData.tier) : undefined,
-      };
-
-      if (updateData.tier === undefined) delete updateData.tier;
-
-      const { error } = await supabase
+      const updateData = {};
+      if (name !== undefined) updateData.name = name;
+      if (category_id !== undefined) updateData.category_id = category_id;
+      if (tier !== undefined) updateData.tier = Number(tier);
+      const { data, error } = await supabase
         .from("divisions")
         .update(updateData)
-        .eq("id", id);
+        .eq("id", id)
+        .eq("league_id", leagueData.id)
+        .select()
+        .single();
 
       if (error) throw error;
 
       ligaCache.allDivisions = allDivisions.map((division) =>
-        division.id === id ? { ...division, ...updateData } : division
+        division.id === id ? data : division
       );
       setAllDivisions(ligaCache.allDivisions);
       return true;
     } catch (error) {
       console.error("Error al editar división:", error);
-      alert("Error al editar división");
+      notify.error("No se pudo editar la división.");
       return false;
     }
   };
 
   const handleDeleteDivision = async (id) => {
     try {
-      const { error } = await supabase.from("divisions").delete().eq("id", id);
-      if (error) throw error;
+      await deleteDivisionById(id, leagueData.id);
 
       ligaCache.allDivisions = allDivisions.filter((division) => division.id !== id);
       setAllDivisions(ligaCache.allDivisions);
       return true;
     } catch (error) {
-      console.error(error);
-      alert("No se puede eliminar: es posible que tenga equipos o torneos asociadas.");
+      notifyDeleteError(
+        error,
+        "No se puede eliminar la división porque tiene equipos o torneos asociados.",
+        "No se pudo eliminar la división.",
+      );
       return false;
     }
   };

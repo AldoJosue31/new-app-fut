@@ -1,5 +1,7 @@
 export const DEFAULT_CEDULA_SCAN_TIMEOUT_MS = 120_000;
 
+const TRANSPORT_RETRY_WINDOW_MS = 10_000;
+
 const scanError = (message, fields, cause) => Object.assign(
   new Error(message, cause ? { cause } : undefined),
   { name: "CedulaScanError", status: 0, retryable: false, retryAfterSeconds: 0, ...fields },
@@ -29,6 +31,11 @@ const retryAfterSeconds = (value) => {
 
 const errorMessage = (value) => typeof value === "string" && value.trim() ? value : "";
 const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+const isTransientTransportError = (error) => error.retryable && !error.retryAfterSeconds && (
+  (error.code === "SCAN_NETWORK_ERROR" && globalThis.navigator?.onLine !== false) ||
+  (error.code === "SCAN_SERVICE_UNAVAILABLE" && [502, 503].includes(error.status))
+);
 
 const classifyInvocationError = async (error, response, requestId) => {
   const context = response || error?.context;
@@ -110,8 +117,10 @@ export const invokeCedulaScan = async (
   }
 
   const controller = new AbortController();
+  const startedAt = performance.now();
   let timedOut = false;
   let timerId;
+  let retryTimerId;
   const deadline = new Promise((_, reject) => {
     timerId = setTimeout(() => {
       timedOut = true;
@@ -120,7 +129,7 @@ export const invokeCedulaScan = async (
       controller.abort();
     }, timeoutMs);
   });
-  const invocation = Promise.resolve().then(async () => {
+  const invoke = async () => {
     let result;
     try {
       result = await client.functions.invoke("procesar-cedula", {
@@ -146,11 +155,26 @@ export const invokeCedulaScan = async (
       });
     }
     return data;
+  };
+  const invocation = Promise.resolve().then(async () => {
+    try {
+      return await invoke();
+    } catch (error) {
+      const elapsedMs = performance.now() - startedAt;
+      // Retry only an early transport failure. The Edge Function handles Gemini fallbacks.
+      if (timedOut || !isTransientTransportError(error) || elapsedMs >= TRANSPORT_RETRY_WINDOW_MS) throw error;
+      const delayMs = 500 + Math.floor(Math.random() * 250);
+      if (elapsedMs + delayMs >= timeoutMs) throw error;
+      await new Promise(resolve => { retryTimerId = setTimeout(resolve, delayMs); });
+      if (timedOut) throw timeoutError(requestId);
+      return invoke();
+    }
   });
   try {
     return await Promise.race([invocation, deadline]);
   } finally {
     clearTimeout(timerId);
+    clearTimeout(retryTimerId);
   }
 };
 

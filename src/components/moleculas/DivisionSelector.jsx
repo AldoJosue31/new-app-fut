@@ -10,6 +10,7 @@ import {
 import { Modal } from "../organismos/Modal";
 import { InputText2 } from "../organismos/formularios/InputText2";
 import { Btnsave } from "../moleculas/Btnsave";
+import { CompactDivisionPicker } from "./CompactDivisionPicker";
 
 import { IoIosArrowDown, IoIosArrowUp } from "react-icons/io";
 import { RiDeleteBinLine } from "react-icons/ri";
@@ -162,17 +163,6 @@ export function DivisionSelector({ isOpen, currentPath = "/" }) {
   const previousDivision = getAdjacentDivision(-1);
   const nextDivision = getAdjacentDivision(1);
 
-  const getInitials = (name) => {
-    if (!name) return "??";
-    return name
-      .trim()
-      .split(" ")
-      .map((chunk) => chunk[0])
-      .join("")
-      .slice(0, 2)
-      .toUpperCase();
-  };
-
   const handleAdd = async (e) => {
     e.preventDefault();
     if (!newDivisionName.trim()) return;
@@ -268,35 +258,14 @@ export function DivisionSelector({ isOpen, currentPath = "/" }) {
                 </CycleButton>
               )}
 
-              <InitialsContainer
-                type="button"
-                aria-label={
-                  divisiones.length === 0
-                    ? "Crear división"
-                    : selectedDivision?.name
-                }
-                onClick={() => {
-                  if (divisiones.length === 0) setModalOpen(true);
-                }}
-                title={
-                  isSwitchingDivision
-                    ? "Cambiando división"
-                    : selectedDivision?.name
-                }
-                disabled={divisiones.length > 0}
-                $isEmpty={divisiones.length === 0}
-                $isSwitching={isSwitchingDivision}
-              >
-                <span className="initials">
-                  {divisiones.length > 0
-                    ? getInitials(selectedDivision?.name)
-                    : "+"}
-                </span>
-
-                {isSwitchingDivision && (
-                  <div className="compact-spinner" aria-hidden="true" />
-                )}
-              </InitialsContainer>
+              <CompactDivisionPicker
+                divisions={divisiones}
+                selectedDivision={selectedDivision}
+                isCompact={!isOpen}
+                isSwitching={isSwitchingDivision}
+                onCreate={() => setModalOpen(true)}
+                onSelect={changeDivision}
+              />
 
               {divisiones.length > 1 && (
                 <CycleButton
@@ -448,68 +417,6 @@ const CompactView = styled.div`
   justify-content: center;
   align-items: center;
   ${({ $isActive }) => ($isActive ? activeState : inactiveState("10px"))}
-`;
-
-const InitialsContainer = styled.button`
-  position: relative;
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  background: ${({ theme, $isEmpty }) =>
-    $isEmpty ? theme.bg4 : `linear-gradient(135deg, ${theme.primary} 0%, ${v.colorselector} 100%)`};
-  color: white;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 800;
-  font-size: 0.95rem;
-  cursor: ${({ $isEmpty, $isSwitching }) =>
-    $isSwitching ? "wait" : $isEmpty ? "pointer" : "default"};
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
-  transition: box-shadow 180ms ease, transform 180ms ease;
-  user-select: none;
-  border: 2px solid ${({ theme }) => theme.bgtotal};
-  overflow: hidden;
-
-  &:disabled {
-    color: white;
-    opacity: 1;
-  }
-
-  &:focus-visible {
-    outline: 3px solid ${({ theme }) => theme.primary || v.colorPrincipal};
-    outline-offset: 3px;
-  }
-
-  .initials {
-    transition: all 0.3s ease;
-    z-index: 1;
-    opacity: ${({ $isSwitching }) => ($isSwitching ? 0.35 : 1)};
-  }
-
-  .compact-spinner {
-    position: absolute;
-    width: 24px;
-    height: 24px;
-    border-radius: 50%;
-    border: 2px solid rgba(255, 255, 255, 0.35);
-    border-top-color: #fff;
-    animation: divisionSpinner 0.7s linear infinite;
-    z-index: 3;
-  }
-
-  ${({ $isEmpty, $isSwitching }) =>
-    $isEmpty &&
-    !$isSwitching &&
-    css`
-      &:hover {
-        box-shadow: 0 6px 14px rgba(0, 0, 0, 0.2);
-      }
-
-      &:active {
-        transform: scale(0.95);
-      }
-    `}
 `;
 
 const CompactControlGroup = styled.div`

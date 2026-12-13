@@ -112,13 +112,50 @@ test("distingue sesión, permisos, red y timeout del gateway", async () => {
     async () => ({ data: null, error: new FunctionsFetchError(new TypeError("Failed to fetch")) }),
     async () => { throw new TypeError("Failed to fetch"); },
   ]) {
-    await assert.rejects(invokeCedulaScan(clientFor(invoke), image, context), (error) => {
+    let calls = 0;
+    const client = clientFor((...args) => {
+      calls += 1;
+      return invoke(...args);
+    });
+    await assert.rejects(invokeCedulaScan(client, image, context), (error) => {
       assert.equal(error.status, 0);
       assert.equal(error.code, "SCAN_NETWORK_ERROR");
       assert.equal(error.retryable, true);
       assert.ok(error.requestId);
       return true;
     });
+    assert.equal(calls, 2, "se intenta recuperar la conexión una sola vez");
+  }
+});
+
+test("recupera una falla temprana del gateway con el mismo identificador, carga y plazo", async () => {
+  const attempts = [];
+  const client = clientFor(async (_, options) => {
+    attempts.push(options);
+    return attempts.length === 1
+      ? httpFailure(503, "Gateway unavailable")
+      : { data: scanResult, error: null };
+  });
+  assert.strictEqual(await invokeCedulaScan(client, image, context), scanResult);
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[0].headers["x-request-id"], attempts[1].headers["x-request-id"]);
+  assert.strictEqual(attempts[0].body, attempts[1].body);
+  assert.strictEqual(attempts[0].signal, attempts[1].signal);
+});
+
+test("no repite una lectura si Gemini ya agotó sus opciones, hay una pausa o falta tiempo", async () => {
+  for (const [failure, code, options] of [
+    [httpFailure(503, { code: "SCAN_TEMPORARY_ERROR", retryable: true }), "SCAN_TEMPORARY_ERROR"],
+    [httpFailure(503, "Gateway unavailable", { "Retry-After": "2" }), "SCAN_SERVICE_UNAVAILABLE"],
+    [httpFailure(503, "Gateway unavailable"), "SCAN_SERVICE_UNAVAILABLE", { timeoutMs: 400 }],
+  ]) {
+    let calls = 0;
+    const client = clientFor(async () => {
+      calls += 1;
+      return failure;
+    });
+    await assert.rejects(invokeCedulaScan(client, image, context, options), (error) => error.code === code);
+    assert.equal(calls, 1);
   }
 });
 

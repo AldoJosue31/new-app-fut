@@ -41,6 +41,13 @@ export class ClassifiedScanError extends Error {
   }
 }
 
+export class GeminiScanResponseError extends Error {
+  constructor(readonly reason: "invalid" | "unreadable") {
+    super(reason);
+    this.name = "GeminiScanResponseError";
+  }
+}
+
 const cleanModelName = (value: unknown) =>
   String(value || "").trim().replace(/^models\//i, "");
 
@@ -210,6 +217,18 @@ export const classifyProviderError = (
   if (error instanceof ClassifiedScanError) return error.classification;
   const details = providerDetails(error, now);
   const { upstreamStatus: status, upstreamCode: code, message } = details;
+  if (error instanceof GeminiScanResponseError) {
+    const unreadable = error.reason === "unreadable";
+    return {
+      ...details,
+      responseStatus: unreadable ? 422 : 502,
+      responseCode: unreadable ? "SCAN_UNREADABLE_DOCUMENT" : "SCAN_INCOMPLETE_RESPONSE",
+      responseMessage: unreadable
+        ? "No se pudo leer el marcador de la cédula. Prueba con una foto nítida que muestre completos los equipos y el marcador."
+        : "Gemini devolvió una lectura incompleta. Puedes reintentar con la misma imagen.",
+      retryable: !unreadable,
+    };
+  }
   if (status === 404 || unavailableModel(message, code)) return {
     ...details, responseStatus: 502, responseCode: "SCAN_MODEL_UNAVAILABLE",
     responseMessage: "El modelo de lectura configurado ya no esta disponible.", retryable: false,
@@ -245,7 +264,7 @@ export const classifyProviderError = (
   if ((status >= 500 && status <= 599) || networkFailure(message)) return {
     ...details, responseStatus: 503, responseCode: "SCAN_TEMPORARY_ERROR",
     responseMessage: "El servicio de lectura esta temporalmente ocupado. Intenta nuevamente.",
-    retryable: true, retryAfterSeconds: 5,
+    retryable: true, retryAfterSeconds: Math.max(5, details.retryAfterSeconds),
   };
   return {
     ...details, responseStatus: 502, responseCode: "SCAN_ANALYSIS_ERROR",
@@ -260,4 +279,6 @@ export const shouldFallbackProviderError = (error: unknown) => [
   "SCAN_RATE_LIMITED",
   "SCAN_DAILY_QUOTA_EXCEEDED",
   "SCAN_TEMPORARY_ERROR",
+  "SCAN_INCOMPLETE_RESPONSE",
+  "SCAN_UNREADABLE_DOCUMENT",
 ].includes(classifyProviderError(error).responseCode);
