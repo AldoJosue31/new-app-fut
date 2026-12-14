@@ -55,6 +55,36 @@ test("una lectura distante requiere confirmación y una ilegible no propone juga
   assert.equal(repeated.matched, null);
 });
 
+test("un apellido abreviado no convierte nombres de pila distintos en sugerencias", () => {
+  const player = { id: 1, first_name: "Ismael", last_name: "Martínez Vargas", dorsal: 0 };
+  for (const name of ["Jorge Mtz", "Mtz Jorge", "Jorge Martínez Vargas", "Samuel Mtz"]) {
+    const [match] = resolveScannedPlayerMatches([{ name, dorsal: 0 }], [player]);
+    assert.equal(match.matched, null, name);
+    assert.deepEqual(match.reviewCandidates, [], name);
+  }
+  const [flatName] = resolveScannedPlayerMatches(["Jorge Mtz"], [registered(1, "Ismael Martínez Vargas", 0)]);
+  assert.deepEqual(flatName.reviewCandidates, []);
+});
+
+test("una inicial o un error de OCR con respaldo del nombre sí permiten revisar el candidato", () => {
+  const jorge = { id: 1, first_name: "Juan Jorge", last_name: "Martínez de la Cruz", dorsal: 12 };
+  const ismael = { id: 2, first_name: "Ismael", last_name: "Martínez Vargas", dorsal: 0 };
+  for (const name of ["J. Mtz", "Mtz Jorje"]) {
+    const [match] = resolveScannedPlayerMatches([name], [ismael, jorge]);
+    assert.equal(match.matched, null, name);
+    assert.deepEqual(match.reviewCandidates, [jorge], name);
+  }
+  const [exact] = resolveScannedPlayerMatches(["Jorge Mtz"], [ismael, jorge]);
+  assert.equal(exact.matched?.id, jorge.id);
+});
+
+test("un nombre que solo coincide como segundo apellido no se sugiere", () => {
+  const candidate = { id: 1, first_name: "José", last_name: "Martínez Juan" };
+  const [match] = resolveScannedPlayerMatches(["Juan Martínez"], [candidate]);
+  assert.equal(match.matched, null);
+  assert.deepEqual(match.reviewCandidates, []);
+});
+
 test("solo aplica goles y tarjetas a una sugerencia confirmada y permite deshacer", () => {
   const candidates = [registered(1, "Rodrigo Hernández", 9), registered(2, "José Hernández", 3)];
   const [match] = resolveScannedPlayerMatches(["Hernández"], candidates);
