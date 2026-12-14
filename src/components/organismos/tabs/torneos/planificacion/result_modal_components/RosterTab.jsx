@@ -1,93 +1,195 @@
 // src/components/organismos/tabs/torneos/planificacion/result_modal_components/RosterTab.jsx
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import styled, { css, keyframes } from "styled-components";
 import { InputNumber } from "../../../../formularios/InputNumber";
 import { Tooltip } from "../../../../../atomos/Tooltip";
 import { v } from "../../../../../../styles/variables";
-import { RiAlertFill, RiCloseLine, RiDeleteBinLine, RiMagicLine, RiUserStarFill, RiUserAddLine } from "react-icons/ri";
-
-const normalizePlayerSearch = (value) =>
-    String(value || "")
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .trim()
-        .toLowerCase();
-
-const getPlayerLabel = (player) =>
-    `${player?.first_name || ''} ${player?.last_name || ''} ${player?.dorsal ? `(${player.dorsal})` : ''}`
-        .replace(/\s+/g, " ")
-        .trim();
+import { FIELD_LIMITS, normalizePlayerSearch, normalizeText, validatePlayerForm } from "../../../../../../utils/entityValidation.js";
+import { getRosterPlayerLabel, getRosterPlayerName, isUnlinkedPlayerDraft } from "../../../../../../utils/resultRosterDrafts.js";
+import { RiAlertFill, RiArrowUpDownLine, RiCloseLine, RiDeleteBinLine, RiMagicLine, RiUserStarFill, RiUserAddLine } from "react-icons/ri";
 
 const toStatNumber = (value) => parseInt(value, 10) || 0;
 
-const SearchablePlayerSelect = ({ slot, idx, team, players, globalRoster, onUpdate }) => {
+function QuickPlayerRegistration({ name, saving, focusOnOpen, onSave, onCancel }) {
+    const [names, setNames] = useState(() => {
+        const [first_name, ...lastName] = name.split(" ");
+        return { first_name, last_name: lastName.join(" ") };
+    });
+    const [error, setError] = useState("");
+    const formRef = useRef(null);
+
+    useEffect(() => {
+        if (!focusOnOpen) return;
+        const { elements } = formRef.current;
+        const field = elements.namedItem(elements.last_name.value ? "first_name" : "last_name");
+        field.focus({ preventScroll: true });
+    }, [focusOnOpen]);
+
+    const updateName = (event) => {
+        const { name, value } = event.target;
+        setNames(current => ({ ...current, [name]: value }));
+        setError("");
+    };
+
+    const swapNames = () => {
+        setNames(({ first_name, last_name }) => ({ first_name: last_name, last_name: first_name }));
+        setError("");
+    };
+
+    const submit = async (event) => {
+        event.preventDefault();
+        if (saving) return;
+        const { data, errors, isValid } = validatePlayerForm(names);
+        if (!isValid) {
+            const [field, message] = Object.entries(errors)[0];
+            setError(message);
+            formRef.current.elements.namedItem(field)?.focus();
+            return;
+        }
+
+        setError("");
+        try {
+            await onSave(data);
+        } catch (failure) {
+            setError(failure?.code === "42501"
+                ? "No tienes permiso para registrar jugadores en este equipo."
+                : failure instanceof Error ? failure.message : "No se pudo guardar el jugador. Intenta de nuevo.");
+        }
+    };
+
+    return (
+        <QuickPlayerForm ref={formRef} aria-label="Registrar jugador" aria-busy={saving || undefined} onSubmit={submit}
+            onKeyDown={event => {
+                if (event.key === "Escape") {
+                    event.stopPropagation();
+                    if (!saving) onCancel();
+                }
+            }}>
+            <strong>Nuevo jugador</strong>
+            <div className="name-fields">
+                <label>
+                    <span>Nombre(s)</span>
+                    <input name="first_name" value={names.first_name} maxLength={FIELD_LIMITS.playerFirstName}
+                        autoComplete="off" disabled={saving} onChange={updateName} />
+                </label>
+                <button className="swap-names" type="button" onClick={swapNames}
+                    aria-label="Invertir nombre y apellidos" disabled={saving || (!names.first_name && !names.last_name)}>
+                    <RiArrowUpDownLine aria-hidden="true" /> Invertir
+                </button>
+                <label>
+                    <span>Apellidos</span>
+                    <input name="last_name" value={names.last_name} maxLength={FIELD_LIMITS.playerLastName}
+                        autoComplete="off" disabled={saving} onChange={updateName} />
+                </label>
+            </div>
+            {error && <p role="alert">{error}</p>}
+            <div className="actions">
+                <button type="button" onClick={onCancel} disabled={saving}>Volver</button>
+                <button type="submit" disabled={saving}>{saving ? "Guardando…" : "Guardar y usar"}</button>
+            </div>
+        </QuickPlayerForm>
+    );
+}
+
+const SearchablePlayerSelect = ({ slot, idx, team, players, selectedPlayer, globalRoster, onUpdate, onCreatePlayer, savingPlayerSlot, searchDraft, onSearchDraftChange, unlinkedHintId }) => {
     const wrapperRef = useRef(null);
     const inputRef = useRef(null);
     const menuRef = useRef(null);
-    const selectedPlayer = players.find((player) => String(player.id) === String(slot.playerId)) || null;
-    const selectedLabel = selectedPlayer ? getPlayerLabel(selectedPlayer) : "";
+    const contentRef = useRef(null);
+    const menuId = useId();
+    const selectedLabel = getRosterPlayerLabel(selectedPlayer);
     const [isOpen, setIsOpen] = useState(false);
-    const [draftValue, setDraftValue] = useState(selectedLabel);
-    const [menuStyle, setMenuStyle] = useState(null);
-    const inputValue = isOpen ? draftValue : selectedLabel;
+    const [quickForm, setQuickForm] = useState(null);
+    const showCreateForm = quickForm !== null;
+    const savingThisPlayer = savingPlayerSlot === slot.idTemp;
+    const inputValue = isOpen || normalizeText(searchDraft) ? searchDraft ?? selectedLabel : selectedLabel;
+
+    const updateSearchDraft = (value) => onSearchDraftChange(team, slot.idTemp, value);
 
     useEffect(() => {
-        if (!isOpen) return;
+        if (!isOpen || savingThisPlayer) return;
 
-        const handlePointerDownOutside = (event) => {
+        const closeFromOutside = (event) => {
             const clickedInsideInput = wrapperRef.current?.contains(event.target);
             const clickedInsideMenu = menuRef.current?.contains(event.target);
 
             if (!clickedInsideInput && !clickedInsideMenu) {
                 setIsOpen(false);
-                setDraftValue(selectedLabel);
+                setQuickForm(null);
             }
         };
 
-        document.addEventListener("mousedown", handlePointerDownOutside);
-        return () => document.removeEventListener("mousedown", handlePointerDownOutside);
-    }, [isOpen, selectedLabel]);
+        document.addEventListener("pointerdown", closeFromOutside, true);
+        document.addEventListener("focusin", closeFromOutside);
+        return () => {
+            document.removeEventListener("pointerdown", closeFromOutside, true);
+            document.removeEventListener("focusin", closeFromOutside);
+        };
+    }, [isOpen, savingThisPlayer]);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (!isOpen) return;
 
-        const updateMenuPosition = () => {
-            const inputNode = inputRef.current;
-            if (!inputNode) return;
+        const input = inputRef.current;
+        const menu = menuRef.current;
+        const content = contentRef.current;
+        const viewport = window.visualViewport;
+        let frame;
 
-            const rect = inputNode.getBoundingClientRect();
-            const viewportHeight = window.innerHeight;
-            const viewportWidth = window.innerWidth;
-            const spacing = 6;
-            const minMenuHeight = 160;
-            const maxMenuHeight = 220;
-            const spaceBelow = viewportHeight - rect.bottom - 16;
-            const spaceAbove = rect.top - 16;
-            const shouldOpenUpwards = spaceBelow < minMenuHeight && spaceAbove > spaceBelow;
-            const availableHeight = shouldOpenUpwards ? spaceAbove : spaceBelow;
-            const resolvedMaxHeight = Math.max(120, Math.min(maxMenuHeight, availableHeight));
-            const menuWidth = Math.min(rect.width, viewportWidth - rect.left - 16);
+        const positionMenu = () => {
+            const anchor = input.getBoundingClientRect();
+            const viewportLeft = viewport?.offsetLeft ?? 0;
+            const viewportTop = viewport?.offsetTop ?? 0;
+            const viewportWidth = viewport?.width ?? document.documentElement.clientWidth;
+            const viewportHeight = viewport?.height ?? window.innerHeight;
+            const margin = 8;
+            const gap = 6;
+            const minTop = viewportTop + margin;
+            const maxBottom = viewportTop + viewportHeight - margin;
+            const below = Math.max(minTop, anchor.bottom + gap);
+            const above = Math.min(maxBottom, anchor.top - gap);
+            const spaceBelow = Math.max(0, maxBottom - below);
+            const spaceAbove = Math.max(0, above - minTop);
+            const width = Math.min(showCreateForm ? 268 : anchor.width, viewportWidth - margin * 2);
+            const left = Math.max(viewportLeft + margin, Math.min(anchor.left, viewportLeft + viewportWidth - width - margin));
 
-            setMenuStyle({
-                left: rect.left,
-                width: menuWidth,
-                maxHeight: resolvedMaxHeight,
-                top: shouldOpenUpwards ? "auto" : rect.bottom + spacing,
-                bottom: shouldOpenUpwards ? viewportHeight - rect.top + spacing : "auto",
-            });
+            menu.style.width = `${width}px`;
+            const contentHeight = content.offsetHeight + menu.offsetHeight - menu.clientHeight;
+            const preferredHeight = Math.min(contentHeight, showCreateForm ? 360 : 220);
+            const usableHeight = Math.min(preferredHeight, showCreateForm ? 260 : 144);
+            const openAbove = spaceBelow < usableHeight && spaceAbove > spaceBelow;
+
+            menu.style.left = `${left}px`;
+            menu.style.top = openAbove ? "auto" : `${below}px`;
+            menu.style.bottom = openAbove ? `${window.innerHeight - above}px` : "auto";
+            menu.style.maxHeight = `${Math.min(preferredHeight, openAbove ? spaceAbove : spaceBelow)}px`;
+            menu.dataset.positioned = "";
         };
 
-        updateMenuPosition();
+        const schedulePosition = () => {
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(positionMenu);
+        };
 
-        window.addEventListener("resize", updateMenuPosition);
-        window.addEventListener("scroll", updateMenuPosition, true);
+        positionMenu();
+        const observer = new ResizeObserver(schedulePosition);
+        observer.observe(input);
+        observer.observe(content);
+        window.addEventListener("resize", schedulePosition);
+        window.addEventListener("scroll", schedulePosition, true);
+        viewport?.addEventListener("resize", schedulePosition);
+        viewport?.addEventListener("scroll", schedulePosition);
 
         return () => {
-            window.removeEventListener("resize", updateMenuPosition);
-            window.removeEventListener("scroll", updateMenuPosition, true);
+            cancelAnimationFrame(frame);
+            observer.disconnect();
+            window.removeEventListener("resize", schedulePosition);
+            window.removeEventListener("scroll", schedulePosition, true);
+            viewport?.removeEventListener("resize", schedulePosition);
+            viewport?.removeEventListener("scroll", schedulePosition);
         };
-    }, [isOpen, inputValue, players.length, slot.playerId]);
+    }, [isOpen, showCreateForm]);
 
     const effectiveQuery = isOpen && selectedLabel && inputValue === selectedLabel ? "" : inputValue;
     const normalizedQuery = normalizePlayerSearch(effectiveQuery);
@@ -96,26 +198,49 @@ const SearchablePlayerSelect = ({ slot, idx, team, players, globalRoster, onUpda
         if (!normalizedQuery) return true;
 
         const searchableText = normalizePlayerSearch(
-            `${player.first_name || ''} ${player.last_name || ''} ${player.dorsal || ''}`
+            `${getRosterPlayerName(player)} ${player.dorsal ?? ''}`
         );
 
         return searchableText.includes(normalizedQuery);
     });
+    const proposedName = normalizeText(effectiveQuery);
+    const canCreatePlayer = onCreatePlayer && !filteredPlayers.length && /\p{L}/u.test(proposedName);
+
+    const openCreateForm = (focusField) => {
+        if (!focusField) inputRef.current?.blur();
+        setQuickForm({ focusOnOpen: focusField });
+    };
+
+    const cancelCreateForm = () => {
+        inputRef.current?.focus({ preventScroll: true });
+        setQuickForm(null);
+    };
+
+    const savePlayer = async (names) => {
+        const saved = await onCreatePlayer(team, idx, slot.idTemp, names);
+        if (!saved) return;
+        inputRef.current?.focus({ preventScroll: true });
+        setQuickForm(null);
+        setIsOpen(false);
+    };
 
     const handleSelectPlayer = (player) => {
-        onUpdate(team, idx, 'playerId', player.id);
-        setDraftValue(getPlayerLabel(player));
+        onUpdate(team, idx, 'playerId', player.id, { slotId: slot.idTemp });
         setIsOpen(false);
     };
 
     const handleKeyDown = (event) => {
+        if (event.nativeEvent.isComposing) return;
         if (event.key === "Escape") {
+            if (savingThisPlayer) return;
             setIsOpen(false);
-            setDraftValue(selectedLabel);
+            setQuickForm(null);
+            updateSearchDraft(null);
             return;
         }
 
         if (event.key === "Enter") {
+            if (!isOpen || showCreateForm || savingPlayerSlot) return;
             const firstAvailablePlayer = filteredPlayers.find((player) => (
                 !globalRoster.some(
                     (rosterPlayer) =>
@@ -127,35 +252,50 @@ const SearchablePlayerSelect = ({ slot, idx, team, players, globalRoster, onUpda
             if (firstAvailablePlayer) {
                 event.preventDefault();
                 handleSelectPlayer(firstAvailablePlayer);
+            } else if (canCreatePlayer) {
+                event.preventDefault();
+                openCreateForm(true);
             }
         }
     };
 
     return (
-        <SearchableSelectContainer ref={wrapperRef}>
+        <SearchableSelectContainer ref={wrapperRef} $showHint={Boolean(unlinkedHintId)} $hasSelection={Boolean(slot.playerId)}>
             <input
                 ref={inputRef}
                 type="text"
                 value={inputValue}
                 placeholder="Seleccionar jugador..."
+                aria-label="Buscar jugador"
+                aria-describedby={unlinkedHintId}
+                aria-controls={isOpen ? menuId : undefined}
+                data-unlinked-draft={unlinkedHintId ? "" : undefined}
+                disabled={Boolean(savingPlayerSlot) && !savingThisPlayer}
+                readOnly={showCreateForm}
                 onFocus={(event) => {
-                    setDraftValue(selectedLabel);
+                    if (isOpen) return;
                     setIsOpen(true);
-                    if (selectedLabel && inputValue === selectedLabel) {
+                    if (selectedLabel && searchDraft == null) {
                         event.target.select();
                     }
                 }}
+                onClick={() => setIsOpen(true)}
                 onChange={(event) => {
-                    setDraftValue(event.target.value);
+                    updateSearchDraft(event.target.value);
                     if (!isOpen) setIsOpen(true);
                 }}
                 onKeyDown={handleKeyDown}
             />
+            {unlinkedHintId && <small id={unlinkedHintId} className="unlinked-name">Sin vincular</small>}
 
             {isOpen && (
                 createPortal(
-                    <OptionsList ref={menuRef} role="listbox" style={menuStyle || undefined}>
-                        {filteredPlayers.length ? (
+                    <OptionsList id={menuId} ref={menuRef}>
+                        <div className="options-content" ref={contentRef}>
+                        {showCreateForm ? (
+                            <QuickPlayerRegistration name={proposedName} saving={savingThisPlayer}
+                                focusOnOpen={quickForm.focusOnOpen} onSave={savePlayer} onCancel={cancelCreateForm} />
+                        ) : filteredPlayers.length ? (
                             filteredPlayers.map((player) => {
                                 const isDisabled = globalRoster.some(
                                     (rosterPlayer) =>
@@ -173,14 +313,21 @@ const SearchablePlayerSelect = ({ slot, idx, team, players, globalRoster, onUpda
                                         onMouseDown={(event) => event.preventDefault()}
                                         onClick={() => !isDisabled && handleSelectPlayer(player)}
                                     >
-                                        <span>{getPlayerLabel(player)}</span>
+                                        <span>{getRosterPlayerLabel(player)}</span>
                                         {isDisabled && <small>Ya seleccionado</small>}
                                     </OptionButton>
                                 );
                             })
+                        ) : canCreatePlayer ? (
+                            <CreatePlayerButton type="button" disabled={Boolean(savingPlayerSlot)}
+                                onClick={event => openCreateForm(event.detail === 0 || window.matchMedia("(pointer: fine)").matches)}>
+                                <RiUserAddLine aria-hidden="true" />
+                                <span>Registrar «{proposedName}»</span>
+                            </CreatePlayerButton>
                         ) : (
-                            <EmptyOptionsMessage>No hay jugadores que coincidan con la busqueda.</EmptyOptionsMessage>
+                            <EmptyOptionsMessage>No hay jugadores que coincidan con la búsqueda.</EmptyOptionsMessage>
                         )}
+                        </div>
                     </OptionsList>,
                     document.body
                 )
@@ -189,19 +336,22 @@ const SearchablePlayerSelect = ({ slot, idx, team, players, globalRoster, onUpda
     );
 };
 
-const PlayerRow = React.memo(({ slot, idx, team, players, globalRoster, isWalkover, onUpdate }) => {
+const PlayerRow = React.memo(({ slot, idx, team, players, globalRoster, isWalkover, onUpdate, onCreatePlayer, savingPlayerSlot, searchDraft, onSearchDraftChange }) => {
+    const hintId = useId();
+    const selectedPlayer = players.find(player => String(player.id) === String(slot.playerId));
     const hasSelectedPlayer = Boolean(slot.playerId);
-    const hasUnassignedGoals = !hasSelectedPlayer && !isWalkover && toStatNumber(slot.goals) > 0;
+    const hasUnlinkedDraft = isUnlinkedPlayerDraft(searchDraft, selectedPlayer);
+    const hasUnassignedGoals = (!hasSelectedPlayer || hasUnlinkedDraft) && !isWalkover && toStatNumber(slot.goals) > 0;
     const selectShellRef = useRef(null);
     const [ownGoalsOpen, setOwnGoalsOpen] = useState(() => Boolean(parseInt(slot.ownGoals, 10)));
 
     useEffect(() => {
-        if (!slot?.idTemp) return;
+        if (!slot?.idTemp || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
         selectShellRef.current?.animate(
             [
-                { transform: "scale(1)", boxShadow: "0 0 0 0 rgba(28, 176, 246, 0)" },
-                { transform: "scale(1.015)", boxShadow: "0 0 0 4px rgba(28, 176, 246, 0.14)" },
-                { transform: "scale(1)", boxShadow: "0 0 0 0 rgba(28, 176, 246, 0)" },
+                { boxShadow: "0 0 0 0 rgba(28, 176, 246, 0)" },
+                { boxShadow: "0 0 0 4px rgba(28, 176, 246, 0.14)" },
+                { boxShadow: "0 0 0 0 rgba(28, 176, 246, 0)" },
             ],
             { duration: 260, easing: "ease-out" },
         );
@@ -222,20 +372,26 @@ const PlayerRow = React.memo(({ slot, idx, team, players, globalRoster, isWalkov
     return (
         <RowContainer>
             <div className="player-select">
-                <PlayerSelectShell ref={selectShellRef} $selected={hasSelectedPlayer}>
+                <PlayerSelectShell ref={selectShellRef} $selected={hasSelectedPlayer && !hasUnlinkedDraft}>
                     <SearchablePlayerSelect
                         slot={slot}
                         idx={idx}
                         team={team}
                         players={players}
+                        selectedPlayer={selectedPlayer}
                         globalRoster={globalRoster}
                         onUpdate={onUpdate}
+                        onCreatePlayer={onCreatePlayer}
+                        savingPlayerSlot={savingPlayerSlot}
+                        searchDraft={searchDraft}
+                        onSearchDraftChange={onSearchDraftChange}
+                        unlinkedHintId={hasUnlinkedDraft ? hintId : undefined}
                     />
                     <ClearPlayerButton
                         type="button"
                         $visible={hasSelectedPlayer}
-                        disabled={!hasSelectedPlayer}
-                        onClick={() => onUpdate(team, idx, 'playerId', '')}
+                        disabled={!hasSelectedPlayer || Boolean(savingPlayerSlot)}
+                        onClick={() => onUpdate(team, idx, 'playerId', '', { slotId: slot.idTemp })}
                         title="Limpiar jugador seleccionado"
                         aria-label="Limpiar jugador seleccionado"
                     >
@@ -306,10 +462,11 @@ const PlayerRow = React.memo(({ slot, idx, team, players, globalRoster, isWalkov
     );
 });
 
-export const RosterTab = ({ roster, teamKey, teamName, players, isWalkover, minPlayers, onUpdate, onAutoFillStarters, onClearRoster }) => {
-    const hasEmptyStarters = roster.some(slot => slot.isStarter && !slot.playerId);
+export const RosterTab = ({ roster, teamKey, teamName, players, isWalkover, minPlayers, onUpdate, onAutoFillStarters, onClearRoster, onCreatePlayer, savingPlayerSlot, searchDrafts, onSearchDraftChange }) => {
+    const hasEmptyStarters = roster.some(slot => slot.isStarter && !slot.playerId && !normalizeText(searchDrafts?.[slot.idTemp]));
     const hasRosterData = roster.some(slot => (
         slot.playerId ||
+        normalizeText(searchDrafts?.[slot.idTemp]) ||
         toStatNumber(slot.goals) > 0 ||
         toStatNumber(slot.ownGoals) > 0 ||
         slot.yellow ||
@@ -328,7 +485,7 @@ export const RosterTab = ({ roster, teamKey, teamName, players, isWalkover, minP
                     <AutoFillButton
                         type="button"
                         onClick={() => onAutoFillStarters?.(teamKey)}
-                        disabled={!onAutoFillStarters || !players.length || !hasEmptyStarters}
+                        disabled={!onAutoFillStarters || !players.length || !hasEmptyStarters || Boolean(savingPlayerSlot)}
                     >
                         <RiMagicLine />
                         <span>Auto-rellenar titulares</span>
@@ -336,7 +493,7 @@ export const RosterTab = ({ roster, teamKey, teamName, players, isWalkover, minP
                     <ClearRosterButton
                         type="button"
                         onClick={() => onClearRoster?.(teamKey)}
-                        disabled={!onClearRoster || !hasRosterData}
+                        disabled={!onClearRoster || !hasRosterData || Boolean(savingPlayerSlot)}
                     >
                         <RiDeleteBinLine />
                         <span>Limpiar todos</span>
@@ -359,6 +516,10 @@ export const RosterTab = ({ roster, teamKey, teamName, players, isWalkover, minP
                     globalRoster={roster}
                     isWalkover={isWalkover}
                     onUpdate={onUpdate}
+                    onCreatePlayer={onCreatePlayer}
+                    savingPlayerSlot={savingPlayerSlot}
+                    searchDraft={searchDrafts?.[slot.idTemp]}
+                    onSearchDraftChange={onSearchDraftChange}
                 />
             ))}
 
@@ -374,6 +535,10 @@ export const RosterTab = ({ roster, teamKey, teamName, players, isWalkover, minP
                     globalRoster={roster}
                     isWalkover={isWalkover}
                     onUpdate={onUpdate}
+                    onCreatePlayer={onCreatePlayer}
+                    savingPlayerSlot={savingPlayerSlot}
+                    searchDraft={searchDrafts?.[slot.idTemp]}
+                    onSearchDraftChange={onSearchDraftChange}
                 />
             ))}
         </RosterGrid>
@@ -548,21 +713,6 @@ const clearButtonIn = keyframes`
     }
 `;
 
-const selectPulse = keyframes`
-    0% {
-        transform: scale(1);
-        box-shadow: 0 0 0 0 rgba(28, 176, 246, 0);
-    }
-    45% {
-        transform: scale(1.015);
-        box-shadow: 0 0 0 4px rgba(28, 176, 246, 0.14);
-    }
-    100% {
-        transform: scale(1);
-        box-shadow: 0 0 0 0 rgba(28, 176, 246, 0);
-    }
-`;
-
 const PlayerSelectShell = styled.div`
     display: flex;
     align-items: center;
@@ -571,27 +721,22 @@ const PlayerSelectShell = styled.div`
     border-radius: 14px;
     background: ${({$selected}) => $selected ? `${v.colorPrincipal}10` : 'transparent'};
     border: 1px solid ${({$selected}) => $selected ? `${v.colorPrincipal}22` : 'transparent'};
-    transition: background 0.22s ease, border-color 0.22s ease, transform 0.22s ease;
+    transition: background 0.22s ease, border-color 0.22s ease;
     position: relative;
-    ${({$animate}) => $animate && css`
-        animation: ${selectPulse} 0.26s ease-out;
-    `}
-
-    input {
-        flex: 1;
-        padding-right: 54px;
-    }
 `;
 
 const SearchableSelectContainer = styled.div`
     position: relative;
     flex: 1;
+    min-width: 0;
+    --clear-player-space: ${({$hasSelection}) => $hasSelection ? "34px" : "0px"};
 
-    input {
+    > input {
         background: ${({theme}) => theme.bg3};
         border: 1px solid ${({theme}) => theme.bg4};
         color: ${({theme}) => theme.text};
         padding: 8px 10px;
+        padding-inline-end: calc(var(--clear-player-space) + ${({$showHint}) => $showHint ? "75px" : "10px"});
         border-radius: 10px;
         width: 100%;
         outline: none;
@@ -600,24 +745,52 @@ const SearchableSelectContainer = styled.div`
         transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
     }
 
-    input:focus {
+    > input:focus {
         border-color: ${v.colorPrincipal};
         box-shadow: 0 0 0 3px ${`${v.colorPrincipal}20`};
+    }
+    > input:not(:focus) { text-overflow: ellipsis; }
+
+    .unlinked-name {
+        position: absolute;
+        inset-inline-end: calc(var(--clear-player-space) + 9px);
+        top: 50%;
+        transform: translateY(-50%);
+        margin: 0;
+        color: ${({theme}) => theme.tournamentDashboard?.muted || theme.text};
+        font-size: .7rem;
+        line-height: 1.2;
+        white-space: nowrap;
+        pointer-events: none;
+    }
+
+    @media (pointer: coarse) {
+        > input { font-size: 16px; }
     }
 `;
 
 const OptionsList = styled.div`
     position: fixed;
+    top: 0;
+    left: 0;
     z-index: 100002;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
+    box-sizing: border-box;
     overflow-y: auto;
-    padding: 6px;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
     border-radius: 12px;
     background: ${({theme}) => theme.bgtotal};
     border: 1px solid ${({theme}) => theme.bg4};
     box-shadow: 0 18px 36px rgba(0, 0, 0, 0.18);
+
+    &:not([data-positioned]) { visibility: hidden; }
+
+    .options-content {
+        display: grid;
+        min-width: 0;
+        gap: 4px;
+        padding: 6px;
+    }
 
     &::-webkit-scrollbar {
         width: 8px;
@@ -675,6 +848,99 @@ const EmptyOptionsMessage = styled.div`
     font-size: 0.82rem;
     color: ${({theme}) => theme.text};
     opacity: 0.7;
+`;
+
+const CreatePlayerButton = styled(OptionButton)`
+    min-height: 44px;
+    background: ${v.colorPrincipal}18;
+    font-weight: 700;
+
+    span { overflow-wrap: anywhere; }
+    svg { flex-shrink: 0; }
+`;
+
+const QuickPlayerForm = styled.form`
+    display: grid;
+    gap: 6px;
+    padding: 4px;
+    color: ${({ theme }) => theme.text};
+    font-size: 0.85rem;
+
+    .name-fields {
+        display: grid;
+        min-width: 0;
+        gap: 2px;
+    }
+
+    label {
+        display: grid;
+        gap: 1px;
+        padding: 4px 9px;
+        border: 1px solid ${({theme}) => theme.bg4};
+        border-radius: 9px;
+        background: ${({theme}) => theme.bgcards};
+        color: ${({theme}) => theme.tournamentDashboard?.muted || theme.text};
+        font-size: .75rem;
+        line-height: 1.2;
+        font-weight: 600;
+    }
+
+    input {
+        box-sizing: border-box;
+        min-width: 0;
+        width: 100%;
+        min-height: 20px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: ${({theme}) => theme.text};
+        font: inherit;
+        font-size: 16px;
+        line-height: 1.25;
+    }
+
+    button {
+        min-width: 0;
+        min-height: 36px;
+        padding: 5px 9px;
+        border: 1px solid ${({ theme }) => theme.bg4};
+        border-radius: 9px;
+        background: ${({ theme }) => theme.bgcards};
+        color: inherit;
+        font: inherit;
+        font-weight: 700;
+        cursor: pointer;
+    }
+
+    button:disabled { opacity: 0.65; cursor: default; }
+    .swap-names {
+        justify-self: center;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-height: 30px;
+        background: transparent;
+        border-color: transparent;
+        font-size: .75rem;
+        svg { font-size: .95rem; }
+
+        @media (hover: hover) and (pointer: fine) {
+            &:hover:not(:disabled) { background: ${({ theme }) => theme.bg6}; }
+        }
+    }
+    button[type="submit"] { background: ${v.colorPrincipal}; border-color: ${v.colorPrincipal}; color: #14232b; }
+    label:focus-within, button:focus-visible {
+        outline: 2px solid ${({theme}) => theme.tournamentDashboard?.hero?.accentStrong || v.colorPrincipal};
+        outline-offset: 1px;
+    }
+    input:focus { outline: none; }
+    .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
+    p { margin: 0; overflow-wrap: anywhere; line-height: 1.4; }
+
+    @media (pointer: coarse) {
+        .actions > button { min-height: 44px; }
+        .swap-names { min-height: 40px; }
+    }
 `;
 
 const ClearPlayerButton = styled.button`

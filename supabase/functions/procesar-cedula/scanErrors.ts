@@ -1,5 +1,12 @@
-export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
-export const DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.8-flash";
+import { cleanModelName, isRetiredModel } from "../_shared/geminiScanModels.ts";
+
+export {
+  DEFAULT_GEMINI_FALLBACK_MODEL,
+  DEFAULT_GEMINI_MODEL,
+  selectGeminiFallbackModel,
+  selectGeminiModel,
+} from "../_shared/geminiScanModels.ts";
+
 export const DEFAULT_GEMINI_EXTRA_FALLBACK_MODEL = "gemini-3.6-flash";
 
 const PACIFIC_TIME_ZONE = "America/Los_Angeles";
@@ -48,9 +55,6 @@ export class GeminiScanResponseError extends Error {
   }
 }
 
-const cleanModelName = (value: unknown) =>
-  String(value || "").trim().replace(/^models\//i, "");
-
 const pacificDateKey = (timestamp: number) => {
   const parts = PACIFIC_DATE_FORMATTER.formatToParts(new Date(timestamp));
   const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
@@ -80,26 +84,6 @@ export const secondsUntilNextPacificMidnight = (now: Date = new Date()) => {
   }
 
   return Math.max(1, Math.ceil((upperBound - nowMs) / 1000));
-};
-
-const isRetiredModel = (model: string) =>
-  /^gemini-2\.0(?:-|$)/i.test(model) ||
-  /^gemini-3\.1-flash-lite-preview$/i.test(model);
-
-export const selectGeminiModel = (configuredModel: unknown) => {
-  const candidate = cleanModelName(configuredModel);
-  return candidate && !isRetiredModel(candidate) ? candidate : DEFAULT_GEMINI_MODEL;
-};
-
-export const selectGeminiFallbackModel = (configuredModel: unknown, primaryModel: unknown) => {
-  const primary = cleanModelName(primaryModel);
-  const configured = cleanModelName(configuredModel);
-  const candidates = [
-    configured && !isRetiredModel(configured) ? configured : "",
-    DEFAULT_GEMINI_FALLBACK_MODEL,
-    DEFAULT_GEMINI_MODEL,
-  ];
-  return candidates.find(candidate => candidate && candidate !== primary) || "";
 };
 
 const numberStatus = (value: unknown) => {

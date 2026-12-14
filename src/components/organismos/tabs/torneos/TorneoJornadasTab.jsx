@@ -22,6 +22,11 @@ import {
   updateTournamentFixtureCriteriaService,
   updateTournamentFieldsService,
 } from "../../../../services/torneos";
+import {
+  consumeSharedRoleDraft,
+  getSharedRoleDrafts,
+  saveSharedRoleDraft,
+} from "../../../../services/torneos/sharedRoleScans.js";
 import { addDaysToDate } from "../../../../utils/dateUtils";
 import {
   buildScannedMatchTimestamp,
@@ -45,9 +50,15 @@ import {
 } from "../../../../utils/jornadaUtils";
 import { getSuggestedRepositionWindow } from "../../../../utils/repositionUtils";
 import { isPlayoffJornadaName } from "../../../../utils/playoffUtils";
+import {
+  getSharedRoleWindow,
+  isSharedRoleDraftCurrent,
+  sameSharedRoleWindow,
+} from "../../../../utils/sharedRoleScan.js";
 
 import { FixturePreviewSkeleton, JornadaPlanificacionSkeleton } from "./planificacion/Skeletons";
 import { TournamentModal } from "./TournamentModal";
+import { ConfirmModal } from "../../ConfirmModal";
 import { notify } from "../../../../lib/notifications/notify.js";
 import { isAbortError } from "../../../../utils/errorUtils.js";
 
@@ -417,6 +428,8 @@ export function TorneoJornadasTab({
   onViewModeChange,
 }) {
   const [activeTournament, setActiveTournament] = useState(initialTournament);
+  const [failedRoleDraftActions, setFailedRoleDraftActions] = useState([]);
+  const [isRetryingRoleDrafts, setIsRetryingRoleDrafts] = useState(false);
   const [jornadas, setJornadas] = useState([]);
   const [repositionMappings, setRepositionMappings] = useState([]);
   const [repositionMatchMappings, setRepositionMatchMappings] = useState([]);
@@ -999,9 +1012,28 @@ export function TorneoJornadasTab({
     }
   }, [activeTournament?.id]);
 
+  const persistRoleDraftActions = async (actions) => {
+    const results = await Promise.allSettled(actions.map(({ draft, consume }) =>
+      consume ? consumeSharedRoleDraft(draft) : saveSharedRoleDraft(draft),
+    ));
+    const failures = actions.filter((_, index) => results[index].status === "rejected");
+    const saved = actions.filter(({ consume }, index) => !consume && results[index].status === "fulfilled").length;
+    setFailedRoleDraftActions(failures);
+    if (saved) notify.success(saved === 1 ? "Rol guardado para 1 división." : `Rol guardado para ${saved} divisiones.`);
+  };
+
+  const retryRoleDraftActions = async () => {
+    setIsRetryingRoleDrafts(true);
+    try {
+      await persistRoleDraftActions(failedRoleDraftActions);
+    } finally {
+      setIsRetryingRoleDrafts(false);
+    }
+  };
+
   const handleConfirmFixtureUpdate = async (
     updatedMatches,
-    { deletedMatchIds = [], replacedRoundIndexes = [], openGeneratedReposition = false } = {},
+    { deletedMatchIds = [], replacedRoundIndexes = [], openGeneratedReposition = false, sharedRoleChanges = [] } = {},
   ) => {
       if (openGeneratedReposition) {
         const generatedReposition = updatedMatches.find((match) =>
@@ -1031,6 +1063,25 @@ export function TorneoJornadasTab({
       setLoading(true);
       let completionToast = null;
       try {
+        const importedRoles = sharedRoleChanges.filter(({ consumedDraft }) => consumedDraft);
+        if (importedRoles.length) {
+          const [latestJornadas, latestConfig] = await Promise.all([
+            getJornadas(activeTournament.id),
+            getTournamentConfigService(activeTournament.id),
+          ]);
+          const latestDrafts = await getSharedRoleDrafts(latestJornadas);
+          const latestTeams = Array.isArray(latestConfig.participatingIds)
+            ? latestConfig.participatingIds.map((id) => ({ id })) : [];
+          for (const { consumedDraft, reviewWindow, preserveDetectedSchedule } of importedRoles) {
+            const jornadaId = String(consumedDraft.destination_jornada_id);
+            const jornada = latestJornadas.find((item) => String(item.id) === jornadaId);
+            const draft = latestDrafts.find((item) => String(item.destination_jornada_id) === jornadaId);
+            if (draft?.revision !== consumedDraft.revision || !isSharedRoleDraftCurrent(draft, jornada, latestTeams) ||
+              (preserveDetectedSchedule && !sameSharedRoleWindow(reviewWindow, getSharedRoleWindow(jornada)))) {
+              throw new Error("Cambió el rol, los equipos o la jornada. Vuelve a abrir el fixture para revisar los datos actuales.");
+            }
+          }
+        }
         const invalidScheduledMatch = updatedMatches.find(
           (match) => match.scanScheduleAccepted && !buildScannedMatchTimestamp(match)
         );
@@ -1355,6 +1406,13 @@ export function TorneoJornadasTab({
                 ? "La jornada se creo, pero no hubo partidos validos para guardar."
                 : "No se detectaron cambios de jornada.",
             };
+        }
+
+        if (sharedRoleChanges.length) {
+          await persistRoleDraftActions(sharedRoleChanges.flatMap(({ draftsToSave, consumedDraft }) => [
+            ...draftsToSave.map((draft) => ({ draft, consume: false })),
+            ...(consumedDraft ? [{ draft: consumedDraft, consume: true }] : []),
+          ]));
         }
 
         await new Promise((resolve) => setTimeout(resolve, 180));
@@ -2037,8 +2095,24 @@ export function TorneoJornadasTab({
           tournamentName={activeTournament?.season || activeTournament?.name || ""}
           onConfirm={handleConfirmFixtureUpdate}
           onSaveFixtureCriteria={handleSaveFixtureCriteria}
+          sharedRoleTournament={tournamentLeagueId ? activeTournament : null}
           isLoading={loading}
           existingData={editorData}
+        />
+      )}
+
+      {failedRoleDraftActions.length > 0 && !isEditorOpen && (
+        <ConfirmModal
+          isOpen
+          title="Borradores pendientes"
+          message="El fixture ya se guardó. Quedaron cambios pendientes en los roles compartidos."
+          confirmText="Reintentar"
+          cancelText="Cerrar"
+          variant="review"
+          loading={isRetryingRoleDrafts}
+          loadingMessage="Actualizando roles guardados…"
+          onConfirm={retryRoleDraftActions}
+          onClose={() => setFailedRoleDraftActions([])}
         />
       )}
 

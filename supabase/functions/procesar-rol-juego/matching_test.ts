@@ -12,6 +12,36 @@ const teams = [
   { id: "e", name: "Halcones Tulancingo" },
 ];
 
+Deno.test("reutiliza los bloques completos de cuatro divisiones de la misma imagen", () => {
+  const divisions = ["Primera", "Segunda", "Tercera", "Cuarta"];
+  const contexts = divisions.map((divisionName, index) => ({
+    divisionName,
+    roundTitle: "Jornada 5",
+    teams: [{ id: `${index}-a`, name: `Águilas ${divisionName}` }, { id: `${index}-b`, name: `Pumas ${divisionName}` }],
+  }));
+  const entries = contexts.map((context) => ({
+    divisionLabel: context.divisionName,
+    roundLabel: "Fecha 05",
+    localTeam: context.teams[0].name,
+    visitorTeam: context.teams[1].name,
+  }));
+  for (const context of contexts) {
+    const scan = selectScheduleForDivision({ entries }, context, { requireExactHeadings: true });
+    assert(scan.complete, `Debe ofrecer el bloque de ${context.divisionName}.`);
+    assert(scan.matches[0].localTeamId === context.teams[0].id, "Debe usar los IDs del torneo destino.");
+  }
+  const context = contexts[1];
+  const tryReuse = (rawEntries: typeof entries) =>
+    selectScheduleForDivision({ entries: rawEntries }, context, { requireExactHeadings: true }).complete;
+  assert(tryReuse([{ ...entries[1], roundLabel: "05" }]), "Acepta el número por sí solo como encabezado de jornada.");
+  assert(!tryReuse([{ ...entries[1], roundLabel: "15" }]), "Distingue encabezados numéricos de otras jornadas.");
+  assert(!tryReuse([{ ...entries[1], roundLabel: "Jornada 15" }]), "Debe respetar el número exacto de jornada.");
+  assert(!tryReuse([{ ...entries[1], divisionLabel: "Tercera" }]), "Los equipos similares no bastan para compartir.");
+  assert(!tryReuse([entries[1], entries[1]]), "Debe rechazar bloques duplicados.");
+  assert(!tryReuse([{ ...entries[1], visitorTeam: "" }]), "Debe rechazar cruces incompletos.");
+  assert(!tryReuse(entries.filter((_, index) => index !== 1)), "Debe omitir la división que no aparece.");
+});
+
 Deno.test("elige la division por cobertura de participantes y corrige OCR", () => {
   const scan = selectScheduleForDivision({
     entries: [

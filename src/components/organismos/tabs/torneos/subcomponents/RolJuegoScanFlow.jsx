@@ -18,6 +18,7 @@ import {
     normalizeScannedDate,
     normalizeScannedTime,
 } from "../../../../../utils/scannedScheduleUtils";
+import { sameSharedRoleWindow } from "../../../../../utils/sharedRoleScan.js";
 import {
     MAX_SCAN_IMAGE_BYTES,
     isPotentialImageFile,
@@ -165,17 +166,29 @@ export function RolJuegoScanFlow({
     roundStartDate = "",
     roundEndDate = "",
     teams,
+    savedDraft = null,
+    getReuseTargets = null,
     onCancel,
     onApply,
 }) {
     const [file, setFile] = useState(null);
     const [previewUrl, setPreviewUrl] = useState("");
     const [previewAvailable, setPreviewAvailable] = useState(null);
-    const [rawScan, setRawScan] = useState(null);
-    const [reviewRows, setReviewRows] = useState([]);
-    const [byeId, setByeId] = useState("");
+    const [initialReview] = useState(() => savedDraft && buildRolJuegoReview(savedDraft.payload.scan, teams));
+    const currentWindow = { start: roundStartDate, end: roundEndDate };
+    const savedWindowDiffers = savedDraft && (
+        !sameSharedRoleWindow(savedDraft.payload.sourceWindow, currentWindow) ||
+        !sameSharedRoleWindow(savedDraft.payload.destinationWindow, currentWindow)
+    );
+    const [hasReview, setHasReview] = useState(Boolean(initialReview));
+    const [reviewRows, setReviewRows] = useState(initialReview?.rows || []);
+    const [byeId, setByeId] = useState(initialReview?.byeId || "");
     const [rawBye, setRawBye] = useState("");
-    const [preserveDetectedSchedule, setPreserveDetectedSchedule] = useState(false);
+    const [preserveDetectedSchedule, setPreserveDetectedSchedule] = useState(() =>
+        Boolean(initialReview && !savedWindowDiffers && initialReview.rows.every((row) => row.date && row.time)));
+    const [reusableScans, setReusableScans] = useState([]);
+    const [selectedJornadaIds, setSelectedJornadaIds] = useState([]);
+    const [reuseUnavailable, setReuseUnavailable] = useState(false);
     const [scanning, setScanning] = useState(false);
     const [scanProgress, setScanProgress] = useState(0);
     const [errorMessage, setErrorMessage] = useState("");
@@ -264,15 +277,19 @@ export function RolJuegoScanFlow({
         setFile(nextFile);
         preparedImageRef.current = fileToScanPayload(nextFile);
         setPreviewAvailable(null);
-        setRawScan(null);
+        setHasReview(false);
         setReviewRows([]);
         setByeId("");
         setPreserveDetectedSchedule(false);
+        setReusableScans([]);
+        setSelectedJornadaIds([]);
+        setReuseUnavailable(false);
         setErrorMessage("");
         setScanProgress(0);
     }, []);
 
     useEffect(() => {
+        if (savedDraft) return undefined;
         const handlePaste = (event) => {
             const pastedFile = [...(event.clipboardData?.files || [])]
                 .find((item) => item.type?.startsWith("image/"));
@@ -282,7 +299,7 @@ export function RolJuegoScanFlow({
         };
         window.addEventListener("paste", handlePaste);
         return () => window.removeEventListener("paste", handlePaste);
-    }, [selectFile]);
+    }, [savedDraft, selectFile]);
 
     const scanContext = useMemo(() => ({
         divisionName,
@@ -322,12 +339,17 @@ export function RolJuegoScanFlow({
         scanInFlightRef.current = true;
         setScanning(true);
         setErrorMessage("");
+        setReuseUnavailable(false);
         setScanProgress(6);
         progressTimerRef.current = window.setInterval(() => {
             setScanProgress((current) => current < 90 ? Math.min(90, current + (current < 50 ? 4 : 2)) : current);
         }, 420);
 
         try {
+            const targetsRequest = getReuseTargets?.().catch(() => {
+                setReuseUnavailable(true);
+                return [];
+            });
             const image = await (preparedImageRef.current || fileToScanPayload(file));
             setScanProgress((current) => Math.max(current, 18));
             let localScan = null;
@@ -345,9 +367,10 @@ export function RolJuegoScanFlow({
             // Edge vuelve a validar participantes, cobertura y confianza incluso
             // cuando el navegador pudo resolver toda la jornada. Si la lectura
             // local es fiable, la funcion responde sin consumir Gemini.
+            const reuseTargets = await targetsRequest || [];
             const data = await invokeScanFunction(
                 image,
-                scanContext,
+                { ...scanContext, reuseTargets },
                 localScan?.clientOcr || null,
             );
             if (!data?.scan) throw new Error(data?.error || "La función no devolvió datos del escaneo.");
@@ -355,7 +378,14 @@ export function RolJuegoScanFlow({
             progressTimerRef.current = null;
             setScanProgress(100);
             const review = buildRolJuegoReview(data.scan, teams);
-            setRawScan(data.scan);
+            const scansByJornadaId = new Map((data.reusableScans || []).map(({ jornadaId, scan }) => [jornadaId, scan]));
+            setReusableScans(reuseTargets.flatMap((target) => {
+                const scan = scansByJornadaId.get(target.jornadaId);
+                return scan ? [{ target, scan }] : [];
+            }));
+            setSelectedJornadaIds([]);
+            if (data.reuseUnavailable) setReuseUnavailable(true);
+            setHasReview(true);
             setReviewRows(review.rows);
             setByeId(review.byeId);
             setRawBye(review.rawBye);
@@ -396,17 +426,22 @@ export function RolJuegoScanFlow({
                 scannedTime: "",
             });
         }
-        onApply(pairs, { preserveDetectedSchedule });
+        onApply(pairs, {
+            preserveDetectedSchedule,
+            reusableScans: reusableScans.filter(({ target }) => selectedJornadaIds.includes(target.jornadaId)),
+        });
     };
 
-    if (!file) {
+    if (!file && !savedDraft) {
         return (
             <ScanShell>
                 <PanelHeading>
                     <button type="button" onClick={onCancel} aria-label="Volver al fixture"><RiArrowLeftLine /></button>
                     <div>
                         <h4>Escanear rol de juego · {roundTitle}</h4>
-                        <p>Sube una imagen clara. Se interpretarán únicamente los cruces de esta jornada.</p>
+                        <p>{getReuseTargets
+                            ? "Sube una imagen de esta jornada. Si incluye otras divisiones, podrás guardar sus cruces para revisarlos después."
+                            : "Sube una imagen clara con los cruces de esta jornada."}</p>
                     </div>
                 </PanelHeading>
                 <ScanBody>
@@ -455,7 +490,7 @@ export function RolJuegoScanFlow({
         );
     }
 
-    if (!rawScan) {
+    if (!hasReview) {
         return (
             <ScanShell>
                 <PanelHeading>
@@ -495,10 +530,14 @@ export function RolJuegoScanFlow({
     return (
         <ScanShell>
             <PanelHeading>
-                <button type="button" onClick={() => setRawScan(null)} aria-label="Volver a la imagen"><RiArrowLeftLine /></button>
+                <button type="button" onClick={savedDraft ? onCancel : () => setHasReview(false)} aria-label={savedDraft ? "Volver al fixture" : "Volver a la imagen"}><RiArrowLeftLine /></button>
                 <div><h4>Revisar cruces · {roundTitle}</h4><p>Confirma que cada equipo aparezca una sola vez antes de bloquear la jornada.</p></div>
             </PanelHeading>
             <ScanBody>
+                {savedDraft && <ReuseNotice>Rol guardado desde {savedDraft.payload.sourceDivision}.</ReuseNotice>}
+                {savedWindowDiffers && (
+                    <ReuseNotice>Las fechas de esta jornada difieren de las del rol guardado. Revísalas antes de guardar los horarios.</ReuseNotice>
+                )}
 
                 <ReviewSummary $valid={reviewValidation.isValid}>
                     <strong>{reviewValidation.isValid ? "Jornada completa" : "Revisión necesaria"}</strong>
@@ -590,13 +629,42 @@ export function RolJuegoScanFlow({
                     )}
                 </MatchReviewList>
 
+                {reusableScans.length > 0 && (
+                    <ReuseOptions>
+                        <legend>Guardar el rol para otras divisiones</legend>
+                        {reusableScans.map(({ target }) => {
+                            const targetWindow = { start: target.roundStartDate, end: target.roundEndDate };
+                            const differentDates = !sameSharedRoleWindow(currentWindow, targetWindow);
+                            return (
+                                <label key={target.jornadaId}>
+                                    <input
+                                        type="checkbox"
+                                        checked={selectedJornadaIds.includes(target.jornadaId)}
+                                        onChange={(event) => {
+                                            const checked = event.target.checked;
+                                            setSelectedJornadaIds((ids) => checked
+                                                ? [...ids, target.jornadaId]
+                                                : ids.filter((id) => id !== target.jornadaId));
+                                        }}
+                                    />
+                                    <span>
+                                        <strong>{target.divisionName} · {target.roundTitle}</strong>
+                                        {differentDates && <small>Fechas distintas en esta división · {[targetWindow.start, targetWindow.end].filter(Boolean).join(" al ") || "sin fechas"}</small>}
+                                    </span>
+                                </label>
+                            );
+                        })}
+                        <p>Los borradores se crearán cuando guardes el fixture.</p>
+                    </ReuseOptions>
+                )}
+                {reuseUnavailable && <ReuseNotice>No se pudieron revisar las otras divisiones. Puedes aplicar los cruces de esta jornada.</ReuseNotice>}
                 {errorMessage && <ErrorNotice role="alert">{errorMessage}</ErrorNotice>}
                 {preserveDetectedSchedule && !reviewValidation.scheduleIsValid && (
                     <ErrorNotice role="alert">
                         Completa una fecha y una hora válidas para cada partido o desactiva el guardado de horarios.
                     </ErrorNotice>
                 )}
-                <PrivacyNote>La imagen se usa solo para este análisis y no se guarda en el fixture.</PrivacyNote>
+                {!savedDraft && <PrivacyNote>La imagen se usa solo para este análisis y no se guarda en el fixture.</PrivacyNote>}
             </ScanBody>
             <ModalFooter>
                 <SecondaryAction type="button" onClick={onCancel}>Cancelar</SecondaryAction>
@@ -637,6 +705,30 @@ const Action = styled.button`
 const PrimaryAction = styled(Action)`border:1px solid ${v.colorPrincipal};background:${v.colorPrincipal};color:#fff;`;
 const SecondaryAction = styled(Action)`border:1px solid ${({theme})=>theme.bg4};background:${({theme})=>theme.bgcards};color:${({theme})=>theme.text};&:hover:not(:disabled){background:${({theme})=>theme.bg3};}`;
 const ErrorNotice = styled.div`padding:10px 12px;border-radius:10px;background:${v.colorError}14;color:${v.colorError};font-size:.86rem;font-weight:600;`;
+
+const ReuseNotice = styled.p`
+    margin: 0;
+    color: ${({ theme }) => theme.textFade};
+    font-size: .85rem;
+`;
+
+const ReuseOptions = styled.fieldset`
+    display: grid;
+    gap: 8px;
+    min-inline-size: 0;
+    margin: 0;
+    padding: 10px 14px;
+    border: 1px solid ${({ theme }) => theme.bg4};
+    border-radius: 10px;
+    font-size: .85rem;
+
+    legend { padding: 0 6px; font-weight: 700; }
+    label { display: flex; align-items: flex-start; gap: 8px; padding: 4px 0; cursor: pointer; }
+    input { accent-color: ${v.colorPrincipal}; }
+    span { display: grid; gap: 3px; }
+    small, p { color: ${({ theme }) => theme.textFade}; }
+    p { margin: 0; }
+`;
 const ReviewSummary = styled.div`
     display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 14px;border-radius:10px;background:${({$valid})=>$valid ? `${v.colorPrincipal}14` : `${v.colorWarning}16`};color:${({$valid})=>$valid ? v.colorPrincipal : v.colorWarning};
     strong{font-size:.9rem;}span{font-size:.8rem;text-align:right;}@media(max-width:600px){align-items:flex-start;flex-direction:column;span{text-align:left;}}

@@ -5,9 +5,85 @@ import {
   normalizeScanDorsal,
   normalizeScanName,
   resolveScannedPlayerMatches,
+  reviewScannedPlayers,
 } from "../src/utils/cedulaScanMatching.js";
+import { getCedulaScoreDiscrepancies, resolveCedulaScores } from "../src/utils/cedulaScoreResolution.js";
 
 const registered = (id, name, dorsal) => ({ id, name, dorsal });
+
+test("combina orden invertido, recortes y la variante de apellido en -es", () => {
+  const [match] = resolveScannedPlayerMatches(["Hernandes Rodri"], [
+    registered(1, "Rodrigo Hernández", 8),
+    registered(2, "Rodrigo López", 9),
+    registered(3, "José Hernández", 10),
+  ]);
+  assert.equal(match.matched?.id, 1);
+  assert.equal(match.method, "fuzzy-name");
+});
+
+test("acepta cualquiera de los nombres con un apellido abreviado aunque falten otras palabras", () => {
+  const candidates = [
+    { id: 1, first_name: "José Rodrigo", last_name: "Martínez de la Cruz" },
+    { id: 2, first_name: "José Manuel", last_name: "Gonzáles López" },
+    { id: 3, first_name: "Luis Ángel", last_name: "González" },
+  ];
+  for (const [name, id] of [
+    ["José Mtz.", 1], ["Mtz. Rodri", 1], ["Gzles Manuel", 2], ["Ángel Gzles.", 3],
+  ]) {
+    const [match] = resolveScannedPlayerMatches([{ name }], candidates);
+    assert.equal(match.matched?.id, id, name);
+  }
+});
+
+test("ofrece alternativas sin asignar nombres compartidos o iniciales", () => {
+  const candidates = [registered(1, "Luis Rodrigo Hernández", 8), registered(2, "Rodrigo Hernández Díaz", 9)];
+  for (const name of ["Hernandes Rodri", "Rodrigo", "R. Hdz."]) {
+    const [match] = resolveScannedPlayerMatches([name], candidates);
+    assert.equal(match.matched, null);
+    assert.deepEqual(match.reviewCandidates, candidates);
+  }
+});
+
+test("una lectura distante requiere confirmación y una ilegible no propone jugadores", () => {
+  const candidates = [registered(1, "Rodrigo Hernández", 9)];
+  const [uncertain, unreadable, repeated] = resolveScannedPlayerMatches(
+    ["Rdrgo Hernandz", "texto ilegible", "Hernandez Hernandez"], candidates,
+  );
+  assert.equal(uncertain.matched, null);
+  assert.deepEqual(uncertain.reviewCandidates, candidates);
+  assert.deepEqual(unreadable.reviewCandidates, []);
+  assert.equal(repeated.matched, null);
+});
+
+test("solo aplica goles y tarjetas a una sugerencia confirmada y permite deshacer", () => {
+  const candidates = [registered(1, "Rodrigo Hernández", 9), registered(2, "José Hernández", 3)];
+  const [match] = resolveScannedPlayerMatches(["Hernández"], candidates);
+  const rows = [{ ...match, side: "local", goals: 2, yellowCards: 1, ownGoals: 1 }];
+  const scores = { local: 2, visit: 1 };
+  for (const [decision, status] of [[undefined, "pending"], [2, "accepted"], [null, "rejected"], [33, "pending"]]) {
+    const reviewed = reviewScannedPlayers(rows, { 0: decision });
+    assert.equal(reviewed[0].reviewStatus, status);
+    assert.equal(reviewed[0].matched?.id, decision === 2 ? 2 : undefined);
+    const resolved = resolveCedulaScores(scores, reviewed, { local: "players", visit: "players" });
+    assert.deepEqual(resolved, decision === 2 ? scores : { local: 0, visit: 0 });
+    if (decision === 2) {
+      assert.equal(reviewed[0].yellowCards, 1);
+      assert.deepEqual(getCedulaScoreDiscrepancies(scores, reviewed), []);
+    }
+  }
+  assert.equal(rows[0].matched, null);
+});
+
+test("una sugerencia no puede duplicar a un jugador ya asignado en el mismo equipo", () => {
+  const candidates = [registered(1, "Luis Hernández", 7), registered(2, "Juan Hernández", 10)];
+  const rows = resolveScannedPlayerMatches(["Hernández", "Juan", "Luis Hernández"], candidates)
+    .map(match => ({ ...match, side: "local" }));
+  const pending = reviewScannedPlayers(rows, {});
+  assert.deepEqual(pending[0].reviewCandidates, [candidates[1]]);
+  const reviewed = reviewScannedPlayers(rows, { 0: 2, 1: 2 });
+  assert.deepEqual(reviewed.map(row => row.matched?.id), [2, undefined, 1]);
+  assert.equal(reviewed[1].reviewStatus, "taken");
+});
 
 test("normaliza letras confundidas por OCR sin tratarlas como un dorsal pegado", () => {
   assert.equal(normalizeScanName("5antos Perez"), "santos perez");

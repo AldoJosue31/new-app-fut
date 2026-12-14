@@ -13,6 +13,10 @@ const PLAYER_NAME_ABBREVIATIONS = new Map([
   ["mtnez", "martinez"],
   ["glez", "gonzalez"],
   ["gzlez", "gonzalez"],
+  ["gzles", "gonzales"],
+  ["gles", "gonzales"],
+  ["gzz", "gonzalez"],
+  ["gonz", "gonzalez"],
   ["hdz", "hernandez"],
   ["hdez", "hernandez"],
   ["rdz", "rodriguez"],
@@ -22,6 +26,8 @@ const PLAYER_NAME_ABBREVIATIONS = new Map([
   ["fdez", "fernandez"],
   ["gcia", "garcia"],
   ["rmz", "ramirez"],
+  ["rmrez", "ramirez"],
+  ["snchez", "sanchez"],
   ["lpz", "lopez"],
   ["vquez", "vazquez"],
   ["vqz", "vazquez"],
@@ -307,6 +313,50 @@ const compareRankedCandidates = (left, right) => (
   || left.candidateIndex - right.candidateIndex
 );
 
+const NAME_PARTICLES = new Set(["de", "del", "la", "las", "los", "y"]);
+const playerTokens = name => name.split(" ").filter(token => token && !NAME_PARTICLES.has(token));
+
+const playerTokenScore = (read, saved) => {
+  if (read === saved) return 1;
+  const length = Math.max(read.length, saved.length);
+  if (length >= 5 && read.replace(/es$/, "ez") === saved.replace(/es$/, "ez")) return 0.98;
+  if (saved.startsWith(read)) {
+    if (read.length >= 4 && read.length / length >= 0.55) return 0.94;
+    if (read.length === 1 || read.length >= 3) return 0.78;
+  }
+  const distance = levenshtein(read, saved);
+  if (length >= 6 && distance === 1) return 0.9;
+  return Math.min(0.82, (1 - distance / length + jaroWinklerSimilarity(read, saved)) / 2);
+};
+
+// La cédula puede omitir nombres o apellidos del registro. Cada palabra leída
+// debe tener su propia pareja, sin importar el orden ni reutilizar un apellido.
+const comparePlayerTokens = (read, saved) => {
+  if (!read.length || !saved.length) return { score: 0, plausible: false, strong: false };
+  const pairs = read.flatMap((token, i) => saved.map((other, j) => ({
+    i, j, score: playerTokenScore(token, other),
+  }))).sort((a, b) => b.score - a.score);
+  const scores = Array(read.length).fill(0);
+  const used = new Set();
+  for (const { i, j, score } of pairs) {
+    if (scores[i] || used.has(j)) continue;
+    scores[i] = score;
+    used.add(j);
+  }
+  const score = scores.reduce((sum, value) => sum + value, 0) / scores.length;
+  const weakest = Math.min(...scores);
+  // Una inicial o un solo nombre sirven para sugerir. Para asignar sin
+  // preguntar exigimos al menos dos palabras y ninguna coincidencia débil.
+  const hasAnchor = scores.some((value, index) => value >= 0.78 && read[index].length >= 3);
+  const hasExtraWord = read.length === saved.length + 1
+    && scores.filter(value => value >= 0.9).length >= 2;
+  return {
+    score,
+    plausible: hasAnchor && ((score >= 0.68 && weakest >= 0.4) || hasExtraWord),
+    strong: hasAnchor && read.length >= 2 && weakest >= 0.9,
+  };
+};
+
 const compareGlobalProposals = (left, right) => (
   right.priority - left.priority
   || right.score - left.score
@@ -357,6 +407,7 @@ export const resolveScannedPlayerMatches = (
       key,
       label,
       normalizedName,
+      tokens: playerTokens(normalizedName),
       fingerprint: scanNameFingerprint(label, { team }),
       dorsal: normalizeScanDorsal(getCandidateDorsal(candidate)),
     }];
@@ -380,9 +431,10 @@ export const resolveScannedPlayerMatches = (
     const explicitDorsal = normalizeScanDorsal(getRowDorsal(row, rowIndex));
     const dorsal = explicitDorsal || extractLeadingScanDorsal(rawName);
     const normalizedLength = normalizedName.replace(/\s+/g, "").length;
+    const tokens = playerTokens(normalizedName);
     const ranked = candidateRecords.map(record => ({
       ...record,
-      score: normalizedName ? scanNameSimilarity(rawName, record.label, { team }) : 0,
+      ...comparePlayerTokens(tokens, record.tokens),
       exact: Boolean(normalizedName) && normalizedName === record.normalizedName,
       tokenExact: Boolean(fingerprint) && fingerprint === record.fingerprint,
     })).sort(compareRankedCandidates);
@@ -397,12 +449,20 @@ export const resolveScannedPlayerMatches = (
       margin: 0,
       runnerUpScore: runnerUp?.score || 0,
       method: null,
+      reviewCandidates: [],
       dorsal,
       reason: candidateRecords.length ? "weak-name" : "no-candidates",
     };
     baseResults.push(initialResult);
 
     if (!candidateRecords.length) return;
+
+    const suggest = () => {
+      if (!top.plausible) return;
+      initialResult.reviewCandidates = ranked
+        .filter(candidate => candidate.plausible && top.score - candidate.score < minMargin)
+        .map(candidate => candidate.candidate);
+    };
 
     const uniqueDorsalCandidate = dorsal && candidatesByDorsal.get(dorsal)?.length === 1
       ? candidatesByDorsal.get(dorsal)[0]
@@ -418,15 +478,18 @@ export const resolveScannedPlayerMatches = (
         && top
         && top.key !== uniqueDorsalCandidate.key
         && top.score >= dorsalConflictThreshold
-        && (dorsalRank?.score || 0) < dorsalNameFloor
-        && top.score - (dorsalRank?.score || 0) >= minMargin,
+        && top.score - dorsalRank.score >= strongMinMargin,
       );
-      const unsupportedDorsal = !normalizedName || (dorsalRank?.score || 0) < dorsalNameFloor;
+      const unsupportedDorsal = !dorsalRank.tokenExact && (
+        !dorsalRank.plausible || dorsalRank.score < dorsalNameFloor
+        || (!dorsalRank.strong && dorsalRank.score < 0.88)
+      );
 
       if (exactNameConflict || strongNameConflict || unsupportedDorsal) {
         initialResult.reason = "dorsal-name-conflict";
         initialResult.score = dorsalRank?.score || 0;
         initialResult.runnerUpScore = top?.score || 0;
+        suggest();
         return;
       }
 
@@ -456,6 +519,7 @@ export const resolveScannedPlayerMatches = (
 
     const equivalentMatches = ranked.filter(candidate => candidate.tokenExact);
     if (equivalentMatches.length > 1) {
+      initialResult.reviewCandidates = equivalentMatches.map(candidate => candidate.candidate);
       initialResult.reason = "ambiguous-name";
       initialResult.score = top.score;
       initialResult.margin = top.score - (runnerUp?.score || 0);
@@ -491,16 +555,19 @@ export const resolveScannedPlayerMatches = (
     initialResult.margin = margin;
     initialResult.runnerUpScore = runnerUp?.score || 0;
 
-    if (!normalizedName.includes(" ") && top.normalizedName.includes(" ")) {
+    if (tokens.length === 1 && top.tokens.length > 1) {
       initialResult.reason = "partial-name";
+      suggest();
       return;
     }
-    if (top.score < requiredThreshold) {
-      initialResult.reason = "weak-name";
+    if (!top.strong || top.score < requiredThreshold) {
+      initialResult.reason = top.plausible ? "uncertain-name" : "weak-name";
+      suggest();
       return;
     }
     if (runnerUp && margin < requiredMargin) {
       initialResult.reason = "ambiguous-name";
+      suggest();
       return;
     }
 
@@ -561,6 +628,32 @@ export const resolveScannedPlayerMatches = (
   }
 
   return baseResults;
+};
+
+// Una decisión solo es válida para una sugerencia de la misma fila y equipo.
+// Las asignaciones automáticas tienen prioridad, incluso si aparecen después.
+export const reviewScannedPlayers = (players, decisions = {}) => {
+  const key = (side, player) => `${side}:${player.id}`;
+  const claimed = new Set(players.filter(row => row.matched).map(row => key(row.side, row.matched)));
+  const reviewed = players.map((row, index) => {
+    if (row.matched || !row.reviewCandidates?.length) return row;
+    const decision = decisions[index];
+    if (decision === undefined) return row;
+    if (decision === null) return { ...row, reviewStatus: "rejected" };
+    const matched = row.reviewCandidates.find(player => player.id === decision);
+    if (!matched || claimed.has(key(row.side, matched))) return row;
+    claimed.add(key(row.side, matched));
+    return { ...row, matched, reviewStatus: "accepted", matchMethod: "manual", matchReason: null };
+  });
+  return reviewed.map(row => {
+    if (row.reviewStatus || !row.reviewCandidates?.length) return row;
+    const available = row.reviewCandidates.filter(player => !claimed.has(key(row.side, player)));
+    return {
+      ...row,
+      reviewCandidates: available,
+      reviewStatus: available.length ? "pending" : "taken",
+    };
+  });
 };
 
 export const normalizeScanDate = (value = "") => {

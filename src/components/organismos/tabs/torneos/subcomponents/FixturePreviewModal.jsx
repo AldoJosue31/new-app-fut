@@ -40,6 +40,13 @@ import {
 import { isPendingRepositionMatch } from "../../../../../utils/repositionUtils";
 import { resolveScannedSchedule } from "../../../../../utils/scannedScheduleUtils";
 import { getChangedFixtureRoundIndexes, isScannedFixtureMatch } from "../../../../../utils/fixturePlanning.js";
+import { getSharedRoleDrafts, getSharedRoleScanTargets } from "../../../../../services/torneos/sharedRoleScans.js";
+import {
+    buildSharedRoleDraft,
+    getSharedRoleWindow,
+    isEditableOfficialJornada,
+    isSharedRoleDraftCurrent,
+} from "../../../../../utils/sharedRoleScan.js";
 import {
     getTextRoundMatchStats,
     isTextRoundComplete,
@@ -146,6 +153,9 @@ const getTeamLookupAliases = (value = "") => {
 };
 
 const getTeamKey = (team) => String(team?.id ?? "");
+const getRoundPairSignature = (matches) => matches
+    .map(({ local, visitante }) => JSON.stringify([getTeamKey(local), getTeamKey(visitante)]))
+    .sort().join("|");
 
 const buildFixtureSignature = (fixtureMatches = []) =>
     fixtureMatches
@@ -419,6 +429,7 @@ export function FixturePreviewModal({
     divisionName = "",
     tournamentName = "",
     onSaveFixtureCriteria = null,
+    sharedRoleTournament = null,
 }) {
     const mounted = useSyncExternalStore(
         () => () => {},
@@ -453,6 +464,9 @@ export function FixturePreviewModal({
     const [focusedRoundIndex, setFocusedRoundIndex] = useState(null);
     const [activeSuggestion, setActiveSuggestion] = useState(null);
     const [scanRoundIndex, setScanRoundIndex] = useState(null);
+    const [savedDraftForScan, setSavedDraftForScan] = useState(null);
+    const [savedRoleDrafts, setSavedRoleDrafts] = useState([]);
+    const [sharedRoleChangesByRound, setSharedRoleChangesByRound] = useState({});
     const [pendingUnlockMatch, setPendingUnlockMatch] = useState(null);
     const textInputRefs = useRef({});
 
@@ -472,6 +486,16 @@ export function FixturePreviewModal({
             manualTextRoundsRef.current = new Set();
         }
     }, [isOpen, isEditMode, savedFixtureCriteria]);
+
+    const existingJornadas = existingData?.jornadas;
+    useEffect(() => {
+        if (!isOpen || !sharedRoleTournament?.id || !existingJornadas) return undefined;
+        let cancelled = false;
+        getSharedRoleDrafts(existingJornadas).then((drafts) => {
+            if (!cancelled) setSavedRoleDrafts(drafts);
+        }).catch((error) => console.warn("No se pudieron cargar los roles guardados.", error));
+        return () => { cancelled = true; };
+    }, [isOpen, existingJornadas, sharedRoleTournament?.id]);
 
     useEffect(() => {
         if (!isCriteriaModalOpen) return undefined;
@@ -520,7 +544,7 @@ export function FixturePreviewModal({
     };
 
     const handleConfirmar = () => {
-        if (isAnimating || isOptimizing || (isEditMode && !hasFixtureChanges)) return;
+        if (isAnimating || isOptimizing || (isEditMode && !hasFixtureChanges && !sharedRoleChanges.length)) return;
         if (textParsingBlocks || protectedTextRoundIndexes.length > 0) {
             alert("Hay texto sin reconocer o cambios en partidos bloqueados. Revisa las jornadas indicadas antes de guardar.");
             return;
@@ -569,6 +593,7 @@ export function FixturePreviewModal({
             onConfirm(finalMatches, {
                 deletedMatchIds: finalDeletedMatchIds,
                 replacedRoundIndexes: getChangedFixtureRoundIndexes(initialMatches, finalMatches),
+                sharedRoleChanges,
             });
         } else {
             // Lógica legacy para creación nueva
@@ -876,6 +901,11 @@ export function FixturePreviewModal({
 
         return buildFixtureSignature(finalMatchesForSave) !== buildFixtureSignature(initialMatches);
     }, [finalDeletedMatchIds, finalMatchesForSave, initialMatches, isEditMode]);
+    const sharedRoleChanges = Object.entries(sharedRoleChangesByRound).flatMap(([index, change]) => {
+        const roundMatches = validationMatchesByRound[index] || [];
+        return roundMatches.every(isFixtureMatchLocked) && getRoundPairSignature(roundMatches) === change.pairSignature
+            ? [change] : [];
+    });
     const autoFixDescription = useMemo(() => {
         if (!fixtureCriteria.enforceRoundRobin) {
             return "Reacomoda equipos repetidos por jornada sin imponer cruces de Round Robin.";
@@ -1053,21 +1083,50 @@ export function FixturePreviewModal({
         }, 0);
     };
 
-    const handleApplyRolJuego = (pairs, { preserveDetectedSchedule = false } = {}) => {
+    const openRoleScan = (roundIndex, savedDraft = null) => {
+        setSavedDraftForScan(savedDraft);
+        setScanRoundIndex(String(roundIndex));
+    };
+
+    const closeRoleScan = () => {
+        setSavedDraftForScan(null);
+        setScanRoundIndex(null);
+    };
+
+    const activeScanJornada = scanRoundIndex !== null ? existingJornadas?.[Number(scanRoundIndex)] : null;
+    const handleApplyRolJuego = (pairs, { preserveDetectedSchedule = false, reusableScans = [] } = {}) => {
         if (scanRoundIndex === null) return;
+        if (savedDraftForScan && !isSharedRoleDraftCurrent(savedDraftForScan, activeScanJornada, teams)) return;
         const normalizedRoundIndex = Number(scanRoundIndex);
         const applied = handleReplaceRoundMatches(normalizedRoundIndex, pairs, {
             lockMatches: true,
             preserveDetectedSchedule,
         });
         if (!applied) return;
+        const draftsToSave = isEditableOfficialJornada(activeScanJornada)
+            ? reusableScans.map(({ target, scan }) => buildSharedRoleDraft(target, scan, activeScanJornada, divisionName)).filter(Boolean)
+            : [];
+        setSharedRoleChangesByRound((previous) => {
+            const next = { ...previous };
+            delete next[scanRoundIndex];
+            if (savedDraftForScan || draftsToSave.length) {
+                next[scanRoundIndex] = {
+                    pairSignature: getRoundPairSignature(pairs),
+                    draftsToSave,
+                    consumedDraft: savedDraftForScan,
+                    reviewWindow: getSharedRoleWindow(activeScanJornada),
+                    preserveDetectedSchedule,
+                };
+            }
+            return next;
+        });
         manualTextRoundsRef.current.delete(String(scanRoundIndex));
         setRoundTextByIndex((prev) => ({
             ...prev,
             [scanRoundIndex]: pairs.map((pair) => `${pair.local.name} vs ${pair.visitante.name}`).join(",\n"),
         }));
         setViewMode("cards");
-        setScanRoundIndex(null);
+        closeRoleScan();
     };
 
     const handleLockRequest = (match) => {
@@ -1181,7 +1240,7 @@ export function FixturePreviewModal({
             width="1340px"
             suspended={isCriteriaModalOpen || Boolean(pendingUnlockMatch)}
             closeOnOverlayClick={false}
-            title={scanRoundIndex !== null ? "Escanear rol de juegos" : isEditMode ? "Reorganizar Calendario" : "Editor de Fixture"}
+            title={scanRoundIndex !== null ? (savedDraftForScan ? "Revisar rol guardado" : "Escanear rol de juegos") : isEditMode ? "Reorganizar Calendario" : "Editor de Fixture"}
         >
 
             {isInitializing ? <FixturePreviewSkeleton /> : <>
@@ -1322,6 +1381,10 @@ export function FixturePreviewModal({
                                 const roundIsLocked = isRoundLocked(rIndex);
                                 const roundIsScanned = roundMatches.length > 0
                                     && roundMatches.every((match) => match.scanLocked);
+                                const jornada = existingJornadas?.[Number(rIndex)];
+                                const savedDraft = !roundIsLocked && !roundIsScanned && isEditableOfficialJornada(jornada)
+                                    ? savedRoleDrafts.find((draft) => String(draft.destination_jornada_id) === String(jornada.id))
+                                    : null;
                                 const roundTextStat = textRoundStats[rIndex] || {
                                     detected: 0,
                                     expected: countPlayableMatches(roundMatches) || defaultRoundMatchCount,
@@ -1362,7 +1425,7 @@ export function FixturePreviewModal({
                                                     <RoundScanButton
                                                         type="button"
                                                         disabled={isAnimating}
-                                                        onClick={() => setScanRoundIndex(String(rIndex))}
+                                                        onClick={() => openRoleScan(rIndex)}
                                                         title={`Escanear rol de juego de ${getRoundTitle(rIndex)}`}
                                                         aria-label={`Escanear rol de juego de ${getRoundTitle(rIndex)}`}
                                                     >
@@ -1382,6 +1445,18 @@ export function FixturePreviewModal({
                                                 {roundIsLocked && <LockBadge><RiLock2Line /> Confirmada</LockBadge>}
                                             </JornadaTitleActions>
                                         </JornadaTitle>
+                                        {savedDraft && isSharedRoleDraftCurrent(savedDraft, jornada, teams) && (
+                                            <SavedRoleAction>
+                                                <RoundScanButton
+                                                    type="button"
+                                                    disabled={isAnimating || isLoading}
+                                                    onClick={() => openRoleScan(rIndex, savedDraft)}
+                                                    aria-label={`Revisar rol guardado de ${getRoundTitle(rIndex)}`}
+                                                >
+                                                    <RiHistoryLine aria-hidden="true" /> Revisar rol guardado
+                                                </RoundScanButton>
+                                            </SavedRoleAction>
+                                        )}
                                         
                                         {viewMode === "text" ? (
                                             <TextRoundEditor
@@ -1459,10 +1534,14 @@ export function FixturePreviewModal({
                             roundTitle={getRoundTitle(scanRoundIndex)}
                             divisionName={divisionName}
                             tournamentName={tournamentName}
-                            roundStartDate={existingData?.jornadas?.[Number(scanRoundIndex)]?.start_date || ""}
-                            roundEndDate={existingData?.jornadas?.[Number(scanRoundIndex)]?.end_date || ""}
+                            roundStartDate={activeScanJornada?.start_date || ""}
+                            roundEndDate={activeScanJornada?.end_date || ""}
                             teams={teams}
-                            onCancel={() => setScanRoundIndex(null)}
+                            savedDraft={savedDraftForScan}
+                            getReuseTargets={sharedRoleTournament && !savedDraftForScan && isEditableOfficialJornada(activeScanJornada)
+                                ? () => getSharedRoleScanTargets(sharedRoleTournament, activeScanJornada)
+                                : null}
+                            onCancel={closeRoleScan}
                             onApply={handleApplyRolJuego}
                         />
                     </RoundScanViewport>
@@ -1475,7 +1554,7 @@ export function FixturePreviewModal({
                             bgcolor={conflictCount > 0 ? v.colorWarning : v.colorPrincipal}
                             icono={<RiCheckDoubleLine />}
                             funcion={handleConfirmar}
-                            disabled={isLoading || isAnimating || conflictCount > 0 || (isEditMode && !hasFixtureChanges)}
+                            disabled={isLoading || isAnimating || conflictCount > 0 || (isEditMode && !hasFixtureChanges && !sharedRoleChanges.length)}
                             loading={isLoading}
                         />
                     </div>
@@ -2397,6 +2476,10 @@ const RoundScanButton = styled.button`
     min-height:28px;padding:4px 7px;border:1px solid ${v.colorPrincipal}55;border-radius:7px;background:${v.colorPrincipal}12;color:${v.colorPrincipal};display:inline-flex;align-items:center;gap:4px;font:inherit;font-size:.7rem;font-weight:750;cursor:pointer;
     &:hover{background:${v.colorPrincipal};color:#fff;} &:focus-visible{outline:3px solid ${v.colorPrincipal}3d;outline-offset:2px;}
     @media(max-width:600px){span{display:none;}svg{font-size:.95rem;}}
+`;
+
+const SavedRoleAction = styled.div`
+    padding: 8px 8px 0;
 `;
 
 const ScannedBadge = styled.div`

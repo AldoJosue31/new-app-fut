@@ -12,6 +12,8 @@ import { IoMdFootball } from "react-icons/io";
 import { isPlayoffJornadaName } from "../../../../../utils/playoffUtils";
 import { reconcileRostersToScores } from "../../../../../utils/cedulaScoreResolution";
 import { isMatchResultConflictError } from "../../../../../utils/matchResultConcurrency";
+import { addUnassignedGoalsToRoster, getUnlinkedRosterDrafts, placeScannedNameDrafts } from "../../../../../utils/resultRosterDrafts.js";
+import { findOrCreateRosterPlayer } from "../../../../../services/players.js";
 import { notify } from "../../../../../lib/notifications/notify.js";
 
 // Componentes Modularizados
@@ -35,35 +37,6 @@ const isDoubleWalkoverObservation = (observations = "") => (
 
 const toStatNumber = (value) => parseInt(value, 10) || 0;
 
-const hasUnassignedGoals = (roster = []) =>
-  roster.some(slot => !slot.playerId && toStatNumber(slot.goals) > 0);
-
-const addUnassignedGoalsToRoster = (roster = [], goals = 0, prefix = "team") => {
-  const safeGoals = Math.max(0, toStatNumber(goals));
-  if (safeGoals <= 0) return roster;
-
-  const nextRoster = [...roster];
-  const emptySlotIndex = nextRoster.findIndex(slot => !slot.playerId);
-  const targetIndex = emptySlotIndex >= 0 ? emptySlotIndex : nextRoster.length;
-  const fallbackSlot = {
-    idTemp: `${prefix}-unassigned-goals`,
-    playerId: "",
-    goals: 0,
-    ownGoals: 0,
-    yellow: false,
-    red: false,
-    isStarter: false
-  };
-
-  nextRoster[targetIndex] = {
-    ...(nextRoster[targetIndex] || fallbackSlot),
-    playerId: "",
-    goals: safeGoals
-  };
-
-  return nextRoster;
-};
-
 export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTournament, cedulaStorageClient = supabase, requireResult = false, defaultMatchDate = "" }) {
   const cedulaPhoto = useMatchCedulaPhoto({ isOpen, matchId: match?.id, tournament: activeTournament, client: cedulaStorageClient });
   const { selectFile: selectCedulaPhoto } = cedulaPhoto;
@@ -79,6 +52,9 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
 
   const isSavingRef = useRef(false);
   const latestLoadRequestRef = useRef(0);
+  const playerSaveRef = useRef(null);
+  const rosterPanelRef = useRef(null);
+  const [savingPlayerSlot, setSavingPlayerSlot] = useState(null);
 
   const [referees, setReferees] = useState([]);
   const [localPlayers, setLocalPlayers] = useState([]);
@@ -95,6 +71,7 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
 
   const [rosterLocal, setRosterLocal] = useState([]);
   const [rosterVisit, setRosterVisit] = useState([]);
+  const [playerSearchDrafts, setPlayerSearchDrafts] = useState({});
   const [participationStats, setParticipationStats] = useState({ local: {}, visit: {} });
 
   // Configuración de Torneo
@@ -140,8 +117,12 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
     return visitGoals + localOwnGoals;
   }, [rosterVisit, rosterLocal, isWalkover, woWinnerId, match]);
 
+  const pendingLocal = getUnlinkedRosterDrafts(rosterLocal, playerSearchDrafts.local, localPlayers);
+  const pendingVisit = getUnlinkedRosterDrafts(rosterVisit, playerSearchDrafts.visit, visitPlayers);
+  const pendingSlots = new Set([...pendingLocal, ...pendingVisit]);
+  const canSavePlayer = slot => Boolean(slot.playerId) && !pendingSlots.has(slot);
   const isOnlyDateUpdate = !requireResult && !selectedReferee &&
-    !rosterLocal.some(p => p.playerId) && !rosterVisit.some(p => p.playerId) &&
+    !rosterLocal.some(canSavePlayer) && !rosterVisit.some(canSavePlayer) &&
     !isWalkover && totalGoalsLocal === 0 && totalGoalsVisit === 0;
 
   // Tabs Dinámicas
@@ -193,6 +174,8 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
     setShowCedulaScanner(false);
     setShowCedulaPhotoFlow(false);
     setShowCedulaReference(false);
+    playerSaveRef.current = null;
+    setSavingPlayerSlot(null);
     setReferees([]);
     setLocalPlayers([]);
     setVisitPlayers([]);
@@ -205,6 +188,7 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
     setManualObservations("");
     setRosterLocal(buildEmptyRoster('l'));
     setRosterVisit(buildEmptyRoster('v'));
+    setPlayerSearchDrafts({});
     setParticipationStats({ local: {}, visit: {} });
   }, [buildEmptyRoster]);
 
@@ -411,15 +395,31 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
       return roster;
   };
 
-  const handleUpdateRoster = useCallback((team, index, field, value) => {
+  const handlePlayerSearchDraftChange = useCallback((team, slotId, value) => {
+    setPlayerSearchDrafts(current => {
+      const teamDrafts = current[team] || {};
+      if (value !== null) return { ...current, [team]: { ...teamDrafts, [slotId]: value } };
+      if (!Object.hasOwn(teamDrafts, slotId)) return current;
+
+      const nextDrafts = { ...teamDrafts };
+      delete nextDrafts[slotId];
+      return { ...current, [team]: nextDrafts };
+    });
+  }, []);
+
+  const handleUpdateRoster = useCallback((team, index, field, value, { slotId, fromQuickAdd = false } = {}) => {
     const isLocal = team === 'local';
     const setter = isLocal ? setRosterLocal : setRosterVisit;
+    if (field === 'playerId' && slotId) handlePlayerSearchDraftChange(team, slotId, null);
+
     setter(prevRoster => {
         const newRoster = [...prevRoster];
         const previousSlot = newRoster[index] || {};
+        if (slotId && previousSlot.idTemp !== slotId) return prevRoster;
         const nextSlot = { ...previousSlot, [field]: value };
 
-        if (field === 'playerId' && String(previousSlot?.playerId || '') !== String(value || '')) {
+        const assigningEmptySlot = fromQuickAdd && !previousSlot.playerId;
+        if (field === 'playerId' && !assigningEmptySlot && String(previousSlot.playerId || '') !== String(value || '')) {
             nextSlot.goals = 0;
             nextSlot.ownGoals = 0;
             nextSlot.yellow = false;
@@ -432,7 +432,43 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
         }
         return newRoster;
     });
-  }, [minPlayers, maxSubs]);
+  }, [handlePlayerSearchDraftChange, minPlayers, maxSubs]);
+
+  const handleCreateRosterPlayer = async (team, index, slotId, names) => {
+    if (playerSaveRef.current) return false;
+
+    const isLocal = team === "local";
+    const teamId = isLocal ? match?.local?.id : match?.visitante?.id;
+    if (!teamId) throw new Error("No se pudo identificar el equipo.");
+
+    const roster = isLocal ? rosterLocal : rosterVisit;
+    const setPlayers = isLocal ? setLocalPlayers : setVisitPlayers;
+    const request = { matchLoad: latestLoadRequestRef.current };
+    playerSaveRef.current = request;
+    setSavingPlayerSlot(slotId);
+
+    try {
+      const { player, created } = await findOrCreateRosterPlayer(teamId, names);
+      if (request.matchLoad !== latestLoadRequestRef.current) return false;
+
+      setPlayers(current => current.some(item => item.id === player.id)
+        ? current
+        : [...current, player].sort((a, b) => a.first_name.localeCompare(b.first_name, "es")));
+
+      if (roster.some(slot => slot.idTemp !== slotId && String(slot.playerId) === String(player.id))) {
+        throw new Error("Ese jugador ya está seleccionado en otra fila.");
+      }
+
+      handleUpdateRoster(team, index, "playerId", player.id, { slotId, fromQuickAdd: true });
+      notify.success(created ? "Jugador guardado y seleccionado." : "Jugador del plantel seleccionado.");
+      return true;
+    } finally {
+      if (playerSaveRef.current === request) {
+        playerSaveRef.current = null;
+        setSavingPlayerSlot(null);
+      }
+    }
+  };
 
   const handleAutoFillStarters = useCallback((team) => {
     const isLocal = team === 'local';
@@ -447,7 +483,9 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
     }
 
     const emptyStarterIndexes = roster
-      .map((slot, index) => (slot.isStarter && !slot.playerId ? index : -1))
+      .map((slot, index) => (
+        slot.isStarter && !slot.playerId && !playerSearchDrafts[team]?.[slot.idTemp]?.trim() ? index : -1
+      ))
       .filter(index => index >= 0);
 
     if (emptyStarterIndexes.length === 0) {
@@ -480,6 +518,7 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
       if (!nextPlayer) return;
 
       updatedRoster[index] = { ...updatedRoster[index], playerId: nextPlayer.id };
+      handlePlayerSearchDraftChange(team, roster[index].idTemp, null);
       selectedPlayerIds.add(String(nextPlayer.id));
       playersAdded++;
     });
@@ -496,12 +535,13 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
           ? "Se agrego 1 titular segun asistencias."
           : `Se agregaron ${playersAdded} titulares segun asistencias.`,
     );
-  }, [localPlayers, participationStats.local, participationStats.visit, rosterLocal, rosterVisit, visitPlayers]);
+  }, [handlePlayerSearchDraftChange, localPlayers, participationStats.local, participationStats.visit, playerSearchDrafts, rosterLocal, rosterVisit, visitPlayers]);
 
   const handleClearRoster = useCallback((team) => {
     const isLocal = team === 'local';
     const setter = isLocal ? setRosterLocal : setRosterVisit;
 
+    setPlayerSearchDrafts(current => ({ ...current, [team]: {} }));
     setter(prevRoster => prevRoster.map(slot => ({
       ...slot,
       playerId: "",
@@ -516,6 +556,7 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
 
   const handleToggleWalkover = (newValue) => {
     setIsWalkover(newValue);
+    setPlayerSearchDrafts({});
     if (!newValue) setWoWinnerId(null);
     setActiveTab('general');
     setRosterLocal(reconstructRoster(localPlayers, [], 'l', false));
@@ -523,6 +564,7 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
   };
 
   const handleWalkoverSelect = (teamId) => {
+    setPlayerSearchDrafts({});
     setActiveTab('general');
     if (woWinnerId === teamId) { 
         setWoWinnerId(null); 
@@ -535,18 +577,40 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
     setRosterVisit(reconstructRoster(visitPlayers, [], 'v', false));
   };
 
+  const reviewPendingNames = () => {
+    setShowConfirm(false);
+    if (!pendingSlots.size) return;
+
+    const side = activeTab === "visit" && pendingVisit.length
+      ? "visit"
+      : pendingLocal.length ? "local" : "visit";
+    setActiveTab(side);
+    requestAnimationFrame(() => {
+      rosterPanelRef.current?.querySelector("input[data-unlinked-draft]")?.focus();
+    });
+  };
+
   const handleSaveAttempt = () => {
+    if (playerSaveRef.current) return;
     if (cedulaPhoto.busy) return notify.warning("Espera a que termine de procesarse la foto de la cédula.");
-    const countLocal = rosterLocal.filter(p => p.playerId).length;
-    const countVisit = rosterVisit.filter(p => p.playerId).length;
-    const hasGoalsWithoutPlayer = hasUnassignedGoals(rosterLocal) || hasUnassignedGoals(rosterVisit);
+    const countLocal = rosterLocal.filter(canSavePlayer).length;
+    const countVisit = rosterVisit.filter(canSavePlayer).length;
+    const hasGoalsWithoutPlayer = [...rosterLocal, ...rosterVisit].some(
+      slot => !canSavePlayer(slot) && toStatNumber(slot.goals) > 0,
+    );
     const bothTeamsHaveEnoughRegisteredPlayers =
       localPlayers.length >= halfMinPlayers && visitPlayers.length >= halfMinPlayers;
 
     if (isWalkover) {
         if (!woWinnerId) return notify.error("Seleccione la resolucion por default.");
     } else if (!isOnlyDateUpdate) {
-        if (bothTeamsHaveEnoughRegisteredPlayers && countLocal < halfMinPlayers && countVisit < halfMinPlayers && !hasGoalsWithoutPlayer) return notify.warning("Pocos jugadores registrados.");
+        if (bothTeamsHaveEnoughRegisteredPlayers && countLocal < halfMinPlayers && countVisit < halfMinPlayers && !hasGoalsWithoutPlayer) {
+          if (pendingSlots.size) {
+            reviewPendingNames();
+            return notify.warning("Vincula los nombres pendientes para completar el mínimo de jugadores.");
+          }
+          return notify.warning("Pocos jugadores registrados.");
+        }
         if (totalGoalsLocal === totalGoalsVisit && isExtraPointEnabled) {
           if (parseInt(penalties.local) === parseInt(penalties.visit)) return notify.error("Los penales no pueden terminar en empate.");
         }
@@ -597,25 +661,17 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
       return nextRoster;
     };
 
-    let nextLocal = makeScannedRoster("local", "l");
-    let nextVisit = makeScannedRoster("visit", "v");
-    const scoreReconciliation = reconcileRostersToScores(nextLocal, nextVisit, scan.scores);
-    nextLocal = scoreReconciliation.localRoster;
-    nextVisit = scoreReconciliation.visitRoster;
-
-    nextLocal = addUnassignedGoalsToRoster(
-      nextLocal,
-      scoreReconciliation.unassignedGoals.local,
-      "l-scan"
-    );
-    nextVisit = addUnassignedGoalsToRoster(
-      nextVisit,
-      scoreReconciliation.unassignedGoals.visit,
-      "v-scan"
+    const { localRoster, visitRoster, unassignedGoals } = reconcileRostersToScores(
+      makeScannedRoster("local", "l"),
+      makeScannedRoster("visit", "v"),
+      scan.scores,
     );
 
-    setRosterLocal(nextLocal);
-    setRosterVisit(nextVisit);
+    const local = placeScannedNameDrafts(localRoster, scan.unlinkedNames?.local || [], "l");
+    const visit = placeScannedNameDrafts(visitRoster, scan.unlinkedNames?.visit || [], "v");
+    setRosterLocal(addUnassignedGoalsToRoster(local.roster, unassignedGoals.local, "l-scan", local.drafts));
+    setRosterVisit(addUnassignedGoalsToRoster(visit.roster, unassignedGoals.visit, "v-scan", visit.drafts));
+    setPlayerSearchDrafts({ local: local.drafts, visit: visit.drafts });
     if (scan.referee?.id) setSelectedReferee(scan.referee.id);
     if (scan.applyDate === true && /^\d{4}-\d{2}-\d{2}$/.test(scan.date || "")) setMatchDate(scan.date);
     if (scan.applyTime === true && /^\d{2}:\d{2}$/.test(scan.time || "")) setMatchTime(scan.time);
@@ -635,7 +691,7 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
     if (scan.walkover?.winnerSide === "both") scannedWinnerId = DOUBLE_WALKOVER_ID;
     setIsWalkover(Boolean(scannedWalkover));
     setWoWinnerId(scannedWalkover ? scannedWinnerId : null);
-    setActiveTab("general");
+    setActiveTab(scan.unlinkedNames?.local?.length ? "local" : scan.unlinkedNames?.visit?.length ? "visit" : "general");
     setShowCedulaScanner(false);
     const detectedScheduleCount = [
       /^\d{4}-\d{2}-\d{2}$/.test(scan.date || "") && scan.date !== matchDate,
@@ -674,7 +730,7 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
       const events = [];
       const processRoster = (r) => {
         r.forEach(p => {
-          if (!p.playerId) return;
+          if (!canSavePlayer(p)) return;
           const pid = p.playerId;
           
           events.push({ player_id: pid, event_type: 'participation' });
@@ -768,13 +824,13 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
       isOpen={isOpen}
       onClose={onClose}
       width="1340px"
-      closeDisabled={isSaving || cedulaPhoto.busy}
+      closeDisabled={isSaving || cedulaPhoto.busy || Boolean(savingPlayerSlot)}
       title={onBack ? (
         <ResultTitle>
           <BackHeaderButton
             type="button"
             onClick={onBack}
-            disabled={isSaving || cedulaPhoto.busy}
+            disabled={isSaving || cedulaPhoto.busy || Boolean(savingPlayerSlot)}
             aria-label="Volver a pendientes"
             title="Volver a pendientes"
           >
@@ -786,10 +842,10 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
       headerActionsWrapOnMobile
       headerActions={!isCedulaFlow && (
         <CedulaHeaderActions>
-          <ScanHeaderButton type="button" onClick={() => setShowCedulaPhotoFlow(true)} disabled={loading || isSaving || cedulaPhoto.busy}>
+          <ScanHeaderButton type="button" onClick={() => setShowCedulaPhotoFlow(true)} disabled={loading || isSaving || cedulaPhoto.busy || Boolean(savingPlayerSlot)}>
             <RiImageAddLine /> Cargar cédula
           </ScanHeaderButton>
-          <ScanHeaderButton type="button" onClick={() => setShowCedulaScanner(true)} disabled={loading || isSaving || cedulaPhoto.busy}>
+          <ScanHeaderButton type="button" onClick={() => setShowCedulaScanner(true)} disabled={loading || isSaving || cedulaPhoto.busy || Boolean(savingPlayerSlot)}>
             <RiScan2Line /> Escanear cédula
           </ScanHeaderButton>
         </CedulaHeaderActions>
@@ -840,13 +896,14 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
                   <TabsNavigation
                     tabs={modalTabs}
                     activeTab={activeTab}
-                    setActiveTab={setActiveTab}
+                    setActiveTab={tab => { if (!playerSaveRef.current) setActiveTab(tab); }}
                     showLabelsOnMobile
                     equalWidth
                     compact
                     ariaLabel="Secciones del resultado"
                   />
                   <ContentBody
+                    ref={rosterPanelRef}
                     tabIndex={0}
                     aria-label={isPlayersTab ? "Lista de jugadores del equipo" : "Contenido de la sección seleccionada"}
                   >
@@ -873,6 +930,10 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
                                 isWalkover={isWalkover}
                                 minPlayers={minPlayers}
                                 onUpdate={handleUpdateRoster}
+                                onCreatePlayer={handleCreateRosterPlayer}
+                                savingPlayerSlot={savingPlayerSlot}
+                                searchDrafts={playerSearchDrafts.local}
+                                onSearchDraftChange={handlePlayerSearchDraftChange}
                                 onAutoFillStarters={handleAutoFillStarters}
                                 onClearRoster={handleClearRoster}
                               />
@@ -888,6 +949,10 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
                                  isWalkover={isWalkover}
                                  minPlayers={minPlayers}
                                   onUpdate={handleUpdateRoster}
+                                  onCreatePlayer={handleCreateRosterPlayer}
+                                  savingPlayerSlot={savingPlayerSlot}
+                                  searchDrafts={playerSearchDrafts.visit}
+                                  onSearchDraftChange={handlePlayerSearchDraftChange}
                                   onAutoFillStarters={handleAutoFillStarters}
                                   onClearRoster={handleClearRoster}
                                  />
@@ -904,15 +969,17 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
 
             </ResultBody>
             <ModalFooter>
-              <button type="button" className="cancel-btn" onClick={onClose} disabled={isSaving || cedulaPhoto.busy}>Cancelar</button>
-              <Btnsave titulo="Guardar Marcador" bgcolor={v.colorPrincipal} icono={<RiCheckDoubleLine/>} funcion={handleSaveAttempt} loading={loading || cedulaPhoto.busy} />
+              <button type="button" className="cancel-btn" onClick={onClose} disabled={isSaving || cedulaPhoto.busy || Boolean(savingPlayerSlot)}>Cancelar</button>
+              <Btnsave titulo="Guardar Marcador" bgcolor={v.colorPrincipal} icono={<RiCheckDoubleLine/>} funcion={handleSaveAttempt} disabled={Boolean(savingPlayerSlot)} loading={loading || cedulaPhoto.busy} />
             </ModalFooter>
           </>
         )}
       </Container>
 
       {showConfirm && (
-         <ConfirmResultOverlay match={match} selectedReferee={selectedReferee} isWalkover={isWalkover} isDoubleWalkover={woWinnerId === DOUBLE_WALKOVER_ID} matchDate={matchDate} matchTime={matchTime} totalGoalsLocal={totalGoalsLocal} totalGoalsVisit={totalGoalsVisit} penalties={penalties} isExtraPointEnabled={isExtraPointEnabled} setShowConfirm={setShowConfirm} handleFinalSave={handleFinalSave} loading={loading || isSaving} isOnlyDateUpdate={isOnlyDateUpdate} />
+         <ConfirmResultOverlay match={match} selectedReferee={selectedReferee} isWalkover={isWalkover} isDoubleWalkover={woWinnerId === DOUBLE_WALKOVER_ID} matchDate={matchDate} matchTime={matchTime} totalGoalsLocal={totalGoalsLocal} totalGoalsVisit={totalGoalsVisit} penalties={penalties} isExtraPointEnabled={isExtraPointEnabled}
+           pendingCount={pendingSlots.size} onReview={reviewPendingNames} handleFinalSave={handleFinalSave}
+           loading={loading || isSaving} isOnlyDateUpdate={isOnlyDateUpdate} />
       )}
 
     </TournamentModal>

@@ -1,5 +1,11 @@
-export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
-export const DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.6-flash";
+import { GeminiRoleResponseError } from "./scanResponse.ts";
+
+export {
+  DEFAULT_GEMINI_FALLBACK_MODEL,
+  DEFAULT_GEMINI_MODEL,
+  selectGeminiFallbackModel,
+  selectGeminiModel,
+} from "../_shared/geminiScanModels.ts";
 
 const PACIFIC_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Los_Angeles",
@@ -36,8 +42,8 @@ export const secondsUntilNextPacificMidnight = (now: Date = new Date()) => {
 // red; los dos modelos nunca pueden consumir el limite completo.
 export const EDGE_RESPONSE_BUDGET_MS = 120_000;
 export const EDGE_RESPONSE_RESERVE_MS = 5_000;
-export const GEMINI_PRIMARY_MAX_TIMEOUT_MS = 45_000;
-export const GEMINI_FALLBACK_MAX_TIMEOUT_MS = 35_000;
+export const GEMINI_PRIMARY_MAX_TIMEOUT_MS = 50_000;
+export const GEMINI_FALLBACK_MAX_TIMEOUT_MS = 60_000;
 export const GEMINI_MIN_ATTEMPT_TIMEOUT_MS = 10_000;
 
 type ProviderError = {
@@ -101,9 +107,6 @@ export const summarizeProviderFailures = (
   };
 };
 
-const cleanModelName = (value: unknown) =>
-  String(value || "").trim().replace(/^models\//i, "");
-
 /**
  * Limita una llamada al proveedor al tiempo que aun queda del presupuesto de
  * la solicitud. Cero significa que ya no es seguro iniciar otro intento.
@@ -121,31 +124,6 @@ export const selectGeminiAttemptTimeoutMs = (
   return remaining >= GEMINI_MIN_ATTEMPT_TIMEOUT_MS
     ? Math.min(maximum, remaining)
     : 0;
-};
-
-const isRetiredModel = (model: string) =>
-  /^gemini-2\.0(?:-|$)/i.test(model) ||
-  /^gemini-3\.1-flash-lite-preview$/i.test(model);
-
-export const selectGeminiModel = (configuredModel: unknown) => {
-  const candidate = cleanModelName(configuredModel);
-  return candidate && !isRetiredModel(candidate)
-    ? candidate
-    : DEFAULT_GEMINI_MODEL;
-};
-
-export const selectGeminiFallbackModel = (
-  configuredModel: unknown,
-  primaryModel: unknown,
-) => {
-  const primary = cleanModelName(primaryModel);
-  const configured = cleanModelName(configuredModel);
-  const candidates = [
-    configured && !isRetiredModel(configured) ? configured : "",
-    DEFAULT_GEMINI_FALLBACK_MODEL,
-    DEFAULT_GEMINI_MODEL,
-  ];
-  return candidates.find((candidate) => candidate && candidate !== primary) || "";
 };
 
 const numberStatus = (value: unknown) => {
@@ -267,6 +245,15 @@ export const classifyProviderError = (
   const details = providerDetails(error);
   const { upstreamStatus: status, upstreamCode: code, message } = details;
 
+  if (error instanceof GeminiRoleResponseError) {
+    return {
+      ...details,
+      responseStatus: 502,
+      responseCode: "SCAN_INCOMPLETE_RESPONSE",
+      responseMessage: "Gemini devolvió una lectura incompleta del rol. Puedes reintentar con la misma imagen.",
+      retryable: true,
+    };
+  }
   if (status === 404 || looksLikeUnavailableModel(message, code)) {
     return {
       ...details,
@@ -367,7 +354,9 @@ export const shouldFallbackProviderError = (error: unknown) =>
   [
     "SCAN_MODEL_UNAVAILABLE",
     "SCAN_TIMEOUT",
+    "SCAN_CONFIGURATION_ERROR",
     "SCAN_RATE_LIMITED",
     "SCAN_DAILY_QUOTA_EXCEEDED",
     "SCAN_TEMPORARY_ERROR",
+    "SCAN_INCOMPLETE_RESPONSE",
   ].includes(classifyProviderError(error).responseCode);

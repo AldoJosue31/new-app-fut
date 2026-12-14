@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { supabase } from "../lib/supabase/browserClient.js";
+import { insertPlayer } from "../services/players.js";
 
 const normalizeOptionalText = (value) => {
   if (value == null) return null;
@@ -43,15 +44,12 @@ export const useJugadoresStore = create((set, get) => ({
 
   // Agregar jugador
   addJugador: async (playerData) => {
-    const payload = normalizePlayerWrite({ ...playerData, is_active: true }); // Siempre nace activo
-    const { error, data } = await supabase.from('players').insert(payload).select();
-    
-    if (error) throw error;
+    const player = await insertPlayer(normalizePlayerWrite(playerData));
     
     // Solo actualizamos el estado si estamos viendo la lista de activos
     // (Esto evita inconsistencias visuales)
-    set((state) => ({ jugadores: [...state.jugadores, data[0]] }));
-    return data[0];
+    set((state) => ({ jugadores: [...state.jugadores, player] }));
+    return player;
   },
 
   // Editar jugador
