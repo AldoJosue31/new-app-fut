@@ -315,6 +315,8 @@ const compareRankedCandidates = (left, right) => (
 
 const NAME_PARTICLES = new Set(["de", "del", "la", "las", "los", "y"]);
 const playerTokens = name => name.split(" ").filter(token => token && !NAME_PARTICLES.has(token));
+const MIN_GIVEN_NAME_SCORE = 0.73;
+const MIN_SURNAME_SCORE = 0.68;
 
 const playerTokenScore = (read, saved) => {
   if (read === saved) return 1;
@@ -331,29 +333,40 @@ const playerTokenScore = (read, saved) => {
 
 // La cédula puede omitir nombres o apellidos del registro. Cada palabra leída
 // debe tener su propia pareja, sin importar el orden ni reutilizar un apellido.
-const comparePlayerTokens = (read, saved) => {
+const comparePlayerTokens = (read, saved, givenNameCount) => {
   if (!read.length || !saved.length) return { score: 0, plausible: false, strong: false };
   const pairs = read.flatMap((token, i) => saved.map((other, j) => ({
     i, j, score: playerTokenScore(token, other),
   }))).sort((a, b) => b.score - a.score);
   const scores = Array(read.length).fill(0);
   const used = new Set();
-  for (const { i, j, score } of pairs) {
-    if (scores[i] || used.has(j)) continue;
+  const matchedPairs = [];
+  for (const pair of pairs) {
+    const { i, j, score } = pair;
+    if (!score || scores[i] || used.has(j)) continue;
     scores[i] = score;
     used.add(j);
+    matchedPairs.push(pair);
   }
   const score = scores.reduce((sum, value) => sum + value, 0) / scores.length;
   const weakest = Math.min(...scores);
-  // Una inicial o un solo nombre sirven para sugerir. Para asignar sin
-  // preguntar exigimos al menos dos palabras y ninguna coincidencia débil.
+  // El apellido no compensa un nombre de pila incompatible. Sin campos
+  // separados, aplicamos el umbral del nombre a cada palabra de la lectura.
+  const supported = matchedPairs.filter(({ j, score: pairScore }) => (
+    pairScore >= (givenNameCount > 0 && j >= givenNameCount ? MIN_SURNAME_SCORE : MIN_GIVEN_NAME_SCORE)
+  ));
+  const supportedGivenName = supported.some(({ j }) => j < givenNameCount);
+  const supportedSurname = supported.some(({ j }) => j >= givenNameCount);
+  const hasFullNameSupport = !givenNameCount || (supportedGivenName && supportedSurname);
+  const coversReading = supported.length === read.length && (read.length === 1 || hasFullNameSupport);
   const hasAnchor = scores.some((value, index) => value >= 0.78 && read[index].length >= 3);
-  const hasExtraWord = read.length === saved.length + 1
-    && scores.filter(value => value >= 0.9).length >= 2;
+  const hasExtraWord = hasFullNameSupport && read.length === saved.length + 1
+    && supported.filter(({ score: pairScore }) => pairScore >= 0.9).length === saved.length
+    && saved.length >= 2;
   return {
     score,
-    plausible: hasAnchor && ((score >= 0.68 && weakest >= 0.4) || hasExtraWord),
-    strong: hasAnchor && read.length >= 2 && weakest >= 0.9,
+    plausible: hasAnchor && (coversReading || hasExtraWord),
+    strong: hasAnchor && hasFullNameSupport && read.length >= 2 && weakest >= 0.9,
   };
 };
 
@@ -401,13 +414,16 @@ export const resolveScannedPlayerMatches = (
     uniqueCandidateKeys.add(key);
     const label = String(getCandidateName(candidate) || "");
     const normalizedName = normalizeScanName(label, { team });
+    const givenNames = playerTokens(normalizeScanName(candidate?.first_name, { team }));
+    const surnames = playerTokens(normalizeScanName(candidate?.last_name, { team }));
+    const hasNameParts = givenNames.length > 0 && surnames.length > 0;
     return [{
       candidate,
       candidateIndex,
       key,
-      label,
       normalizedName,
-      tokens: playerTokens(normalizedName),
+      tokens: hasNameParts ? [...givenNames, ...surnames] : playerTokens(normalizedName),
+      givenNameCount: hasNameParts ? givenNames.length : 0,
       fingerprint: scanNameFingerprint(label, { team }),
       dorsal: normalizeScanDorsal(getCandidateDorsal(candidate)),
     }];
@@ -434,7 +450,7 @@ export const resolveScannedPlayerMatches = (
     const tokens = playerTokens(normalizedName);
     const ranked = candidateRecords.map(record => ({
       ...record,
-      ...comparePlayerTokens(tokens, record.tokens),
+      ...comparePlayerTokens(tokens, record.tokens, record.givenNameCount),
       exact: Boolean(normalizedName) && normalizedName === record.normalizedName,
       tokenExact: Boolean(fingerprint) && fingerprint === record.fingerprint,
     })).sort(compareRankedCandidates);
@@ -457,10 +473,12 @@ export const resolveScannedPlayerMatches = (
 
     if (!candidateRecords.length) return;
 
+    const plausible = ranked.filter(candidate => candidate.plausible || candidate.tokenExact);
+    const strongestName = plausible[0];
     const suggest = () => {
-      if (!top.plausible) return;
-      initialResult.reviewCandidates = ranked
-        .filter(candidate => candidate.plausible && top.score - candidate.score < minMargin)
+      if (!strongestName) return;
+      initialResult.reviewCandidates = plausible
+        .filter(candidate => strongestName.score - candidate.score < minMargin)
         .map(candidate => candidate.candidate);
     };
 
@@ -475,10 +493,10 @@ export const resolveScannedPlayerMatches = (
         && exactNameCandidates[0].key !== uniqueDorsalCandidate.key;
       const strongNameConflict = Boolean(
         normalizedName
-        && top
-        && top.key !== uniqueDorsalCandidate.key
-        && top.score >= dorsalConflictThreshold
-        && top.score - dorsalRank.score >= strongMinMargin,
+        && strongestName
+        && strongestName.key !== uniqueDorsalCandidate.key
+        && strongestName.score >= dorsalConflictThreshold
+        && strongestName.score - dorsalRank.score >= strongMinMargin,
       );
       const unsupportedDorsal = !dorsalRank.tokenExact && (
         !dorsalRank.plausible || dorsalRank.score < dorsalNameFloor
