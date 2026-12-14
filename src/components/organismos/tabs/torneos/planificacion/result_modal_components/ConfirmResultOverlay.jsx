@@ -10,7 +10,7 @@ import { DynamicTeamLogo } from "../../../../equipos/DynamicTeamLogo";
 export const ConfirmResultOverlay = ({ 
     match, selectedReferee, isOnlyDateUpdate, isWalkover, isDoubleWalkover, matchDate, matchTime,
     totalGoalsLocal, totalGoalsVisit, penalties, isExtraPointEnabled, 
-    setShowConfirm, handleFinalSave, loading 
+    pendingCount = 0, onReview, handleFinalSave, loading
 }) => {
     return (
         <Overlay>
@@ -56,12 +56,20 @@ export const ConfirmResultOverlay = ({
                         </div>
                     </div>
                 )}
-                
+                {pendingCount > 0 && (
+                    <div className="referee-warning" role="status">
+                        <RiErrorWarningLine size={22} aria-hidden="true" />
+                        <div>
+                            <strong>{pendingCount === 1 ? "1 nombre sin vincular" : `${pendingCount} nombres sin vincular`}</strong>
+                            Puedes revisar las filas o guardar sin esos nombres. Se conservará el marcador y se omitirán sus estadísticas individuales.
+                        </div>
+                    </div>
+                )}
                 <div className="confirm-btns">
-                    <BtnNormal titulo="Revisar" funcion={() => setShowConfirm(false)} disabled={loading} />
+                    <BtnNormal titulo={pendingCount ? "Revisar nombres" : "Revisar"} funcion={onReview} disabled={loading} />
                     
                     <Btnsave 
-                        titulo="Sí, guardar"
+                        titulo={pendingCount ? "Guardar sin vincular" : "Sí, guardar"}
                         bgcolor={v.colorPrincipal}
                         color="19, 31, 36"
                         funcion={handleFinalSave} 
@@ -81,6 +89,8 @@ const Overlay = styled.div`
     .confirm-card { 
         background: ${({theme})=>theme.bgtotal}; padding: 30px; border-radius: 20px; 
         text-align: center; max-width: 500px; width: 100%;
+        max-height: 100%;
+        overflow-y: auto;
         
         h2 { margin-bottom: 20px; }
         .pen-score { font-weight: 700; margin-bottom: 15px; color: ${({theme})=>theme.text}; opacity: 0.8; background: ${({theme})=>theme.bg3}; padding: 8px; border-radius: 10px;} 

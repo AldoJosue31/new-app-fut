@@ -16,6 +16,9 @@ const PHONE_PATTERN = /^\+?[0-9](?:[0-9 ()-]{5,23}[0-9])?$/;
 export const normalizeText = (value) =>
   String(value ?? "").normalize("NFC").trim().replace(/\s+/g, " ");
 
+export const normalizePlayerSearch = (value) =>
+  normalizeText(value).normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
 export const normalizePhone = (value) => normalizeText(value);
 export const normalizeIdentity = (value) => normalizeText(value).toUpperCase();
 
@@ -56,7 +59,7 @@ export function validatePlayerForm(input) {
       : null
   );
   errors.last_name = firstError(
-    required(data.last_name, "Los apellidos"),
+    data.last_name ? null : "Escribe los apellidos.",
     maxLength(data.last_name, FIELD_LIMITS.playerLastName, "Los apellidos"),
     data.last_name && !PERSON_NAME_PATTERN.test(data.last_name)
       ? "Los apellidos solo pueden contener letras, espacios, punto, apóstrofo o guion."
