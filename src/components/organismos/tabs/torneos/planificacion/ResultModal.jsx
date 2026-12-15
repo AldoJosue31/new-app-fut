@@ -12,7 +12,7 @@ import { IoMdFootball } from "react-icons/io";
 import { isPlayoffJornadaName } from "../../../../../utils/playoffUtils";
 import { reconcileRostersToScores } from "../../../../../utils/cedulaScoreResolution";
 import { isMatchResultConflictError } from "../../../../../utils/matchResultConcurrency";
-import { addUnassignedGoalsToRoster, getUnlinkedRosterDrafts, placeScannedNameDrafts } from "../../../../../utils/resultRosterDrafts.js";
+import { addUnassignedGoalsToRoster, getUnlinkedRosterDrafts, placeScannedPlayerDrafts } from "../../../../../utils/resultRosterDrafts.js";
 import { findOrCreateRosterPlayer } from "../../../../../services/players.js";
 import { notify } from "../../../../../lib/notifications/notify.js";
 
@@ -407,7 +407,7 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
     });
   }, []);
 
-  const handleUpdateRoster = useCallback((team, index, field, value, { slotId, fromQuickAdd = false } = {}) => {
+  const handleUpdateRoster = useCallback((team, index, field, value, { slotId } = {}) => {
     const isLocal = team === 'local';
     const setter = isLocal ? setRosterLocal : setRosterVisit;
     if (field === 'playerId' && slotId) handlePlayerSearchDraftChange(team, slotId, null);
@@ -418,8 +418,7 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
         if (slotId && previousSlot.idTemp !== slotId) return prevRoster;
         const nextSlot = { ...previousSlot, [field]: value };
 
-        const assigningEmptySlot = fromQuickAdd && !previousSlot.playerId;
-        if (field === 'playerId' && !assigningEmptySlot && String(previousSlot.playerId || '') !== String(value || '')) {
+        if (field === 'playerId' && previousSlot.playerId && String(previousSlot.playerId) !== String(value || '')) {
             nextSlot.goals = 0;
             nextSlot.ownGoals = 0;
             nextSlot.yellow = false;
@@ -459,7 +458,7 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
         throw new Error("Ese jugador ya está seleccionado en otra fila.");
       }
 
-      handleUpdateRoster(team, index, "playerId", player.id, { slotId, fromQuickAdd: true });
+      handleUpdateRoster(team, index, "playerId", player.id, { slotId });
       notify.success(created ? "Jugador guardado y seleccionado." : "Jugador del plantel seleccionado.");
       return true;
     } finally {
@@ -661,16 +660,11 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
       return nextRoster;
     };
 
-    const { localRoster, visitRoster, unassignedGoals } = reconcileRostersToScores(
-      makeScannedRoster("local", "l"),
-      makeScannedRoster("visit", "v"),
-      scan.scores,
-    );
-
-    const local = placeScannedNameDrafts(localRoster, scan.unlinkedNames?.local || [], "l");
-    const visit = placeScannedNameDrafts(visitRoster, scan.unlinkedNames?.visit || [], "v");
-    setRosterLocal(addUnassignedGoalsToRoster(local.roster, unassignedGoals.local, "l-scan", local.drafts));
-    setRosterVisit(addUnassignedGoalsToRoster(visit.roster, unassignedGoals.visit, "v-scan", visit.drafts));
+    const local = placeScannedPlayerDrafts(makeScannedRoster("local", "l"), scan.unlinkedPlayers?.local || [], "l");
+    const visit = placeScannedPlayerDrafts(makeScannedRoster("visit", "v"), scan.unlinkedPlayers?.visit || [], "v");
+    const { localRoster, visitRoster, unassignedGoals } = reconcileRostersToScores(local.roster, visit.roster, scan.scores);
+    setRosterLocal(addUnassignedGoalsToRoster(localRoster, unassignedGoals.local, "l-scan", local.drafts));
+    setRosterVisit(addUnassignedGoalsToRoster(visitRoster, unassignedGoals.visit, "v-scan", visit.drafts));
     setPlayerSearchDrafts({ local: local.drafts, visit: visit.drafts });
     if (scan.referee?.id) setSelectedReferee(scan.referee.id);
     if (scan.applyDate === true && /^\d{4}-\d{2}-\d{2}$/.test(scan.date || "")) setMatchDate(scan.date);
@@ -691,7 +685,7 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
     if (scan.walkover?.winnerSide === "both") scannedWinnerId = DOUBLE_WALKOVER_ID;
     setIsWalkover(Boolean(scannedWalkover));
     setWoWinnerId(scannedWalkover ? scannedWinnerId : null);
-    setActiveTab(scan.unlinkedNames?.local?.length ? "local" : scan.unlinkedNames?.visit?.length ? "visit" : "general");
+    setActiveTab(scan.unlinkedPlayers?.local?.length ? "local" : scan.unlinkedPlayers?.visit?.length ? "visit" : "general");
     setShowCedulaScanner(false);
     const detectedScheduleCount = [
       /^\d{4}-\d{2}-\d{2}$/.test(scan.date || "") && scan.date !== matchDate,
