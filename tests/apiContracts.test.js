@@ -759,6 +759,41 @@ test("suspension restaura el profile si falla el bloqueo de Auth", async () => {
   });
 });
 
+test("desvincular delegado conserva la cuenta salvo que se solicite eliminarla", async () => {
+  for (const body of [{ teamId: 17, deleteAccount: false }, { teamId: 17 }]) {
+    const handler = unlinkDelegateHandler({
+      readJsonBody: async () => body,
+      requireManager: async () => ({ user: { id: "manager-1" } }),
+      requireUser: async () => ({
+        user: { id: "manager-1" },
+        client: {
+          rpc: async (name, params) => {
+            assert.equal(name, "unlink_team_delegate");
+            assert.deepEqual(params, { p_team_id: 17 });
+            return {
+              data: {
+                success: true,
+                delegate_profile_id: "delegate-1",
+                remaining_assignments: 0,
+              },
+              error: null,
+            };
+          },
+        },
+      }),
+    });
+    const res = createResponse();
+
+    await handler({ method: "POST", headers: {} }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.remainingAssignments, 0);
+    assert.equal(res.body.accountDeleted, false);
+    assert.equal(res.body.accountSuspended, false);
+  }
+});
+
 test("desvincular delegado evita borrar una cuenta con otras asignaciones", async () => {
   let deleteCalls = 0;
   const handler = unlinkDelegateHandler({
@@ -792,11 +827,49 @@ test("desvincular delegado evita borrar una cuenta con otras asignaciones", asyn
 
   await handler({ method: "POST", headers: {} }, res);
 
-  assert.equal(res.statusCode, 200);
-  assert.equal(res.body.success, true);
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.teamUnlinked, true);
   assert.equal(res.body.remainingAssignments, 2);
   assert.equal(res.body.accountDeleted, false);
   assert.equal(deleteCalls, 0);
+});
+
+test("desvincular delegado confirma el borrado permanente solicitado a Auth", async () => {
+  const handler = unlinkDelegateHandler({
+    readJsonBody: async () => ({ teamId: 17, deleteAccount: true }),
+    requireManager: async () => ({ user: { id: "manager-1" } }),
+    requireUser: async () => ({
+      user: { id: "manager-1" },
+      client: {
+        rpc: async () => ({
+          data: {
+            success: true,
+            delegate_profile_id: "delegate-1",
+            remaining_assignments: 0,
+          },
+          error: null,
+        }),
+      },
+    }),
+    supabaseAdmin: {
+      auth: {
+        admin: {
+          deleteUser: async (userId, shouldSoftDelete) => {
+            assert.equal(userId, "delegate-1");
+            assert.equal(shouldSoftDelete, false);
+            return { error: null };
+          },
+        },
+      },
+    },
+  });
+  const res = createResponse();
+
+  await handler({ method: "POST", headers: {} }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.success, true);
+  assert.equal(res.body.accountDeleted, true);
 });
 
 test("desvincular delegado no expone el error interno de Auth", async () => {
@@ -831,8 +904,11 @@ test("desvincular delegado no expone el error interno de Auth", async () => {
         eq() {
           return this;
         },
-        then(resolve, reject) {
-          return Promise.resolve({ error: null }).then(resolve, reject);
+        select() {
+          return this;
+        },
+        async maybeSingle() {
+          return { data: { id: "delegate-1" }, error: null };
         },
       }),
     },
@@ -841,12 +917,14 @@ test("desvincular delegado no expone el error interno de Auth", async () => {
 
   await handler({ method: "POST", headers: {} }, res);
 
-  assert.equal(res.statusCode, 200);
+  assert.equal(res.statusCode, 502);
+  assert.equal(res.body.teamUnlinked, true);
+  assert.equal(res.body.accountDeleted, false);
   assert.equal(res.body.accountSuspended, true);
   assert.doesNotMatch(JSON.stringify(res.body), /sensitive-provider-detail/);
   assert.equal(
-    res.body.warning,
-    "La eliminacion automatica fallo y requiere revision administrativa.",
+    res.body.error,
+    "El equipo quedó desvinculado, pero no se pudo eliminar la cuenta del delegado. Se requiere revisión administrativa.",
   );
 });
 
