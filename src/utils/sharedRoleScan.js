@@ -1,5 +1,5 @@
 import { isOfficialJornadaName, parseJornadaNumber } from "./jornadaUtils.js";
-import { normalizeScannedDate, normalizeScannedTime } from "./scannedScheduleUtils.js";
+import { normalizeRoleScanSchedule } from "./scannedScheduleUtils.js";
 
 export const isEditableOfficialJornada = (jornada) =>
   Boolean(jornada?.id && isOfficialJornadaName(jornada.name) &&
@@ -49,12 +49,16 @@ export const buildSharedRoleDraft = (target, scan, source, sourceDivision) => {
       sourceWindow: getSharedRoleWindow(source),
       destinationWindow: { start: target.roundStartDate, end: target.roundEndDate },
       scan: {
-        matches: scan.matches.map((match) => ({
-          localTeamId: String(match.localTeamId),
-          visitorTeamId: String(match.visitorTeamId),
-          date: normalizeScannedDate(match.date),
-          time: normalizeScannedTime(match.time),
-        })),
+        matches: scan.matches.map((match) => {
+          const schedule = normalizeRoleScanSchedule(match);
+          return {
+            localTeamId: String(match.localTeamId),
+            visitorTeamId: String(match.visitorTeamId),
+            date: schedule.date,
+            time: schedule.time,
+            ...(match.schedulePending === true ? { schedulePending: true } : {}),
+          };
+        }),
         byeTeamId: scan.byeTeamId ? String(scan.byeTeamId) : "",
       },
     },

@@ -46,6 +46,7 @@ const callAuthenticatedEndpoint = async (path, method, payload = {}) => {
   if (!response.ok) {
     const error = new Error(data?.error || "No se pudo completar la operacion.");
     error.status = response.status;
+    if (data?.teamUnlinked === true) error.teamUnlinked = true;
     throw error;
   }
 
@@ -368,11 +369,15 @@ export const getTeamDelegateRequestSummaries = async (teamIds = []) => {
 
 export const unlinkTeamDelegateService = async ({
   teamId,
-  deleteAccount = true,
+  deleteAccount = false,
+  prepareOnly = false,
+  delegateProfileId,
 }) =>
   callAuthenticatedEndpoint("/api/delegates/unlink", "POST", {
     teamId,
     deleteAccount,
+    prepareOnly,
+    delegateProfileId,
   });
 
 export const getLinkedDelegateAccountService = async (teamId) =>

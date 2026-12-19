@@ -13,6 +13,7 @@ const MIN_RELIABLE_PAIR_CONFIDENCE = 0.76;
 const LOCAL_OCR_TIMEOUT_MS = 8_000;
 const MATCH_SEPARATOR_PATTERN = /\b(?:v\s*[.-]?\s*[s5]|contra)\b/i;
 const BYE_PATTERN = /\b(?:descansa|descanso|libre|bye|sin\s+juego)\b/i;
+const PENDING_SCHEDULE_PATTERN = /\b(?:pendientes?|(?:por|a)\s+(?:definir|confirmar|programar|reprogramar)|(?:sin|falta)\s+(?:fecha|horario|hora)|sin\s+programar|no\s+programad[oa]s?|aplazad[oa]s?|pospuest[oa]s?|(?:se\s+)?pospone)\b/i;
 const CLOCK_PATTERN = /\b([01]?\d|2[0-3])(?:\s*[:.]\s*([0-5]\d))\s*([ap]\s*\.?\s*m\.?)?\b/i;
 const MERIDIEM_PATTERN = /^\s*([ap])\s*\.?\s*m\.?\s*$/i;
 const WEEKDAYS = [
@@ -525,12 +526,16 @@ export const buildRoleScanFromOcr = (normalizedOcr, context = {}) => {
         ocr.lines.filter((line) => relevantSourceLineIds.has(line.id)),
     );
     const reliableOcr = relevantOcrConfidence >= MIN_RELIABLE_PAIR_CONFIDENCE;
+    // Los horarios de una tabla con pendientes pueden pertenecer a otro cruce.
+    // Gemini revisa la imagen completa antes de aceptar una programación así.
+    const hasPendingScheduleText = ocr.lines.some((line) => PENDING_SCHEDULE_PATTERN.test(normalizeScanName(line.text)));
     const complete = teams.length >= 2
         && matches.length === expectedMatches
         && usedIds.size === teams.length
         && (!needsBye || Boolean(bye.team))
         && reliablePairs
         && reliableOcr
+        && !hasPendingScheduleText
         && noSharedSourceLines;
 
     const entries = matches.map((match) => ({

@@ -1,13 +1,16 @@
-import { cleanModelName, isRetiredModel } from "../_shared/geminiScanModels.ts";
-
-export {
-  DEFAULT_GEMINI_FALLBACK_MODEL,
-  DEFAULT_GEMINI_MODEL,
-  selectGeminiFallbackModel,
-  selectGeminiModel,
+import {
+  cleanModelName,
+  isRetiredModel,
 } from "../_shared/geminiScanModels.ts";
 
-export const DEFAULT_GEMINI_EXTRA_FALLBACK_MODEL = "gemini-3.6-flash";
+export {
+  DEFAULT_DOCUMENT_GEMINI_MODEL as DEFAULT_GEMINI_MODEL,
+  DEFAULT_DOCUMENT_GEMINI_FALLBACK_MODEL as DEFAULT_GEMINI_FALLBACK_MODEL,
+  selectDocumentGeminiModel as selectGeminiModel,
+  selectDocumentGeminiFallbackModel as selectGeminiFallbackModel,
+  selectDocumentGeminiThinkingLevel as selectGeminiThinkingLevel,
+} from "../_shared/geminiScanModels.ts";
+export const DEFAULT_GEMINI_EXTRA_FALLBACK_MODEL = "gemini-3.8-flash";
 
 const PACIFIC_TIME_ZONE = "America/Los_Angeles";
 const PACIFIC_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
@@ -162,7 +165,7 @@ export const selectGeminiExtraFallbackModel = (
   const used = new Set([cleanModelName(primaryModel), cleanModelName(fallbackModel)]);
   // El respaldo adicional conserva la familia Flash completa. No cambia a
   // Lite ni Pro cuando un modelo esta ocupado.
-  const candidates = [configured, DEFAULT_GEMINI_EXTRA_FALLBACK_MODEL];
+  const candidates = [configured, DEFAULT_GEMINI_EXTRA_FALLBACK_MODEL, "gemini-3.6-flash"];
   return candidates.find(candidate => candidate && !used.has(candidate) &&
     !isRetiredModel(candidate) && /^gemini-\d+(?:\.\d+)?-flash$/i.test(candidate)) || "";
 };

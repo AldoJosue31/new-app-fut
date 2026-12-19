@@ -67,13 +67,29 @@ export const normalizeClientScheduleScan = (
     : null;
 };
 
+const hasScheduleDocumentEvidence = (ocr: DocumentOcrResult) => {
+  // Los encabezados de las entradas estructuradas pueden proceder del contexto.
+  // La evidencia del documento debe aparecer en el texto realmente leído.
+  const visibleText = [ocr.text, ...ocr.lines.map((line) => line.text)].join(" ")
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const unrelated = /\b(?:tabla\s+(?:de\s+)?(?:posiciones|clasificacion|resultados)|tabla\s+general|clasificacion\s+general|lista\s+de\s+jugadores|goleadores|cedula\s+arbitral|acta\s+arbitral|resultados\s+de\s+(?:la\s+)?jornada)\b/.test(visibleText);
+  if (unrelated) return false;
+
+  const heading = /\b(?:rol\s+de\s+(?:juegos?|partidos)|calendario|programacion|jornada|horarios?)\b/.test(visibleText);
+  const pairSeparator = /\b(?:v\s*[.-]?\s*s|contra)\b/.test(visibleText);
+  const weekday = /\b(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/.test(visibleText);
+  const time = /\b(?:[01]?\d|2[0-3])[:.]([0-5]\d)\b/.test(visibleText);
+  const pending = /\b(?:pendientes?|por\s+(?:definir|programar)|aplazad[oa]s?)\b/.test(visibleText);
+  return (heading && (pairSeparator || time)) || (weekday && time) || (pairSeparator && pending);
+};
+
 /** El resultado local sólo se acepta si cubre toda la división objetivo. */
 export const validateClientScheduleScan = (
   ocr: DocumentOcrResult | null,
   context: SelectionContext,
   minimumConfidence = 0.76,
 ) => {
-  if (ocr?.provider !== "client" || ocr.confidence < minimumConfidence) return null;
+  if (ocr?.provider !== "client" || ocr.confidence < minimumConfidence || !hasScheduleDocumentEvidence(ocr)) return null;
   const rawScan = normalizeClientScheduleScan(ocr.structuredScan);
   if (
     !rawScan ||

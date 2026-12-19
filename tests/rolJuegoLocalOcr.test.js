@@ -111,6 +111,24 @@ test("un resultado incompleto queda como pista y exige el respaldo remoto", () =
     assert.equal(result.clientOcr.scan.entries.length, 1);
 });
 
+test("envia al lector de imagen completa un rol con indicaciones de partidos pendientes", () => {
+    const normalized = normalizePaddleOcrResult({
+        image: { width: 500, height: 300 },
+        items: [
+            { text: "LUNES", score: 0.99, poly: box(90, 20, 70, 18) },
+            { text: "MARTES", score: 0.99, poly: box(300, 20, 80, 18) },
+            { text: "6:00 PM", score: 0.99, poly: box(8, 100, 60, 18) },
+            { text: "Tigres vs Leones", score: 0.98, poly: box(80, 100, 120, 20) },
+            { text: "Halcones vs Pumas", score: 0.98, poly: box(280, 100, 150, 20) },
+            { text: "Pendiente", score: 0.98, poly: box(310, 125, 90, 18) },
+        ],
+    });
+    const result = buildRoleScanFromOcr(normalized, context);
+    assert.equal(result.scan.matches.length, 2);
+    assert.equal(result.complete, false);
+    assert.equal(result.clientOcr.scan.complete, false);
+});
+
 test("no marca completa una estructura con todos los equipos pero baja confianza OCR", () => {
     const normalized = normalizePaddleOcrResult({
         image: { width: 500, height: 300 },

@@ -8,9 +8,12 @@ import {
   getFixtureMatchIdsToDelete,
   getPlanningDraftRevision,
   getPlanningDraftStorageKey,
+  getScannedPendingPairs,
+  getScannedPendingResolution,
   getScannedFixtureRoundIndexes,
   resolveFixturePlanningSchedule,
   withPlanningDraftRevisions,
+  withScannedPendingResolutions,
 } from "../src/utils/fixturePlanning.js";
 import { buildFixtureRoundMatchesFromPairs } from "../src/utils/fixtureRoundEditing.js";
 
@@ -123,6 +126,59 @@ test("mantiene los horarios aceptados del nuevo rol y detecta si ya estaban guar
   const match = { scanSource: "rol-juego", scanScheduleAccepted: true, scannedDate: "2026-09-22", scannedTime: "19:30" };
   assert.deepEqual(resolveFixturePlanningSchedule(match), { date: "2026-09-22 19:30:00", status: "Programado", changed: true });
   assert.equal(resolveFixturePlanningSchedule(match, { date: "2026-09-22T19:30:00+00:00", status: "Programado" }).changed, false);
+});
+
+test("un rol mixto guarda partidos programados y deja los otros pendientes para el sidebar", () => {
+  const result = buildFixtureRoundMatchesFromPairs(1, [], [
+    { ...pair(1, 2), scannedDate: "2026-09-22", scannedTime: "19:30" },
+    { ...pair(3, 4), schedulePending: true, scannedDate: "2026-09-23", scannedTime: "20:00" },
+  ], { lockMatches: true, preserveDetectedSchedule: true });
+  assert.equal(result.error, null);
+  assert.equal(result.matches[0].scanScheduleAccepted, true);
+  assert.equal(result.matches[1].scanScheduleAccepted, false);
+  assert.equal(result.matches[1].scanPendingResolution, true);
+  assert.equal(result.matches[1].scanScheduleAction, "clear");
+  assert.deepEqual(resolveFixturePlanningSchedule(result.matches[0]), {
+    date: "2026-09-22 19:30:00", status: "Programado", changed: true,
+  });
+  assert.deepEqual(resolveFixturePlanningSchedule(result.matches[1], { date: "2026-09-21T20:00:00", status: "Programado" }), {
+    date: null, status: "Pendiente", changed: true,
+  });
+});
+
+test("la decisión pendiente del rol coincide con la resolución del modal y solo aplica al cruce de su jornada", () => {
+  const scanned = buildFixtureRoundMatchesFromPairs(1, [], [
+    { ...pair(1, 2), scannedDate: "2026-09-22", scannedTime: "19:30" },
+    { ...pair(3, 4), schedulePending: true },
+    pair(5, 6),
+  ], { lockMatches: true, preserveDetectedSchedule: true }).matches;
+  const config = withScannedPendingResolutions({ vueltas: "1" }, [{ jornadaId: 11, matches: scanned }]);
+  const pairs = getScannedPendingPairs(config, 11);
+  assert.equal(config.vueltas, "1");
+  assert.deepEqual(getScannedPendingResolution({ jornada_id: 11, team1_id: 3, team2_id: 4, status: "Pendiente", date: null }, 11, pairs), { type: "pendiente" });
+  assert.equal(getScannedPendingResolution({ jornada_id: 12, team1_id: 3, team2_id: 4, status: "Pendiente", date: null }, 11, pairs), null);
+  assert.equal(getScannedPendingResolution({ jornada_id: 11, team1_id: 5, team2_id: 6, status: "Pendiente", date: null }, 11, pairs), null);
+  assert.equal(getScannedPendingResolution({ jornada_id: 11, team1_id: 3, team2_id: 4, status: "Programado", date: "2026-09-22T19:30:00" }, 11, pairs), null);
+
+  const preserved = withScannedPendingResolutions(config, [{ jornadaId: 11, matches: [pair(3, 4)] }]);
+  assert.deepEqual(getScannedPendingPairs(preserved, 11), pairs);
+  const rescanned = withScannedPendingResolutions(config, [{ jornadaId: 11, matches: [{ ...pair(3, 4), scanSource: "rol-juego" }] }]);
+  assert.deepEqual(getScannedPendingPairs(rescanned, 11), []);
+});
+
+test("recupera decisiones de roles mixtos anteriores sin marcar los pendientes de otras jornadas", () => {
+  const previous = withPlanningDraftRevisions({}, [11], "scan-previous");
+  const originalMatches = [
+    { jornada_id: 11, team1_id: 1, team2_id: 2, date: "2026-09-22T19:30:00", status: "Programado" },
+    { jornada_id: 11, team1_id: 3, team2_id: 4, date: null, status: "Pendiente" },
+    { jornada_id: 10, team1_id: 3, team2_id: 4, date: null, status: "Pendiente" },
+  ];
+  const pairs = getScannedPendingPairs(previous, 11, originalMatches);
+  assert.deepEqual(getScannedPendingResolution(originalMatches[1], 11, pairs), { type: "pendiente" });
+  assert.equal(getScannedPendingResolution(originalMatches[2], 11, pairs), null);
+  assert.deepEqual(getScannedPendingPairs({}, 11, originalMatches), []);
+  const cleared = withScannedPendingResolutions(previous, [{ jornadaId: 11, matches: [] }]);
+  assert.deepEqual(getScannedPendingPairs(cleared, 11, originalMatches), []);
 });
 
 test("la revisión del borrador sobrevive a recargas sin afectar otras jornadas ni ajustes", () => {

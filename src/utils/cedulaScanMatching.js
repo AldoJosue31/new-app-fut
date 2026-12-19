@@ -453,6 +453,7 @@ export const resolveScannedPlayerMatches = (
       ...comparePlayerTokens(tokens, record.tokens, record.givenNameCount),
       exact: Boolean(normalizedName) && normalizedName === record.normalizedName,
       tokenExact: Boolean(fingerprint) && fingerprint === record.fingerprint,
+      sharesNameToken: tokens.some(token => token.length > 1 && record.tokens.includes(token)),
     })).sort(compareRankedCandidates);
     const top = ranked[0];
     const runnerUp = ranked[1];
@@ -476,10 +477,17 @@ export const resolveScannedPlayerMatches = (
     const plausible = ranked.filter(candidate => candidate.plausible || candidate.tokenExact);
     const strongestName = plausible[0];
     const suggest = () => {
-      if (!strongestName) return;
-      initialResult.reviewCandidates = plausible
-        .filter(candidate => strongestName.score - candidate.score < minMargin)
-        .map(candidate => candidate.candidate);
+      const hasExactName = plausible.some(candidate => candidate.tokenExact);
+      // Un nombre o apellido compartido por sí solo requiere la decisión del usuario.
+      const suggestions = ranked.filter(candidate => (
+        candidate.tokenExact
+        || (candidate.plausible && strongestName.score - candidate.score < minMargin)
+        || (!hasExactName && candidate.sharesNameToken)
+      ));
+      if (suggestions.some(candidate => !candidate.plausible && !candidate.tokenExact) && initialResult.reason !== "dorsal-name-conflict") {
+        initialResult.reason = "partial-name";
+      }
+      initialResult.reviewCandidates = suggestions.map(candidate => candidate.candidate);
     };
 
     const uniqueDorsalCandidate = dorsal && candidatesByDorsal.get(dorsal)?.length === 1

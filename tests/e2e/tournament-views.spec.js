@@ -539,34 +539,46 @@ test("un solo escaneo deja roles revisables en tres divisiones tras recargar", a
     const groupDivision = { ...division, id: division.id + index, name };
     const groupTournament = { ...tournament, id: tournament.id + index, division: groupDivision, division_id: groupDivision.id };
     const jornada = { ...jornadas[1], id: 500 + index, tournament_id: groupTournament.id, name: "Jornada 5" };
-    const groupTeams = teams.map((team) => ({ ...team, id: team.id + 10 * index, division_id: groupDivision.id }));
+    const groupTeams = [...teams, { id: 19, name: "Águilas" }, { id: 20, name: "Pumas" }]
+      .map((team) => ({ ...team, id: team.id + 10 * index, division_id: groupDivision.id }));
     groupTournament.jornadas = [jornada];
     groupTournament.config = { ...tournament.config, participatingIds: groupTeams.map((team) => team.id) };
-    const match = {
-      ...matches[1], id: 600 + index, jornada_id: jornada.id, jornadas: jornada,
-      team1_id: groupTeams[0].id, team2_id: groupTeams[1].id, result_revision: 1,
-    };
-    return { division: groupDivision, tournament: groupTournament, jornada, teams: groupTeams, match };
+    const groupMatches = [0, 1].map((pairIndex) => ({
+      ...matches[1], id: 600 + index * 2 + pairIndex, jornada_id: jornada.id, jornadas: jornada,
+      team1_id: groupTeams[pairIndex * 2].id, team2_id: groupTeams[pairIndex * 2 + 1].id, result_revision: 1,
+    }));
+    return { division: groupDivision, tournament: groupTournament, jornada, teams: groupTeams, matches: groupMatches };
   });
   const [source, ...destinations] = groups;
   const drafts = new Map();
   let scanRequests = 0;
-  const scanFor = ({ teams: [local, visitor] }) => ({
-    matches: [{ localTeamId: String(local.id), visitorTeamId: String(visitor.id), date: "2026-11-06", time: "17:00" }],
+  let rejectedRequests = 0;
+  const scanFor = ({ teams: [local, visitor, pendingLocal, pendingVisitor] }) => ({
+    matches: [
+      { localTeamId: String(local.id), visitorTeamId: String(visitor.id), date: "2026-11-06", time: "17:00" },
+      { localTeamId: String(pendingLocal.id), visitorTeamId: String(pendingVisitor.id), schedulePending: true,
+        date: "", time: "", rawSchedule: { pendingLabel: "pendiente" } },
+    ],
   });
   await page.addInitScript(() => { window.Worker = undefined; });
   await page.route("**/api/divisions/*/workspace", (route) => {
     const id = Number(new URL(route.request().url()).pathname.split("/").at(-2));
     const group = groups.find(({ division }) => division.id === id);
     return route.fulfill({ json: { division: group.division, activeTournament: group.tournament, league,
-      teams: group.teams, matches: [group.match], standings: [] } });
+      teams: group.teams, matches: group.matches, standings: [] } });
   });
   await page.route("**/functions/v1/procesar-rol-juego", async (route) => {
-    scanRequests += 1;
     const request = route.request();
     const form = await new Response(request.postDataBuffer(), { headers: { "content-type": request.headers()["content-type"] } }).formData();
     const context = JSON.parse(form.get("scanContext"));
     expect(context.reuseTargets.map((target) => target.jornadaId)).toEqual(destinations.map(({ jornada }) => String(jornada.id)));
+    if (!rejectedRequests) {
+      rejectedRequests += 1;
+      return route.fulfill({ status: 422, json: {
+        code: "SCAN_NOT_ROLE_DOCUMENT", error: "La imagen seleccionada no parece un rol de juegos.", retryable: false,
+      } });
+    }
+    scanRequests += 1;
     return route.fulfill({ json: { scan: scanFor(source), reusableScans: destinations.map((group) => ({
       jornadaId: String(group.jornada.id), scan: scanFor(group),
     })) } });
@@ -601,7 +613,7 @@ test("un solo escaneo deja roles revisables en tres divisiones tras recargar", a
     if (table === "teams") return route.fulfill({ json: groups.flatMap(({ teams }) => teams) });
     if (table === "save_match_result_atomic") {
       const body = request.postDataJSON();
-      const { match } = groups.find(({ match }) => match.id === body.p_match_id);
+      const match = groups.flatMap((item) => item.matches).find((item) => item.id === body.p_match_id);
       Object.assign(match, body.p_updates, { result_revision: match.result_revision + 1 });
       return route.fulfill({ json: { match } });
     }
@@ -611,7 +623,7 @@ test("un solo escaneo deja roles revisables en tres divisiones tras recargar", a
     }
     if (table === "tournaments" && group) return route.fulfill({ json: group.tournament });
     if (table === "jornadas" && group) return route.fulfill({ json: [group.jornada] });
-    if (table === "matches") return route.fulfill({ json: group ? [group.match] : [] });
+    if (table === "matches") return route.fulfill({ json: group?.matches || [] });
     return route.fallback();
   });
 
@@ -629,24 +641,148 @@ test("un solo escaneo deja roles revisables en tres divisiones tras recargar", a
   await page.getByRole("button", { name: "Escanear rol de juego de Jornada 5" }).click();
   const image = await page.evaluate(() => document.createElement("canvas").toDataURL("image/png").split(",")[1]);
   await page.locator('input[type="file"]:not([capture])').setInputFiles({
-    name: "rol.png", mimeType: "image/png", buffer: Buffer.from(image, "base64"),
+    name: "imagen-ajena.png", mimeType: "image/png", buffer: Buffer.from(image, "base64"),
   });
   await page.getByRole("button", { name: "Escanear rol", exact: true }).click();
+  await expect(page.getByText("La imagen seleccionada no parece un rol de juegos.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Imagen no válida" })).toBeDisabled();
+  await expect(page.getByRole("heading", { name: /Revisar cruces/ })).toBeHidden();
+  await page.getByRole("heading", { name: "Vista previa", exact: true }).click();
+  await page.keyboard.press("Enter");
+  expect(rejectedRequests).toBe(1);
+  expect(scanRequests).toBe(0);
+  await page.getByRole("button", { name: "Cambiar imagen" }).click();
+  await page.locator('input[type="file"]:not([capture])').setInputFiles({
+    name: "rol.png", mimeType: "image/png", buffer: Buffer.from(image, "base64"),
+  });
+  const scanButton = page.getByRole("button", { name: "Escanear rol", exact: true });
+  await expect(scanButton).toBeEnabled();
+  await expect(scanButton).toHaveAttribute("aria-keyshortcuts", "Enter");
+  if (isMobile) {
+    await scanButton.click();
+  } else {
+    await page.getByRole("heading", { name: "Vista previa", exact: true }).click();
+    await page.keyboard.press("Enter");
+  }
+  const rolePreview = page.getByRole("button", { name: /Vista ampliable del rol de juegos/ });
+  await expect(rolePreview).toBeVisible();
+  await expect(page.getByLabel("Guardar fechas y horas detectadas")).toBeChecked();
+  await expect(page.getByLabel("Dejar pendiente", { exact: true }).first()).not.toBeChecked();
+  await expect(page.getByLabel("Dejar pendiente", { exact: true }).last()).toBeChecked();
+  if (!isMobile) {
+    const previewBounds = await rolePreview.boundingBox();
+    const localBounds = await page.getByLabel("Local", { exact: true }).first().boundingBox();
+    expect(previewBounds.x + previewBounds.width).toBeLessThan(localBounds.x);
+  }
   for (const { division } of destinations) await page.getByRole("checkbox", { name: `${division.name} · Jornada 5` }).check();
   expect(drafts.size).toBe(0);
   await applyAndSave();
   expect(drafts.size).toBe(3);
+  expect(source.matches[0].date).toMatch(/^2026-11-06[T ]17:00/);
+  expect(source.matches[1]).toMatchObject({ date: null, status: "Pendiente" });
+  await page.reload();
+  await expect(page.getByText("Por Asignar (1)", { exact: true })).toBeVisible();
+  await expect(page.getByText("Se dejará pendiente", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Revertir decisión del partido" }).click();
+  await expect(page.getByText("Se dejará pendiente", { exact: true })).toBeHidden();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Definir resolución del partido", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Definir resolución del partido", exact: true }).click();
+  await page.getByRole("button", { name: "Aplicar Decisión" }).click();
+  await expect(page.getByText("Se dejará pendiente", { exact: true })).toBeVisible();
 
   for (const group of destinations) {
     await openEditor(group);
     await page.getByRole("button", { name: "Revisar rol guardado de Jornada 5" }).click();
-    await expect(page.getByLabel("Local", { exact: true })).toHaveValue(String(group.teams[0].id));
+    await expect(page.getByLabel("Local", { exact: true }).first()).toHaveValue(String(group.teams[0].id));
     await expect(page.getByLabel("Guardar fechas y horas detectadas")).toBeChecked();
+    await expect(page.getByLabel("Dejar pendiente", { exact: true }).last()).toBeChecked();
     await applyAndSave();
-    expect(group.match.date).toMatch(/^2026-11-06[T ]17:00/);
+    expect(group.matches[0].date).toMatch(/^2026-11-06[T ]17:00/);
+    expect(group.matches[1]).toMatchObject({ date: null, status: "Pendiente" });
   }
   expect(drafts.size).toBe(0);
   expect(scanRequests).toBe(1);
+  expect(rejectedRequests).toBe(1);
+});
+
+test("protege la salida del escaneo de roles y cédulas durante una lectura activa", async ({ page, isMobile }) => {
+  let roleRequests = 0;
+  let cedulaRequests = 0;
+  let roleResponded = false;
+  let cedulaResponded = false;
+  let releaseRole;
+  let releaseCedula;
+  const roleGate = new Promise((resolve) => { releaseRole = resolve; });
+  const cedulaGate = new Promise((resolve) => { releaseCedula = resolve; });
+  await page.addInitScript(() => { window.Worker = undefined; });
+  await page.route("**/functions/v1/procesar-rol-juego", async (route) => {
+    roleRequests += 1;
+    await roleGate;
+    await route.fulfill({ json: { scan: { matches: [{ localTeamId: "17", visitorTeamId: "18", date: "2026-11-06", time: "17:00" }] } } });
+    roleResponded = true;
+  });
+  await page.route("**/functions/v1/procesar-cedula", async (route) => {
+    cedulaRequests += 1;
+    await cedulaGate;
+    await route.fulfill({ json: { scan: { localTeam: { name: "Halcones", score: 1 }, visitorTeam: { name: "Leones", score: 0 }, players: [] } } });
+    cedulaResponded = true;
+  });
+
+  const uploadImage = async () => {
+    const image = await page.evaluate(() => document.createElement("canvas").toDataURL("image/png").split(",")[1]);
+    await page.locator('input[type="file"]:not([capture])').setInputFiles({
+      name: "escaneo.png", mimeType: "image/png", buffer: Buffer.from(image, "base64"),
+    });
+  };
+  const confirmation = page.getByRole("dialog", { name: "¿Salir del escaneo?", exact: true });
+  const continueButton = confirmation.getByRole("button", { name: "Continuar escaneando" });
+  const exitButton = confirmation.getByRole("button", { name: "Salir del escaneo" });
+
+  try {
+    await page.goto(roundPath(457, "list"));
+    if (isMobile) await page.getByRole("button", { name: "Mostrar controles" }).click();
+    await page.getByRole("button", { name: "Reorganizar partidos futuros" }).click();
+    await page.getByRole("button", { name: "Escanear rol de juego de Jornada 2" }).click();
+    await uploadImage();
+    await page.getByRole("button", { name: "Escanear rol", exact: true }).click();
+    await expect.poll(() => roleRequests, { timeout: 20000 }).toBe(1);
+    await page.getByRole("button", { name: "Volver al fixture", exact: true }).click();
+    await expect(confirmation).toBeVisible();
+    await expect(continueButton).toBeFocused();
+    await continueButton.click();
+    await expect(confirmation).toBeHidden();
+    await expect(page.getByRole("heading", { name: "Vista previa", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Cerrar ventana", exact: true }).click();
+    await expect(confirmation).toBeVisible();
+    await exitButton.click();
+    await expect(page.getByRole("heading", { name: "Escanear rol de juegos", exact: true })).toBeHidden();
+    releaseRole();
+    await expect.poll(() => roleResponded).toBe(true);
+
+    await page.goto(roundPath(456, "list"));
+    await page.getByRole("button", { name: "Resultado", exact: true }).click();
+    await page.getByRole("button", { name: "Escanear cédula", exact: true }).click();
+    await uploadImage();
+    await page.getByRole("button", { name: "Escanear cedula", exact: true }).click();
+    await expect.poll(() => cedulaRequests, { timeout: 20000 }).toBe(1);
+    await page.getByRole("button", { name: "Cerrar ventana", exact: true }).click();
+    await expect(confirmation).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(confirmation).toBeHidden();
+    await page.getByRole("button", { name: "Volver", exact: true }).click();
+    await expect(confirmation).toBeVisible();
+    await exitButton.click();
+    await expect(page.getByRole("button", { name: "Escanear cédula", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Definir Resultado", exact: true })).toBeVisible();
+    releaseCedula();
+    await expect.poll(() => cedulaResponded).toBe(true);
+    expect(roleRequests).toBe(1);
+    expect(cedulaRequests).toBe(1);
+  } finally {
+    releaseRole();
+    releaseCedula();
+  }
 });
 
 test("Plantilla Reglas guarda el mínimo para inscribir junto con las reglas existentes", async ({ page }) => {

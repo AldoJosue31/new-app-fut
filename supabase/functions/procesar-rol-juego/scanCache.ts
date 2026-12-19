@@ -1,6 +1,6 @@
 import { type RawScheduleScan, selectScheduleForDivision } from "./matching.ts";
 
-const CACHE_VERSION = "rol-juego-raw-v1";
+const CACHE_VERSION = "rol-juego-raw-v2";
 const DEFAULT_TTL_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_ENTRIES = 12;
 const MAX_READINGS_PER_IMAGE = 3;

@@ -15,15 +15,21 @@ export const isUnlinkedPlayerDraft = (draft, player) => {
     && search !== normalizePlayerSearch(getRosterPlayerName(player));
 };
 
-export const getUnlinkedScanNames = (players = []) => {
-  const names = { local: [], visit: [] };
+export const getUnlinkedScanPlayers = (players = [], { includeGoals = true } = {}) => {
+  const bySide = { local: [], visit: [] };
   for (const player of players) {
-    if (player.matched || !Object.hasOwn(names, player.side)) continue;
+    if (player.matched || !Object.hasOwn(bySide, player.side)) continue;
     if (player.reviewStatus === "taken" || player.matchReason === "candidate-conflict") continue;
     const name = normalizeText(player.observedName) || normalizeText(player.name);
-    if (/\p{L}/u.test(name)) names[player.side].push(name);
+    if (/\p{L}/u.test(name)) {
+      bySide[player.side].push({
+        side: player.side,
+        name,
+        goals: includeGoals ? Math.max(0, Number.parseInt(player.goals, 10) || 0) : 0,
+      });
+    }
   }
-  return names;
+  return bySide;
 };
 
 const isEmptyRosterSlot = slot => (
@@ -56,20 +62,23 @@ export const addUnassignedGoalsToRoster = (roster, goals, prefix, drafts = {}) =
   return nextRoster;
 };
 
-export const placeScannedNameDrafts = (roster, names, side) => {
+export const placeScannedPlayerDrafts = (roster, players, side) => {
   const nextRoster = [...roster];
   const drafts = {};
-  let nameIndex = 0;
-  for (const slot of nextRoster) {
-    if (nameIndex === names.length) break;
+  let playerIndex = 0;
+  for (let index = 0; index < nextRoster.length && playerIndex < players.length; index++) {
+    const slot = nextRoster[index];
     if (!isEmptyRosterSlot(slot)) continue;
-    drafts[slot.idTemp] = names[nameIndex++];
+    const { name, goals } = players[playerIndex++];
+    nextRoster[index] = { ...slot, goals };
+    drafts[slot.idTemp] = name;
   }
 
-  for (; nameIndex < names.length; nameIndex++) {
-    const idTemp = `${side}-scan-name-${nameIndex}`;
-    nextRoster.push(makeEmptySubstitute(idTemp));
-    drafts[idTemp] = names[nameIndex];
+  for (; playerIndex < players.length; playerIndex++) {
+    const { name, goals } = players[playerIndex];
+    const idTemp = `${side}-scan-name-${playerIndex}`;
+    nextRoster.push({ ...makeEmptySubstitute(idTemp), goals });
+    drafts[idTemp] = name;
   }
   return { roster: nextRoster, drafts };
 };

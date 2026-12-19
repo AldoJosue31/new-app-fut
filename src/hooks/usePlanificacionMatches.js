@@ -14,6 +14,8 @@ import {
   canReusePlanningDraftMatch,
   getPlanningDraftStorageKey,
   getPlanningDraftRevision,
+  getScannedPendingPairs,
+  getScannedPendingResolution,
 } from "../utils/fixturePlanning.js";
 
 const getPlayoffJornadaBaseName = (name = "") =>
@@ -75,6 +77,8 @@ export const usePlanificacionMatches = (
   const isPlayoffJornada = isPlayoffJornadaName(currentJornadaName);
   const isConfirmed = jornadaStatus === 'Confirmada' || jornadaStatus === 'Finalizada';
   const planningDraftRevision = getPlanningDraftRevision(activeTournament?.config, jornadaData?.id);
+  const scannedPendingPairs = useMemo(() => getScannedPendingPairs(activeTournament?.config, jornadaData?.id, matchesDB || []),
+    [activeTournament?.config, jornadaData?.id, matchesDB]);
   
   const targetJornadaIndex = useMemo(() => {
       if (!jornadasList || jornadasList.length === 0) return 0;
@@ -373,6 +377,9 @@ export const usePlanificacionMatches = (
       if (!rawOrigin && m._source === 'db') {
           rawOrigin = currentJornadaName;
       }
+      const scannedResolution = !isConfirmed && !isRepositionJornada && m._source === 'db'
+          ? getScannedPendingResolution(m, jornadaData?.id, scannedPendingPairs)
+          : null;
 
       return {
         id: m.id,
@@ -393,11 +400,12 @@ export const usePlanificacionMatches = (
         playedInJornada: m.playedInJornada || "",
         isReferenceOnly: Boolean(m.isReferenceOnly),
         isRepositionScheduled: Boolean(m.isRepositionScheduled),
+        resolution: scannedResolution,
         isModified: Boolean(m.isModified) || false,
         isByeMatch: isByeMatch,
         isExternal: false 
       };
-  }, [teams, byeTeam, currentJornadaName, activeTournament]);
+  }, [teams, byeTeam, currentJornadaName, activeTournament, isConfirmed, isRepositionJornada, jornadaData?.id, scannedPendingPairs]);
 
   // --- CARGA DATOS LOCALES ---
   useLayoutEffect(() => {
@@ -548,9 +556,9 @@ export const usePlanificacionMatches = (
 
   useEffect(() => {
     if (isPlanningDataReady && storageKey && !isConfirmed) {
-        saveDraft();
+        saveDraft(undefined, { includeInitialVersion: scannedPendingPairs.length > 0 });
     }
-  }, [isPlanningDataReady, storageKey, isConfirmed, saveDraft]);
+  }, [isPlanningDataReady, storageKey, isConfirmed, saveDraft, scannedPendingPairs]);
 
   const sidebarMatches = useMemo(() => {
     const scheduledIds = new Set(scheduledMatches.map(m => String(m.id)));

@@ -26,6 +26,7 @@ export const getChangedFixtureRoundIndexes = (initialMatches = [], updatedMatche
     .map((match) => JSON.stringify([
       key(match.dbId), key(match.local?.id), key(match.visitante?.id),
       isScannedFixtureMatch(match), match.scanScheduleAction || "",
+      Boolean(match.scanPendingResolution),
       match.scanScheduleAccepted ? buildScannedMatchTimestamp(match) : null,
     ]))
     .sort().join("|");
@@ -62,6 +63,49 @@ export const withPlanningDraftRevisions = (config, jornadaIds, revision) => {
       ...Object.fromEntries(jornadaIds.map((id) => [key(id), revision])),
     },
   };
+};
+
+const planningPairKey = (match) => {
+  const local = key(match?.team1_id ?? match?.local?.id);
+  const visit = key(match?.team2_id ?? match?.visitante?.id);
+  return local && visit && local !== "BYE" && visit !== "BYE" ? JSON.stringify([local, visit]) : "";
+};
+
+export const getScannedPendingPairs = (config, jornadaId, matches = []) => {
+  const current = parseConfig(config);
+  const savedPairs = current.scannedPendingResolutions?.[key(jornadaId)];
+  if (Array.isArray(savedPairs)) return savedPairs;
+
+  // Los roles mixtos guardados antes de registrar las decisiones explícitas
+  // ya tenían los horarios aplicados y los demás cruces con estado Pendiente.
+  const legacyScanned = Boolean(current.scannedFixtureRounds?.[key(jornadaId)]) ||
+    Boolean(getPlanningDraftRevision(current, jornadaId) && matches.some((match) => (
+      key(match.jornada_id) === key(jornadaId) && match.date && match.status === "Programado"
+    )));
+  return legacyScanned ? matches.filter((match) => (
+    key(match.jornada_id) === key(jornadaId) && match.status === "Pendiente" && !match.date
+  )).map(planningPairKey).filter(Boolean) : [];
+};
+
+export const getScannedPendingResolution = (match, jornadaId, pendingPairs = []) => {
+  const pair = planningPairKey(match);
+  return pair && key(match.jornada_id) === key(jornadaId) && match.status === "Pendiente" && !match.date &&
+    pendingPairs.includes(pair) ? { type: "pendiente" } : null;
+};
+
+export const withScannedPendingResolutions = (config, rounds) => {
+  const current = parseConfig(config);
+  const resolutions = { ...current.scannedPendingResolutions };
+  for (const { jornadaId, matches, originalMatches = [] } of rounds) {
+    const savedPairs = getScannedPendingPairs(current, jornadaId, originalMatches);
+    const previous = new Set(originalMatches.length
+      ? originalMatches.filter((match) => getScannedPendingResolution(match, jornadaId, savedPairs)).map(planningPairKey)
+      : savedPairs);
+    resolutions[key(jornadaId)] = [...new Set(matches.filter((match) => (
+      !match.scanScheduleAccepted && (match.scanPendingResolution || (!isScannedFixtureMatch(match) && previous.has(planningPairKey(match))))
+    )).map(planningPairKey).filter(Boolean))];
+  }
+  return { ...current, scannedPendingResolutions: resolutions };
 };
 
 // Los atrasados pueden estar vinculados a una jornada de reposición, aunque

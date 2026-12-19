@@ -8,12 +8,13 @@ import {
   selectGeminiFallbackModel,
   selectGeminiAttemptTimeoutMs,
   selectGeminiModel,
+  selectGeminiThinkingLevel,
   secondsUntilNextPacificMidnight,
   shouldFallbackProviderError,
   shouldRetryProviderError,
   summarizeProviderFailures,
 } from "./scanErrors.ts";
-import { parseGeminiRoleScan } from "./scanResponse.ts";
+import { GeminiRoleResponseError, parseGeminiRoleScan } from "./scanResponse.ts";
 
 const assertEquals = (actual: unknown, expected: unknown, message: string) => {
   if (actual !== expected) {
@@ -38,8 +39,11 @@ Deno.test("reemplaza modelos retirados y conserva modelos vigentes", () => {
     "gemini-3.5-flash",
     "modelo vigente",
   );
-  assertEquals(DEFAULT_GEMINI_MODEL, "gemini-4-hydrogen", "modelo principal");
-  assertEquals(selectGeminiModel("models/gemini-4-hydrogen"), DEFAULT_GEMINI_MODEL, "ID de Hydrogen");
+  assertEquals(DEFAULT_GEMINI_MODEL, "gemini-helium", "modelo principal");
+  assertEquals(selectGeminiModel("models/gemini-helium"), DEFAULT_GEMINI_MODEL, "ID de Helium");
+  assertEquals(selectGeminiModel("models/gemini-4-hydrogen"), "gemini-4-hydrogen", "ID de Hydrogen");
+  assertEquals(selectGeminiThinkingLevel(DEFAULT_GEMINI_MODEL), "medium", "thinking de Helium");
+  assertEquals(selectGeminiThinkingLevel(DEFAULT_GEMINI_FALLBACK_MODEL), "low", "thinking de Hydrogen");
 });
 
 Deno.test("elige un modelo alterno vigente y distinto del principal", () => {
@@ -55,19 +59,19 @@ Deno.test("elige un modelo alterno vigente y distinto del principal", () => {
   );
   assertEquals(
     selectGeminiFallbackModel("", DEFAULT_GEMINI_FALLBACK_MODEL),
-    DEFAULT_GEMINI_MODEL,
-    "fallback inverso",
+    "gemini-3.8-flash",
+    "evita repetir Hydrogen si es el principal",
   );
-  assertEquals(DEFAULT_GEMINI_FALLBACK_MODEL, "gemini-3.8-flash", "modelo de respaldo");
+  assertEquals(DEFAULT_GEMINI_FALLBACK_MODEL, "gemini-4-hydrogen", "modelo de respaldo");
   assertEquals(
-    selectGeminiFallbackModel("models/gemini-4-hydrogen", DEFAULT_GEMINI_MODEL),
+    selectGeminiFallbackModel("models/gemini-helium", DEFAULT_GEMINI_MODEL),
     DEFAULT_GEMINI_FALLBACK_MODEL,
-    "el segundo intento no repite Hydrogen",
+    "el segundo intento no repite Helium",
   );
 });
 
-Deno.test("una respuesta inválida de Hydrogen permite intentar Flash", () => {
-  for (const output of [undefined, "{", "{}", "null", '{"entries":null}']) {
+Deno.test("una respuesta inválida de Helium permite intentar Hydrogen", () => {
+  for (const output of [undefined, "{", "{}", "null", '{"entries":[]}', '{"documentType":"game_schedule","entries":null}']) {
     let error;
     try {
       parseGeminiRoleScan(output);
@@ -78,7 +82,48 @@ Deno.test("una respuesta inválida de Hydrogen permite intentar Flash", () => {
     assertEquals(shouldFallbackProviderError(error), true, "activa el modelo secundario");
     assertEquals(shouldRetryProviderError(error), false, "evita repetir el modelo principal");
   }
-  assertEquals(parseGeminiRoleScan('{"entries":[]}').entries?.length, 0, "acepta una imagen sin cruces visibles");
+});
+
+const validEntry = {
+  divisionLabel: "Primera", roundLabel: "Jornada 5", scheduleLabel: " | SABADO | 17:00",
+  localTeam: "Tigres", visitorTeam: "Leones", byeTeam: "",
+};
+
+Deno.test("solo acepta una imagen de rol con al menos un cruce visible", () => {
+  const cases = [
+    [{ documentType: "other", entries: [] }, "SCAN_NOT_ROLE_DOCUMENT"],
+    [{ documentType: "other", entries: [validEntry] }, "SCAN_NOT_ROLE_DOCUMENT"],
+    [{ documentType: "unreadable", entries: [] }, "SCAN_UNREADABLE_DOCUMENT"],
+    [{ documentType: "game_schedule", entries: [] }, "SCAN_UNREADABLE_DOCUMENT"],
+    [{ documentType: "game_schedule", entries: [{ ...validEntry, localTeam: "", visitorTeam: "" }] }, "SCAN_UNREADABLE_DOCUMENT"],
+    [{ documentType: "game_schedule", entries: [{ ...validEntry, localTeam: "00", visitorTeam: "10" }] }, "SCAN_UNREADABLE_DOCUMENT"],
+  ] as const;
+  for (const [scan, expected] of cases) {
+    let error;
+    try { parseGeminiRoleScan(JSON.stringify(scan)); } catch (caught) { error = caught; }
+    const rejection = classifyProviderError(error);
+    assertEquals(rejection.responseCode, expected, "rechazo del documento");
+    assertEquals(rejection.responseStatus, 422, "estado de imagen rechazada");
+    assertEquals(rejection.retryable, false, "requiere cambiar imagen");
+    assertEquals(shouldFallbackProviderError(error), false, "no repite la lectura de una imagen rechazada");
+  }
+  const scan = parseGeminiRoleScan(JSON.stringify({
+    documentType: "game_schedule",
+    entries: [validEntry, { ...validEntry, scheduleLabel: "PENDIENTE", localTeam: "Pumas", visitorTeam: "America" }],
+  }));
+  assertEquals(scan.entries?.length, 2, "conserva partidos programados y pendientes");
+});
+
+Deno.test("rechaza un rol sin cruces de la división y prioriza el error de documento tras un intento fallido", () => {
+  const rejection = classifyProviderError(new GeminiRoleResponseError("no-matching-fixtures"));
+  assertEquals(rejection.responseCode, "SCAN_ROLE_MISMATCH", "cruces incompatibles");
+  const summary = summarizeProviderFailures(
+    { model: DEFAULT_GEMINI_MODEL, classification: classifyProviderError(new GeminiRoleResponseError()) },
+    { model: DEFAULT_GEMINI_FALLBACK_MODEL, classification: rejection },
+  );
+  assertEquals(summary.responseCode, "SCAN_ROLE_MISMATCH", "prevalece el rechazo definitivo");
+  assertEquals(summary.responseStatus, 422, "estado");
+  assertEquals(summary.retryable, false, "no se reintenta la misma imagen");
 });
 
 Deno.test("no reintenta modelo retirado, configuracion, auth, cuota ni timeout", () => {

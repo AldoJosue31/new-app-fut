@@ -17,7 +17,18 @@ export const getScannedPlayerScoreTotals = (players = []) => players.reduce(
   { local: 0, visit: 0 },
 );
 
-export const getCedulaScoreDiscrepancies = (scores = {}, players = []) => {
+export const getCedulaWalkoverWinnerSide = (absentSide, scores) => {
+  if (absentSide === "both") return "both";
+  if (absentSide === "local") return "visit";
+  if (absentSide === "visit") return "local";
+  // Con un W.O. explícito, el marcador reglamentario también identifica al ganador.
+  if (scores.local === 3 && scores.visit === 0) return "local";
+  if (scores.local === 0 && scores.visit === 3) return "visit";
+  return null;
+};
+
+export const getCedulaScoreDiscrepancies = (scores = {}, players = [], walkover = {}) => {
+  if (walkover.detected) return [];
   const teamScores = {
     local: toGoalCount(scores.local),
     visit: toGoalCount(scores.visit),
@@ -49,13 +60,32 @@ export const getCedulaScoreDiscrepancies = (scores = {}, players = []) => {
   ));
 };
 
-export const resolveCedulaScores = (scores = {}, players = [], resolutions = {}) => {
+export const resolveCedulaScores = (scores = {}, players = [], resolutions = {}, walkover = {}) => {
+  if (walkover.detected) {
+    return {
+      local: walkover.winnerSide === "local" ? 3 : 0,
+      visit: walkover.winnerSide === "visit" ? 3 : 0,
+    };
+  }
   const playerScores = getScannedPlayerScoreTotals(players.filter(player => (
     !Object.hasOwn(player || {}, "matched") || Boolean(player?.matched)
   )));
   return {
     local: resolutions.local === "players" ? playerScores.local : toGoalCount(scores.local),
     visit: resolutions.visit === "players" ? playerScores.visit : toGoalCount(scores.visit),
+  };
+};
+
+export const getCedulaShootoutResult = (scores, penalties, isExtraPointEnabled, walkover = {}) => {
+  if (walkover.detected || !isExtraPointEnabled || scores.local !== scores.visit) return null;
+  const local = toGoalCount(penalties?.local);
+  const visit = toGoalCount(penalties?.visit);
+  if (!local && !visit) return null;
+
+  return {
+    local,
+    visit,
+    winnerSide: local === visit ? null : local > visit ? "local" : "visit",
   };
 };
 

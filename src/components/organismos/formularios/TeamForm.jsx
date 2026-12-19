@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import styled from "styled-components";
 import QRCode from "react-qr-code";
 import {
@@ -22,6 +22,7 @@ import { PhotoUploader } from "../../moleculas/PhotoUploader";
 import { InputText2 } from "./InputText2";
 import { Btnsave } from "../../moleculas/Btnsave";
 import { v } from "../../../styles/variables";
+import { Modal } from "../Modal";
 import {
   createDelegateInvitation,
   getActiveDelegateInvitation,
@@ -77,14 +78,19 @@ export function TeamForm({
   const hasLoadedInvitationRef = useRef(false);
   const delegateReturnTimerRef = useRef(null);
   const delegateNoticeTimerRef = useRef(null);
+  const unlinkButtonRef = useRef(null);
+  const unlinkDialogRef = useRef(null);
+  const unlinkChoiceName = useId();
   const [activePanel, setActivePanel] = useState(TEAM_FORM_PANEL);
   const [inviteName, setInviteName] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [activeInvitation, setActiveInvitation] = useState(null);
   const [loadingInvitation, setLoadingInvitation] = useState(false);
   const [inviteActionLoading, setInviteActionLoading] = useState(false);
-  const [unlinkLoading, setUnlinkLoading] = useState(false);
+  const [unlinkStage, setUnlinkStage] = useState("");
+  const [unlinkError, setUnlinkError] = useState("");
   const [showUnlinkConfirm, setShowUnlinkConfirm] = useState(false);
+  const [unlinkDeleteAccount, setUnlinkDeleteAccount] = useState(null);
   const [delegateProfileForm, setDelegateProfileForm] = useState(
     EMPTY_DELEGATE_PROFILE_FORM,
   );
@@ -100,6 +106,7 @@ export function TeamForm({
   });
 
   const isLinkedDelegate = Boolean(linkedDelegateAssignment?.delegate_profile_id);
+  const unlinkLoading = Boolean(unlinkStage);
   const delegateDisplayName = (form.delegate_name || "").trim();
   const delegateInputDisplay = isLinkedDelegate
     ? delegateDisplayName || "Delegado vinculado"
@@ -149,6 +156,56 @@ export function TeamForm({
     },
     [],
   );
+
+  useEffect(() => {
+    if (!showUnlinkConfirm || !isLinkedDelegate) return undefined;
+
+    const dialog = unlinkDialogRef.current;
+    if (!dialog) return undefined;
+    const trigger = unlinkButtonRef.current;
+    const formElement = containerRef.current;
+    dialog.focus();
+
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!dialog.querySelector('[aria-busy="true"]')) {
+          setShowUnlinkConfirm(false);
+        }
+      }
+
+      if (event.key !== "Tab") return;
+
+      const firstChoice = dialog.querySelector("input:checked") || dialog.querySelector("input");
+      const lastAction = [...dialog.querySelectorAll("button:not(:disabled)")].at(-1);
+      if (!lastAction) {
+        event.preventDefault();
+        return;
+      }
+
+      if (event.shiftKey && (event.target === dialog || event.target.type === "radio")) {
+        event.preventDefault();
+        lastAction.focus();
+      } else if (!event.shiftKey && event.target === lastAction) {
+        event.preventDefault();
+        firstChoice?.focus();
+      }
+    };
+
+    dialog.addEventListener("keydown", handleKeyDown);
+    return () => {
+      dialog.removeEventListener("keydown", handleKeyDown);
+      const focusTarget = trigger?.isConnected
+        ? trigger
+        : formElement?.querySelector('input[name="delegate_name"]');
+      focusTarget?.focus();
+    };
+  }, [showUnlinkConfirm, isLinkedDelegate]);
+
+  useEffect(() => {
+    if (unlinkLoading) unlinkDialogRef.current?.focus();
+  }, [unlinkLoading]);
 
   useEffect(() => {
     if (
@@ -563,52 +620,74 @@ export function TeamForm({
     }
   };
 
-  const toggleUnlinkConfirm = (event) => {
-    event.preventDefault();
-    setShowUnlinkConfirm((current) => !current);
+  const openUnlinkConfirm = () => {
+    setUnlinkDeleteAccount(null);
+    setUnlinkError("");
+    setShowUnlinkConfirm(true);
   };
 
-  const handleUnlinkDelegate = async (event) => {
-    event.preventDefault();
+  const handleUnlinkDelegate = async () => {
+    if (unlinkDeleteAccount === null || unlinkLoading) return;
 
     if (!teamId) {
       showToast?.("No se encontro el equipo para desvincular al delegado.", "error");
       return;
     }
 
-    setUnlinkLoading(true);
+    setUnlinkError("");
+    setUnlinkStage(unlinkDeleteAccount ? "preparing" : "unlinking");
+    let teamUnlinked = false;
 
     try {
-      const response = await unlinkTeamDelegateService({
+      const unlinkOptions = {
         teamId,
-        deleteAccount: true,
-      });
-
-      onDelegateLinkStateChanged?.({
-        teamId,
-        delegateName: form.delegate_name || "",
-        contactPhone: form.contact_phone || "",
-        delegateAssignment: null,
-      });
-
-      setShowUnlinkConfirm(false);
-      setActiveInvitation(null);
-
-      if (response?.warning) {
-        showToast?.(
-          `${response.message} Detalle: ${response.warning}`,
-          "success"
-        );
-      } else {
-        showToast?.(response.message || "Delegado desvinculado.", "success");
+        deleteAccount: unlinkDeleteAccount,
+        delegateProfileId: linkedDelegateAssignment?.delegate_profile_id,
+      };
+      if (unlinkDeleteAccount) {
+        const prepared = await unlinkTeamDelegateService({
+          ...unlinkOptions,
+          prepareOnly: true,
+        });
+        if (prepared?.success !== true) {
+          throw new Error("No se pudieron proteger las imágenes del delegado.");
+        }
+        setUnlinkStage("deleting");
       }
-    } catch (error) {
+      const response = await unlinkTeamDelegateService(unlinkOptions);
+      teamUnlinked = response?.success === true;
+
+      if (!teamUnlinked || (unlinkDeleteAccount && response.accountDeleted !== true)) {
+        throw new Error(
+          response?.warning ||
+            response?.message ||
+            (unlinkDeleteAccount
+              ? "No se pudo confirmar la eliminación de la cuenta del delegado."
+              : "No se pudo confirmar la desvinculación del delegado."),
+        );
+      }
+
       showToast?.(
-        error.message || "No se pudo desvincular la cuenta del delegado.",
-        "error"
+        response.message || "Delegado desvinculado.",
+        "success",
       );
+    } catch (error) {
+      teamUnlinked ||= error.teamUnlinked === true;
+      const message = error.message || "No se pudo desvincular la cuenta del delegado.";
+      if (teamUnlinked) showToast?.(message, "error");
+      else setUnlinkError(message);
     } finally {
-      setUnlinkLoading(false);
+      if (teamUnlinked) {
+        onDelegateLinkStateChanged?.({
+          teamId,
+          delegateName: form.delegate_name || "",
+          contactPhone: form.contact_phone || "",
+          delegateAssignment: null,
+        });
+        setShowUnlinkConfirm(false);
+        setActiveInvitation(null);
+      }
+      setUnlinkStage("");
     }
   };
 
@@ -1000,10 +1079,13 @@ export function TeamForm({
             {canManageDelegateLink && <BiChevronRight className="edit-chevron" />}
           </LinkedDelegateButton>
           {canManageDelegateLink && (
-            <button aria-label="Desvincular"
+            <button
+              ref={unlinkButtonRef}
+              aria-label="Desvincular"
+              aria-haspopup="dialog"
               className="unlink-btn"
               type="button"
-              onClick={toggleUnlinkConfirm}
+              onClick={openUnlinkConfirm}
               title="Desvincular"
             >
               <BiUnlink />
@@ -1048,29 +1130,6 @@ export function TeamForm({
         </HelperText>
       )}
 
-      {isLinkedDelegate && showUnlinkConfirm && (
-        <DangerZone>
-          <strong>Desvincular delegado</strong>
-          <p>
-            Se quitara la vinculacion de este equipo y se intentara eliminar la cuenta del
-            delegado. Si esa cuenta esta ligada a otros equipos o no puede borrarse, el
-            sistema la dejara protegida con un bloqueo.
-          </p>
-          <DangerActions>
-            <SecondaryButton type="button" onClick={toggleUnlinkConfirm}>
-              Cancelar
-            </SecondaryButton>
-            <DangerButton
-              type="button"
-              onClick={handleUnlinkDelegate}
-              disabled={unlinkLoading}
-            >
-              <BiUnlink />
-              <span>{unlinkLoading ? "Procesando..." : "Confirmar desvinculacion"}</span>
-            </DangerButton>
-          </DangerActions>
-        </DangerZone>
-      )}
     </div>
   );
 
@@ -1208,6 +1267,78 @@ export function TeamForm({
           </div>
         </>
       )}
+      <Modal
+        isOpen={isLinkedDelegate && showUnlinkConfirm}
+        dialogRef={unlinkDialogRef}
+        title="Desvincular delegado"
+        width="500px"
+        showCloseButton={false}
+        closeOnOverlayClick={false}
+      >
+        <UnlinkDialogContent>
+          <p>
+            <strong>{delegateDisplayName || "El delegado"}</strong> perderá el
+            acceso a <strong>{teamToEdit?.name || "este equipo"}</strong>.
+          </p>
+          <fieldset aria-busy={unlinkLoading} disabled={unlinkLoading}>
+            <legend>¿Qué quieres hacer con su cuenta?</legend>
+            <label>
+              <input
+                type="radio"
+                name={unlinkChoiceName}
+                checked={unlinkDeleteAccount === false}
+                onChange={() => setUnlinkDeleteAccount(false)}
+              />
+              <span>
+                <strong>Conservar la cuenta</strong>
+                <small>Podrá seguir iniciando sesión aunque se quede sin equipo.</small>
+              </span>
+            </label>
+            <label>
+              <input
+                type="radio"
+                name={unlinkChoiceName}
+                checked={unlinkDeleteAccount === true}
+                onChange={() => setUnlinkDeleteAccount(true)}
+              />
+              <span>
+                <strong>Eliminar la cuenta definitivamente</strong>
+                <small>
+                  Se conservarán el escudo y las fotos vigentes del equipo. Se
+                  borrarán sus solicitudes de cambio y las imágenes sin uso.
+                </small>
+              </span>
+            </label>
+          </fieldset>
+          {unlinkError && <p className="unlink-error" role="alert">{unlinkError}</p>}
+          {unlinkLoading && (
+            <p role="status">
+              {unlinkStage === "preparing"
+                ? "Protegiendo las imágenes vigentes…"
+                : unlinkStage === "deleting"
+                  ? "Eliminando la cuenta…"
+                  : "Desvinculando al delegado…"}
+            </p>
+          )}
+          <ConfirmationActions>
+            <ActionButton
+              type="button"
+              onClick={() => setShowUnlinkConfirm(false)}
+              disabled={unlinkLoading}
+            >
+              Cancelar
+            </ActionButton>
+            <ActionButton
+              type="button"
+              $tone={unlinkDeleteAccount ? "danger" : "primary"}
+              onClick={handleUnlinkDelegate}
+              disabled={unlinkDeleteAccount === null || unlinkLoading}
+            >
+              {unlinkDeleteAccount ? "Desvincular y eliminar" : "Desvincular"}
+            </ActionButton>
+          </ConfirmationActions>
+        </UnlinkDialogContent>
+      </Modal>
     </FormContainer>
   );
 }
@@ -1533,33 +1664,66 @@ const DelegateSavedNotice = styled.div`
   }
 `;
 
-const DangerZone = styled.div`
+const UnlinkDialogContent = styled.div`
   display: grid;
-  gap: 10px;
-  margin-top: 12px;
-  padding: 14px;
-  border: 1px solid rgba(231, 76, 60, 0.28);
-  border-radius: 14px;
-  background: rgba(231, 76, 60, 0.08);
+  gap: 18px;
+  color: ${({ theme }) => theme.text};
 
-  strong {
-    color: ${({ theme }) => theme.text};
-    font-size: 0.92rem;
-  }
-
-  p {
+  p, fieldset {
     margin: 0;
-    color: ${({ theme }) => theme.text};
-    font-size: 0.82rem;
-    line-height: 1.45;
-    opacity: 0.84;
   }
-`;
 
-const DangerActions = styled.div`
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
+  p, small { line-height: 1.45; overflow-wrap: anywhere; }
+
+  fieldset {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  legend {
+    margin-bottom: 10px;
+    padding: 0;
+    font-weight: 700;
+  }
+
+  label {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 12px;
+    border: 1px solid ${({ theme }) => theme.bg4};
+    border-radius: 12px;
+    cursor: pointer;
+
+    &:has(input:checked) {
+      border-color: ${v.colorPrincipal};
+      background: ${({ theme }) => theme.bg4};
+    }
+  }
+
+  input {
+    flex-shrink: 0;
+    width: 17px;
+    height: 17px;
+    margin: 2px 0 0;
+    accent-color: ${v.colorPrincipal};
+  }
+
+  span {
+    display: grid;
+    gap: 4px;
+    font-size: 0.9rem;
+  }
+
+  small { opacity: 0.82; }
+  .unlink-error { color: ${v.rojo}; }
+
+  @media (max-width: 480px) {
+    button { flex: 1 1 100%; }
+  }
 `;
 
 const BaseActionButton = styled.button`
@@ -1598,17 +1762,6 @@ const BaseActionButton = styled.button`
       transform: none;
     }
   }
-`;
-
-const SecondaryButton = styled(BaseActionButton)`
-  background: ${({ theme }) => theme.bg4};
-  border-color: ${({ theme }) => theme.bg4};
-  color: ${({ theme }) => theme.text};
-`;
-
-const DangerButton = styled(BaseActionButton)`
-  background: ${v.rojo};
-  color: #ffffff;
 `;
 
 const PanelShell = styled.div`
@@ -1829,21 +1982,17 @@ const ConfirmationActions = styled.div`
   flex-wrap: wrap;
 `;
 
+const actionButtonColors = {
+  danger: v.rojo,
+  primary: v.colorPrincipal,
+  success: v.verde,
+};
+
 const ActionButton = styled(BaseActionButton)`
-  background: ${({ $tone, theme }) =>
-    $tone === "success"
-      ? v.verde
-      : $tone === "primary"
-        ? v.colorPrincipal
-        : theme.bg4};
-  border-color: ${({ $tone, theme }) =>
-    $tone === "success"
-      ? v.verde
-      : $tone === "primary"
-        ? v.colorPrincipal
-        : theme.bg4};
+  background: ${({ $tone, theme }) => actionButtonColors[$tone] || theme.bg4};
+  border-color: ${({ $tone, theme }) => actionButtonColors[$tone] || theme.bg4};
   color: ${({ $tone, theme }) =>
-    $tone === "primary" || $tone === "success" ? "#ffffff" : theme.text};
+    actionButtonColors[$tone] ? "#ffffff" : theme.text};
 
   &:disabled {
     opacity: ${({ $tone }) => ($tone === "success" ? 1 : 0.65)};

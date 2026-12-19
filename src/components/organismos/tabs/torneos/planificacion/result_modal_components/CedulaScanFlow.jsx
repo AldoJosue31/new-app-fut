@@ -1,7 +1,7 @@
 import { ScanShell, ScanBody, PanelHeading } from "../../TournamentScanLayout";
 import { ModalFooter } from "../../TournamentModal";
-import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
-import styled, { keyframes } from "styled-components";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import styled from "styled-components";
 import {
   RiArrowDownSLine,
   RiArrowLeftLine,
@@ -28,9 +28,11 @@ import {
   resolveScannedTeamSides,
 } from "../../../../../../utils/cedulaScanMatching";
 import { normalizeScannedTime } from "../../../../../../utils/scannedScheduleUtils";
-import { getUnlinkedScanNames } from "../../../../../../utils/resultRosterDrafts.js";
+import { getUnlinkedScanPlayers } from "../../../../../../utils/resultRosterDrafts.js";
 import {
   getCedulaScoreDiscrepancies,
+  getCedulaShootoutResult,
+  getCedulaWalkoverWinnerSide,
   resolveCedulaScores,
 } from "../../../../../../utils/cedulaScoreResolution";
 import {
@@ -49,8 +51,14 @@ import {
 } from "../../../../../../utils/scanImageUtils";
 import { useCedulaImageInput } from "../../../../../../hooks/useCedulaImageInput.js";
 import { useCedulaPreviewZoom } from "../../../../../../hooks/useCedulaPreviewZoom.js";
+import { useScanEnterShortcut } from "../../../../../../hooks/useScanEnterShortcut.js";
 import { CedulaImagePicker } from "./CedulaImagePicker";
-import { Action, PrimaryAction, SecondaryAction, PreviewFrame, cedulaPreviewZoomStyles } from "./CedulaFlowPrimitives";
+import {
+  Action, PrimaryAction, SecondaryAction, PreviewFrame,
+  ScanMatchContext, ScanErrorNotice, ScanShortcut, ScanProgressButton,
+  ReviewWorkspace, ReviewMediaPanel, ReviewMediaHeader, ReviewPreviewFrame,
+  ReviewSidebar, ReviewScrollArea, PreviewFallback, ScanningOverlay,
+} from "./CedulaFlowPrimitives";
 
 const MAX_PLAYER_DETAIL_SIDE = 2400;
 const MAX_PLAYER_DETAIL_BYTES = 2.5 * 1024 * 1024;
@@ -295,9 +303,11 @@ export function CedulaScanFlow({
   referees,
   localPlayers,
   visitPlayers,
+  isExtraPointEnabled,
   currentDate,
   currentTime,
   onBack,
+  onScanningChange,
   onApply,
   showToast,
 }) {
@@ -359,6 +369,7 @@ export function CedulaScanFlow({
     scanWaitRef.current?.abort();
     scanInFlightRef.current = false;
     setScanning(false);
+    onScanningChange?.(false);
     setRawScan(null);
     setScanError(null);
     setHasCachedScan(false);
@@ -372,10 +383,11 @@ export function CedulaScanFlow({
     return () => {
       scanGenerationRef.current += 1;
       scanWaitRef.current?.abort();
+      onScanningChange?.(false);
       if (progressTimerRef.current) window.clearInterval(progressTimerRef.current);
       progressTimerRef.current = null;
     };
-  }, [scanScope]);
+  }, [scanScope, onScanningChange]);
 
   const scanContext = useMemo(() => ({
     teams: [
@@ -581,16 +593,11 @@ export function CedulaScanFlow({
         team: true,
       })?.option?.side || null;
     }
+    if (scannedWalkover.absentTeam === "both") absentSide = "both";
     const walkover = {
       detected: Boolean(scannedWalkover.detected),
-      absentSide: scannedWalkover.absentTeam === "both" ? "both" : absentSide,
-      winnerSide: scannedWalkover.absentTeam === "both"
-        ? "both"
-        : absentSide === "local"
-          ? "visit"
-          : absentSide === "visit"
-            ? "local"
-            : null,
+      absentSide,
+      winnerSide: scannedWalkover.detected ? getCedulaWalkoverWinnerSide(absentSide, scores) : null,
       absentTeamName: scannedWalkover.absentTeamName || "",
       evidence: scannedWalkover.evidence || "",
     };
@@ -629,6 +636,7 @@ export function CedulaScanFlow({
     setScoreResolutions({});
     setHasAcceptedTeamMismatch(false);
     setScanning(true);
+    onScanningChange?.(true);
     setScanError(null);
     setScanElapsedSeconds(0);
     setScanProgress(6);
@@ -686,46 +694,16 @@ export function CedulaScanFlow({
         if (progressTimerRef.current) window.clearInterval(progressTimerRef.current);
         progressTimerRef.current = null;
         setScanning(false);
+        onScanningChange?.(false);
       }
     }
   };
 
-  const startScanFromKeyboard = useEffectEvent(() => {
-    void scanImage();
+  useScanEnterShortcut({
+    enabled: Boolean(file && !rawScan),
+    canScan: () => !scanInFlightRef.current && (hasCachedScan || Date.now() >= cooldownUntilRef.current),
+    onScan: scanImage,
   });
-
-  useEffect(() => {
-    if (!file || rawScan) return undefined;
-
-    const handleEnterToScan = (event) => {
-      if (
-        event.key !== "Enter"
-        || event.repeat
-        || event.isComposing
-        || event.altKey
-        || event.ctrlKey
-        || event.metaKey
-        || event.shiftKey
-        || event.defaultPrevented
-        || scanInFlightRef.current
-        || (!hasCachedScan && Date.now() < cooldownUntilRef.current)
-      ) return;
-
-      const target = event.target;
-      const interactiveTarget = target instanceof HTMLElement
-        && (
-          target.isContentEditable
-          || ["BUTTON", "INPUT", "SELECT", "TEXTAREA", "A"].includes(target.tagName)
-        );
-      if (interactiveTarget) return;
-
-      event.preventDefault();
-      startScanFromKeyboard();
-    };
-
-    window.addEventListener("keydown", handleEnterToScan);
-    return () => window.removeEventListener("keydown", handleEnterToScan);
-  }, [file, rawScan, hasCachedScan]);
 
   const scanLocalName = match?.local?.name || "Local";
   const scanVisitorName = match?.visitante?.name || "Visitante";
@@ -850,11 +828,20 @@ export function CedulaScanFlow({
     );
   }
 
+  const isWalkover = interpretation.walkover.detected;
   const pendingCount = interpretation.players.filter(player => player.reviewStatus === "pending").length;
-  const unlinkedNames = interpretation.walkover.detected
-    ? { local: [], visit: [] }
-    : getUnlinkedScanNames(interpretation.players);
-  const hasCopyableNames = unlinkedNames.local.length > 0 || unlinkedNames.visit.length > 0;
+  const copyablePlayers = getUnlinkedScanPlayers(interpretation.players, { includeGoals: !isWalkover });
+  const copyPlayersLabel = isWalkover ? "Copiar nombres" : "Copiar nombres y goles";
+  const hasCopyablePlayers = copyablePlayers.local.length > 0 || copyablePlayers.visit.length > 0;
+  const playersToCopy = {
+    local: copyUnlinkedByTeam.local ? copyablePlayers.local : [],
+    visit: copyUnlinkedByTeam.visit ? copyablePlayers.visit : [],
+  };
+  const playersForScore = [
+    ...interpretation.players.filter(player => player.matched),
+    ...playersToCopy.local,
+    ...playersToCopy.visit,
+  ];
   const focusPendingPlayer = () => {
     const row = reviewPanelRef.current?.querySelector("li.pending");
     row?.scrollIntoView({ block: "center" });
@@ -865,7 +852,7 @@ export function CedulaScanFlow({
     setScoreResolutions({});
   };
   const teamsWithoutMatchedPlayers = interpretation.teams.filter(team => (
-    Number(interpretation.scores[team.side]) > 0
+    !isWalkover && Number(interpretation.scores[team.side]) > 0
     && !interpretation.players.some(player => player.side === team.side && (player.matched || player.reviewStatus === "pending"))
   ));
   const automaticallyUnassignedSides = new Set(
@@ -880,27 +867,30 @@ export function CedulaScanFlow({
       .filter(([, count]) => count === 0)
       .map(([side]) => side),
   );
-  const unlinkedPlayers = interpretation.players.filter(
+  const unlinkedCount = interpretation.players.filter(
     player => !player.matched
       && player.reviewStatus !== "pending"
       && !automaticallyUnassignedSides.has(player.side)
       && !sidesWithoutRegisteredPlayers.has(player.side),
   ).length;
   const uncertainGoalRows = interpretation.players.filter(player => (
-    player.goalsLegible === false || player.goalsConfidence === "low"
+    !isWalkover && (player.goalsLegible === false || player.goalsConfidence === "low")
   ));
   const scoreDiscrepancies = getCedulaScoreDiscrepancies(
     interpretation.scores,
-    interpretation.players,
+    playersForScore,
+    interpretation.walkover,
   );
   const hasUnresolvedScores = scoreDiscrepancies.some(
     discrepancy => !scoreResolutions[discrepancy.side],
   );
   const resolvedScores = resolveCedulaScores(
     interpretation.scores,
-    interpretation.players,
+    playersForScore,
     scoreResolutions,
+    interpretation.walkover,
   );
+  const shootout = getCedulaShootoutResult(resolvedScores, interpretation.penalties, isExtraPointEnabled, interpretation.walkover);
   const teamNameMismatches = getScannedTeamNameMismatches(
     rawScan.localTeam?.name,
     rawScan.visitorTeam?.name,
@@ -966,22 +956,24 @@ export function CedulaScanFlow({
     const score = Number(team?.score) || 0;
     return `${team?.name || fallbackName} · ${score} ${score === 1 ? "gol" : "goles"}`;
   };
-  const interpretedResolution = interpretation.walkover.detected
-    ? interpretation.walkover.winnerSide === "both"
+  const winnerSide = isWalkover ? interpretation.walkover.winnerSide : shootout?.winnerSide;
+  const winningTeam = interpretation.teams.find(team => team.side === winnerSide);
+  const interpretedResolution = isWalkover
+    ? winnerSide === "both"
       ? "Doble W.O. · ambos pierden"
-      : interpretation.walkover.winnerSide
-        ? `Victoria por default · ${interpretation.walkover.winnerSide === "local" ? match?.local?.name : match?.visitante?.name}`
+      : winningTeam
+        ? `Victoria por default · ${winningTeam.name}`
         : "W.O. detectado · falta elegir ganador"
-    : "Resultado regular";
+    : shootout
+      ? `Tanda de penales / shootouts · ${shootout.local}–${shootout.visit} · ${winningTeam ? `Ganó ${winningTeam.name}` : "Falta definir ganador"}`
+      : "Resultado regular";
   const scannedResolution = rawScan.walkover?.detected
     ? `W.O. · ${rawScan.walkover.evidence || "Inasistencia detectada"}`
-    : "Resultado regular";
+    : shootout
+      ? `Penales / shootouts ${shootout.local}–${shootout.visit} (Local - Visitante)`
+      : "Resultado regular";
   const applyScan = async () => {
     if (applying || pendingCount || hasUnresolvedScores) return;
-    const namesToCopy = {
-      local: copyUnlinkedByTeam.local ? unlinkedNames.local : [],
-      visit: copyUnlinkedByTeam.visit ? unlinkedNames.visit : [],
-    };
     setApplying(true);
     try {
       await onApply({
@@ -992,7 +984,7 @@ export function CedulaScanFlow({
         time: normalizedScannedTime,
         applyDate: canApplyScannedDate && applyScannedDate,
         applyTime: canApplyScannedTime && applyScannedTime,
-        unlinkedNames: namesToCopy.local.length || namesToCopy.visit.length ? namesToCopy : null,
+        unlinkedPlayers: playersToCopy,
         photoFile: savePhoto && !usingSavedPhoto ? file : null,
       });
     } catch (error) {
@@ -1197,16 +1189,22 @@ export function CedulaScanFlow({
                 <TeamScoreColumn
                   sideLabel="Local"
                   teamName={match?.local?.name || "Local"}
-                  score={interpretation.scores.local}
+                  score={resolvedScores.local}
                   scannedValue={formatTeamScore(scannedLocalTeam, "Sin detectar")}
                 />
                 <TeamScoreColumn
                   sideLabel="Visitante"
                   teamName={match?.visitante?.name || "Visitante"}
-                  score={interpretation.scores.visit}
+                  score={resolvedScores.visit}
                   scannedValue={formatTeamScore(scannedVisitTeam, "Sin detectar")}
                 />
               </MatchDataColumns>
+              <DataRow
+                label="Resolución"
+                value={interpretedResolution}
+                scannedValue={scannedResolution}
+                warning={(isWalkover || Boolean(shootout)) && !winnerSide}
+              />
               <ScheduleDataColumns role="group" aria-label="Programacion y arbitro interpretados del partido">
                 <MatchDataColumn
                   label="Fecha"
@@ -1259,12 +1257,6 @@ export function CedulaScanFlow({
                   )}
                 </ScheduleOptions>
               )}
-              <DataRow
-                label="Resolucion"
-                value={interpretedResolution}
-                scannedValue={scannedResolution}
-                warning={interpretation.walkover.detected && !interpretation.walkover.winnerSide}
-              />
             </ReviewDataPanel>
 
             {!pendingCount && scoreDiscrepancies.length > 0 && (
@@ -1337,8 +1329,8 @@ export function CedulaScanFlow({
                   <strong id="review-players-title">Jugadores interpretados</strong>
                   <span>{pendingCount
                     ? "Compara los nombres antes de asignar las estadísticas."
-                    : hasCopyableNames
-                      ? "Marca los equipos cuyos nombres pendientes quieres copiar al aplicar el escaneo."
+                    : hasCopyablePlayers
+                      ? `Elige los equipos para copiar los nombres pendientes${isWalkover ? "." : " y sus goles."}`
                       : "El nombre del plantel aparece arriba y la lectura de la cédula debajo."}</span>
                 </div>
               </ReviewSectionHeader>
@@ -1354,18 +1346,18 @@ export function CedulaScanFlow({
                         ? "Sin plantel"
                         : `${group.players.length} ${group.players.length === 1 ? "leído" : "leídos"}`}</span>
                     </PlayerGroupHeading>
-                    {unlinkedNames[group.side].length > 0 && (
+                    {copyablePlayers[group.side].length > 0 && (
                       <TeamCopyOption>
                         <span className="copy-option-text">
-                          <strong>Copiar a los campos</strong>
+                          <strong>{copyPlayersLabel}</strong>
                           <span id={`copy-cedula-count-${group.side}`} aria-live="polite">
-                            {unlinkedNames[group.side].length === 1
+                            {copyablePlayers[group.side].length === 1
                               ? "1 nombre sin vincular"
-                              : `${unlinkedNames[group.side].length} nombres sin vincular`}
+                              : `${copyablePlayers[group.side].length} nombres sin vincular`}
                           </span>
                         </span>
                         <input type="checkbox" checked={Boolean(copyUnlinkedByTeam[group.side])}
-                          disabled={applying} aria-label={`Copiar nombres a los campos de ${group.name}`}
+                          disabled={applying} aria-label={`${copyPlayersLabel} a los campos de ${group.name}`}
                           aria-describedby={`copy-cedula-count-${group.side}`}
                           onChange={event => {
                             const { checked } = event.target;
@@ -1376,7 +1368,7 @@ export function CedulaScanFlow({
                     {group.registeredPlayerCount === 0 && (
                       <PlayerGroupEmpty>
                         Este equipo no tiene jugadores registrados. Se omite la interpretacion de nombres
-                        {Number(interpretation.scores[group.side]) > 0
+                        {!isWalkover && Number(interpretation.scores[group.side]) > 0
                           ? " y sus " + interpretation.scores[group.side] + " " + (Number(interpretation.scores[group.side]) === 1 ? "gol quedara" : "goles quedaran") + " sin asignar."
                           : " y no se asignaran estadisticas individuales."}
                       </PlayerGroupEmpty>
@@ -1386,10 +1378,10 @@ export function CedulaScanFlow({
                         {group.players.map(player => {
                           const pending = player.reviewStatus === "pending";
                           const scannedName = player.observedName || player.name || "Nombre ilegible";
-                          const goalCount = Math.max(0, toStatNumber(player.goals));
+                          const goalCount = isWalkover ? 0 : Math.max(0, toStatNumber(player.goals));
                           const yellowCards = Math.max(0, toStatNumber(player.yellowCards));
                           const redCards = Math.max(0, toStatNumber(player.redCards));
-                          const needsGoalReview = player.goalsLegible === false || player.goalsConfidence === "low";
+                          const needsGoalReview = !isWalkover && (player.goalsLegible === false || player.goalsConfidence === "low");
                           return (
                             <li
                               key={player.scanIndex}
@@ -1402,7 +1394,11 @@ export function CedulaScanFlow({
                               <div className="player-copy">
                                 <div className="player-header">
                                   {pending ? (
-                                    <span className="player-match-heading">Coincidencia dudosa</span>
+                                    <span className="player-match-heading">
+                                      {player.matchReason === "partial-name"
+                                        ? "¿Coincide con un jugador del plantel?"
+                                        : "Coincidencia dudosa"}
+                                    </span>
                                   ) : (
                                     <span className="player-name">{reviewPlayerName(player)}</span>
                                   )}
@@ -1441,7 +1437,7 @@ export function CedulaScanFlow({
                                   className="player-stats player-badge player-badge--goal"
                                   role="img"
                                   aria-label={`${goalCount} ${goalCount === 1 ? "gol detectado" : "goles detectados"}`}
-                                  title={player.goalEvidence || (!player.matched && !pending ? "Estas estadísticas individuales quedarán sin asignar" : undefined)}
+                                  title={player.goalEvidence || (!player.matched && !pending ? "Pendientes de vincular a un jugador del plantel" : undefined)}
                                 >
                                   <RiFootballLine aria-hidden="true" />
                                   {goalCount}
@@ -1467,7 +1463,7 @@ export function CedulaScanFlow({
               </PlayerGroups>
             </ReviewPlayersPanel>
             {teamsWithoutMatchedPlayers.map(team => {
-              const teamScore = Number(interpretation.scores[team.side]) || 0;
+              const teamScore = resolvedScores[team.side];
               const hasRegisteredRoster = registeredPlayerCounts[team.side] > 0;
               return (
                 <ReviewNotice $tone="warning" key={'unassigned-' + team.side}>
@@ -1483,9 +1479,9 @@ export function CedulaScanFlow({
             {interpretation.teamAssignment.ambiguous && (
               <ReviewNotice>Los nombres de los equipos no dieron una coincidencia suficientemente clara. Revisa ambos marcadores antes de aplicar.</ReviewNotice>
             )}
-            {unlinkedPlayers > 0 && (
+            {unlinkedCount > 0 && (
               <ReviewNotice $tone="warning">
-                {unlinkedPlayers} {unlinkedPlayers === 1 ? "fila quedó sin jugador" : "filas quedaron sin jugador"}. Sus estadísticas individuales no se aplicarán.
+                {unlinkedCount} {unlinkedCount === 1 ? "fila quedó sin jugador" : "filas quedaron sin jugador"}.
               </ReviewNotice>
             )}
             {uncertainGoalRows.length > 0 && (
@@ -1578,38 +1574,6 @@ function TeamScoreColumn({ sideLabel, teamName, score, scannedValue }) {
   );
 }
 
-const ScanMatchContext = styled.section`
-  display:grid;
-  flex-shrink:0;
-  grid-template-columns:auto minmax(0,1fr) auto;
-  align-items:center;
-  gap:12px;
-  min-height:48px;
-  padding:9px 12px;
-  border:1px solid ${({theme})=>theme.bg4};
-  border-radius:12px;
-  background:${({theme})=>theme.bg3};
-  color:${({theme})=>theme.text};
-  .context-label{font-size:.78rem;font-weight:700;opacity:.76;}
-  .context-teams{display:flex;align-items:center;justify-content:center;gap:9px;min-width:0;}
-  .context-teams strong{min-width:0;max-width:42%;overflow-wrap:anywhere;text-align:center;font-size:.92rem;line-height:1.25;}
-  .context-versus{flex:0 0 auto;padding:2px 7px;border-radius:999px;background:${({theme})=>theme.bgcards};font-size:.7rem;font-weight:800;opacity:.78;}
-  .context-schedule{font-size:.76rem;font-weight:650;text-align:right;white-space:nowrap;opacity:.72;}
-  @media(max-width:700px){
-    grid-template-columns:1fr auto;
-    gap:7px 10px;
-    .context-teams{grid-column:1/-1;grid-row:2;justify-content:flex-start;}
-    .context-teams strong{max-width:calc(50% - 24px);}
-    .context-schedule{grid-column:2;grid-row:1;max-width:52vw;white-space:normal;}
-  }
-  @media(max-width:440px){
-    grid-template-columns:1fr;
-    .context-label,.context-schedule{grid-column:1;text-align:left;}
-    .context-label{grid-row:1;}
-    .context-teams{grid-row:2;}
-    .context-schedule{grid-row:3;max-width:none;}
-  }
-`;
 const SavedPhotoHint = styled.p`
   margin:0;
   flex-shrink:0;
@@ -1617,171 +1581,11 @@ const SavedPhotoHint = styled.p`
   font-size:.82rem;
   line-height:1.4;
 `;
-const ScanErrorNotice = styled.div`
-  display:flex;gap:10px;padding:12px;flex-shrink:0;
-  border:1px solid ${v.rojo}55;border-radius:10px;background:${v.rojo}0a;
-  color:${({theme})=>theme.text};font-size:.82rem;line-height:1.4;
-  >svg{flex-shrink:0;color:${v.rojo};font-size:1.2rem;}
-  p{margin:5px 0;}
-  small{display:block;opacity:.65;overflow-wrap:anywhere;}
-`;
-const ScanShortcut = styled.span`
-  align-self:center;
-  margin-right:auto;
-  color:${({theme})=>theme.text};
-  font-size:.78rem;
-  opacity:.68;
-  kbd{
-    display:inline-flex;
-    min-width:26px;
-    min-height:24px;
-    align-items:center;
-    justify-content:center;
-    margin:0 3px;
-    padding:2px 7px;
-    border:1px solid ${({theme})=>theme.bg4};
-    border-radius:6px;
-    background:${({theme})=>theme.bg3};
-    color:${({theme})=>theme.text};
-    font:inherit;
-    font-weight:750;
-    opacity:1;
-  }
-`;
 const ContinueAnywayAction = styled(Action)`
   border:1px solid ${v.rojo}66;
   background:transparent;
   color:${v.rojo};
   &:hover:not(:disabled){background:${v.rojo}12;border-color:${v.rojo};}
-`;
-const ScanProgressButton = styled(Action)`
-  position:relative;overflow:hidden;isolation:isolate;border:1px solid ${({$scanning})=>$scanning ? "#17212b" : v.colorPrincipal};background:${({$scanning})=>$scanning ? "#17212b" : v.colorPrincipal};color:#fff;min-width:156px;
-  &::before{content:"";position:absolute;inset:0;z-index:0;background:${v.colorPrincipal};transform:scaleX(${({$progress=100})=>Math.max(0,Math.min(100,$progress))/100});transform-origin:left center;transition:transform 220ms cubic-bezier(.22,1,.36,1);}
-  .button-content{position:relative;z-index:1;display:inline-flex;align-items:center;justify-content:center;gap:7px;}
-  &:disabled{opacity:1;}
-  @media(prefers-reduced-motion:reduce){&::before{transition:none;}}
-`;
-const scanSweep = keyframes`0%{transform:translateY(-56px);opacity:0;}10%{opacity:1;}90%{opacity:1;}100%{transform:translateY(calc(100% + 8px));opacity:0;}`;
-const statusPulse = keyframes`0%,100%{opacity:.82;}50%{opacity:1;}`;
-const reviewReveal = keyframes`
-  0%{opacity:0;transform:translateY(14px);filter:blur(8px);}
-  100%{opacity:1;transform:translateY(0);filter:blur(0);}
-`;
-const reviewRevealLeft = keyframes`
-  0%{opacity:0;transform:translateX(-18px);filter:blur(8px);}
-  100%{opacity:1;transform:translateX(0);filter:blur(0);}
-`;
-const reviewRevealRight = keyframes`
-  0%{opacity:0;transform:translateX(18px);filter:blur(8px);}
-  100%{opacity:1;transform:translateX(0);filter:blur(0);}
-`;
-const ReviewWorkspace = styled.div`
-  display:grid;
-  grid-template-columns:minmax(460px,540px) minmax(0,1fr);
-  grid-template-rows:minmax(0,1fr);
-  gap:18px;
-  align-items:stretch;
-  flex:1 1 0;
-  min-height:min(320px,66dvh);
-  animation:${reviewReveal} 320ms cubic-bezier(.16,1,.3,1) both;
-
-  @media(max-width:960px){
-    grid-template-columns:1fr;
-    grid-template-rows:auto;
-    gap:14px;
-    flex:none;
-    min-height:0;
-  }
-
-  @media(prefers-reduced-motion:reduce){
-    animation:none;
-  }
-`;
-const ReviewMediaPanel = styled.aside`
-  display:flex;
-  flex-direction:column;
-  gap:12px;
-  min-width:0;
-  padding:12px;
-  border:1px solid ${({theme})=>theme.bg4};
-  border-radius:16px;
-  background:${({theme})=>theme.bgcards};
-  min-height:0;
-  overflow:hidden;
-  animation:${reviewRevealLeft} 380ms cubic-bezier(.16,1,.3,1) both;
-
-  @media(prefers-reduced-motion:reduce){
-    animation:none;
-  }
-`;
-const ReviewMediaHeader = styled.header`
-  display:flex;
-  align-items:flex-start;
-  justify-content:space-between;
-  gap:10px;
-  min-width:0;
-
-  >div{display:flex;flex-direction:column;gap:3px;min-width:0;}
-  span{font-size:.72rem;line-height:1.35;letter-spacing:.08em;text-transform:uppercase;opacity:.62;}
-  strong{font-size:.94rem;line-height:1.35;}
-  small{max-width:28ch;font-size:.74rem;line-height:1.4;text-align:right;opacity:.7;}
-
-  @media(max-width:700px){
-    flex-direction:column;
-    small{max-width:none;text-align:left;}
-  }
-`;
-const ReviewPreviewFrame = styled(PreviewFrame)`
-  flex:1 1 0;
-  height:auto;
-  min-height:0;
-  ${cedulaPreviewZoomStyles}
-
-  @media(max-width:960px){
-    height:min(58dvh,580px);
-    flex:none;
-  }
-`;
-const ReviewSidebar = styled.div`
-  display:flex;
-  flex-direction:column;
-  gap:16px;
-  min-width:0;
-  height:100%;
-  min-height:0;
-  overflow-y:auto;
-  overflow-x:hidden;
-  overscroll-behavior:contain;
-  scroll-padding-block:2px 16px;
-  padding-right:6px;
-  scrollbar-gutter:stable;
-  scrollbar-width:thin;
-  scrollbar-color:${({theme})=>theme.colorScroll} transparent;
-  animation:${reviewRevealRight} 380ms cubic-bezier(.16,1,.3,1) 70ms both;
-
-  > *{
-    flex:0 0 auto;
-  }
-
-  &::-webkit-scrollbar{width:7px;}
-  &::-webkit-scrollbar-track{background:transparent;border-radius:999px;margin-block:4px;}
-  &::-webkit-scrollbar-thumb{
-    min-height:36px;
-    border:1px solid transparent;
-    border-radius:999px;
-    background:${({theme})=>theme.colorScroll};
-    background-clip:padding-box;
-  }
-
-  @media(prefers-reduced-motion:reduce){
-    animation:none;
-  }
-
-  @media(max-width:960px){
-    height:auto;
-    overflow:visible;
-    padding-right:0;
-  }
 `;
 const ReviewPlayersPanel = styled.section`
   min-width:0;
@@ -1802,28 +1606,6 @@ const ReviewSectionHeader = styled.header`
   >div{display:flex;flex-direction:column;gap:3px;min-width:0;}
   strong{font-size:.94rem;line-height:1.35;}
   span{font-size:.76rem;line-height:1.4;opacity:.64;}
-`;
-const ReviewScrollArea = styled(ScanBody)`
-  display:flex;
-  flex-direction:column;
-  gap:18px;
-  flex:1 1 0;
-  min-height:0;
-  &:focus-visible{
-    outline:3px solid ${v.colorPrincipal}44;
-    outline-offset:-1px;
-  }
-`;
-const PreviewFallback = styled.div`
-  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:24px;text-align:center;color:#fff;
-  svg{font-size:2.2rem;color:${v.colorPrincipal};}strong{font-size:.96rem;}span{max-width:34ch;font-size:.84rem;overflow-wrap:anywhere;}small{max-width:46ch;font-size:.76rem;line-height:1.4;opacity:.68;}
-`;
-const ScanningOverlay = styled.div`
-  position:absolute;inset:0;overflow:hidden;background:rgba(7,14,20,.34);display:flex;align-items:flex-end;justify-content:center;padding:18px;
-  .scan-line{position:absolute;left:5%;right:5%;top:0;height:100%;background:linear-gradient(to bottom,${v.colorPrincipal} 0 2px,${v.colorPrincipal}2b 2px,transparent 56px);animation:${scanSweep} 2.1s cubic-bezier(.45,0,.55,1) infinite;}
-  .scan-status{position:relative;display:flex;align-items:center;gap:8px;min-height:38px;padding:8px 12px;border-radius:10px;background:rgba(7,14,20,.88);color:#fff;font-size:.82rem;animation:${statusPulse} 1.4s ease-in-out infinite;}
-  .scan-status svg{color:${v.colorPrincipal};font-size:1rem;}.scan-status strong{font-variant-numeric:tabular-nums;min-width:34px;text-align:right;}
-  @media(prefers-reduced-motion:reduce){.scan-line{top:50%;height:56px;animation:none;opacity:1;}.scan-status{animation:none;}}
 `;
 const ReviewDataPanel = styled.section`
   min-width:0;
@@ -1858,6 +1640,7 @@ const MatchDataColumns = styled.div`
 `;
 const ScheduleDataColumns = styled(MatchDataColumns)`
   grid-template-columns:repeat(3,minmax(0,1fr));
+  padding:12px 0;
 
   @media(max-width:560px){
     grid-template-columns:1fr;

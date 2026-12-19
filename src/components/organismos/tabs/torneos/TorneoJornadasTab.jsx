@@ -38,6 +38,7 @@ import {
   getFixtureMatchIdsToDelete,
   resolveFixturePlanningSchedule,
   withPlanningDraftRevisions,
+  withScannedPendingResolutions,
 } from "../../../../utils/fixturePlanning.js";
 import { createMatchResultConflictError, isMatchResultConflictError } from "../../../../utils/matchResultConcurrency";
 import {
@@ -1373,7 +1374,19 @@ export function TorneoJornadasTab({
                 .map((index) => generatedRoundIdMap.get(index) || jornadas[index]?.id)
                 .filter((id) => id != null);
               const currentConfig = await getTournamentConfigService(activeTournament.id);
-              const nextConfig = withPlanningDraftRevisions(currentConfig, planningJornadaIds, new Date().toISOString());
+              const pendingRounds = planningRoundIndexes.flatMap((index) => {
+                const jornadaId = generatedRoundIdMap.get(index) || jornadas[index]?.id;
+                if (jornadaId == null) return [];
+                return [{
+                  jornadaId,
+                  matches: updatedMatches.filter((match) => Number(match.jornadaIndex) === index &&
+                    !match.roundLocked && !carriedMatchIdSet.has(String(match.dbId))),
+                  originalMatches: editorData.matches,
+                }];
+              });
+              const nextConfig = withPlanningDraftRevisions(
+                withScannedPendingResolutions(currentConfig, pendingRounds), planningJornadaIds, new Date().toISOString(),
+              );
               await updateTournamentFieldsService(activeTournament.id, { config: nextConfig });
               setActiveTournament((previous) => ({ ...previous, config: nextConfig }));
 

@@ -114,6 +114,7 @@ export const useFixturePreview = (
                     scannedTime: "",
                     scanScheduleAction: match.scanScheduleAccepted ? "clear" : null,
                     scanScheduleAccepted: false,
+                    scanPendingResolution: false,
                     scanScheduleSource: null,
                 };
             })

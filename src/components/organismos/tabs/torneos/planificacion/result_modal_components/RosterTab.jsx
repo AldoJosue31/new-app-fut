@@ -8,8 +8,11 @@ import { v } from "../../../../../../styles/variables";
 import { FIELD_LIMITS, normalizePlayerSearch, normalizeText, validatePlayerForm } from "../../../../../../utils/entityValidation.js";
 import { getRosterPlayerLabel, getRosterPlayerName, isUnlinkedPlayerDraft } from "../../../../../../utils/resultRosterDrafts.js";
 import { RiAlertFill, RiArrowUpDownLine, RiCloseLine, RiDeleteBinLine, RiMagicLine, RiUserStarFill, RiUserAddLine } from "react-icons/ri";
+import { LuCaseSensitive } from "react-icons/lu";
 
 const toStatNumber = (value) => parseInt(value, 10) || 0;
+const capitalizeName = (value) => value.toLocaleLowerCase("es")
+    .replace(/(^|[^\p{L}\p{M}])\p{L}/gu, (initial) => initial.toLocaleUpperCase("es"));
 
 function QuickPlayerRegistration({ name, saving, focusOnOpen, onSave, onCancel }) {
     const [names, setNames] = useState(() => {
@@ -18,6 +21,7 @@ function QuickPlayerRegistration({ name, saving, focusOnOpen, onSave, onCancel }
     });
     const [error, setError] = useState("");
     const formRef = useRef(null);
+    const nameToolsDisabled = saving || (!names.first_name && !names.last_name);
 
     useEffect(() => {
         if (!focusOnOpen) return;
@@ -34,6 +38,14 @@ function QuickPlayerRegistration({ name, saving, focusOnOpen, onSave, onCancel }
 
     const swapNames = () => {
         setNames(({ first_name, last_name }) => ({ first_name: last_name, last_name: first_name }));
+        setError("");
+    };
+
+    const capitalizeNames = () => {
+        setNames(({ first_name, last_name }) => ({
+            first_name: capitalizeName(first_name),
+            last_name: capitalizeName(last_name),
+        }));
         setError("");
     };
 
@@ -73,10 +85,16 @@ function QuickPlayerRegistration({ name, saving, focusOnOpen, onSave, onCancel }
                     <input name="first_name" value={names.first_name} maxLength={FIELD_LIMITS.playerFirstName}
                         autoComplete="off" disabled={saving} onChange={updateName} />
                 </label>
-                <button className="swap-names" type="button" onClick={swapNames}
-                    aria-label="Invertir nombre y apellidos" disabled={saving || (!names.first_name && !names.last_name)}>
-                    <RiArrowUpDownLine aria-hidden="true" /> Invertir
-                </button>
+                <div className="name-tools">
+                    <button className="swap-names" type="button" onClick={swapNames}
+                        aria-label="Invertir nombre y apellidos" disabled={nameToolsDisabled}>
+                        <RiArrowUpDownLine aria-hidden="true" /> Invertir
+                    </button>
+                    <button className="capitalize-names" type="button" onClick={capitalizeNames}
+                        aria-label="Poner iniciales en mayúscula" title="Poner iniciales en mayúscula" disabled={nameToolsDisabled}>
+                        <LuCaseSensitive aria-hidden="true" />
+                    </button>
+                </div>
                 <label>
                     <span>Apellidos</span>
                     <input name="last_name" value={names.last_name} maxLength={FIELD_LIMITS.playerLastName}
@@ -913,21 +931,27 @@ const QuickPlayerForm = styled.form`
     }
 
     button:disabled { opacity: 0.65; cursor: default; }
-    .swap-names {
-        justify-self: center;
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        min-height: 30px;
-        background: transparent;
-        border-color: transparent;
-        font-size: .75rem;
-        svg { font-size: .95rem; }
+    .name-tools {
+        display: flex;
+        justify-content: center;
+        gap: 4px;
 
-        @media (hover: hover) and (pointer: fine) {
-            &:hover:not(:disabled) { background: ${({ theme }) => theme.bg6}; }
+        button {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 30px;
+            background: transparent;
+            border-color: transparent;
+
+            @media (hover: hover) and (pointer: fine) {
+                &:hover:not(:disabled) { background: ${({ theme }) => theme.bg6}; }
+            }
         }
     }
+    .swap-names { gap: 5px; font-size: .75rem; }
+    .swap-names svg { font-size: .95rem; }
+    .name-tools .capitalize-names { min-width: 32px; padding-inline: 5px; font-size: 1.15rem; }
     button[type="submit"] { background: ${v.colorPrincipal}; border-color: ${v.colorPrincipal}; color: #14232b; }
     label:focus-within, button:focus-visible {
         outline: 2px solid ${({theme}) => theme.tournamentDashboard?.hero?.accentStrong || v.colorPrincipal};
@@ -939,7 +963,8 @@ const QuickPlayerForm = styled.form`
 
     @media (pointer: coarse) {
         .actions > button { min-height: 44px; }
-        .swap-names { min-height: 40px; }
+        .name-tools button { min-height: 40px; }
+        .name-tools .capitalize-names { min-width: 44px; }
     }
 `;
 

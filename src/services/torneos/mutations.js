@@ -5,6 +5,7 @@ import {
   TOURNAMENT_STATUS,
 } from './shared';
 import { buildScannedMatchTimestamp } from '../../utils/scannedScheduleUtils';
+import { withScannedPendingResolutions } from '../../utils/fixturePlanning.js';
 import { deleteTournamentWithCedulas } from '../cedulaPhotos.js';
 import {
   createMatchResultConflictError,
@@ -152,7 +153,7 @@ export const iniciarTorneoService = async (
               jornada_id: jornadaDB.id,
               team1_id: match.local.id,
               team2_id: team2Id,
-              status: 'Programado',
+              status: match.scanSource === 'rol-juego' && !scannedTimestamp && team2Id !== null ? 'Pendiente' : 'Programado',
               date: scannedTimestamp,
             });
           }
@@ -164,6 +165,19 @@ export const iniciarTorneoService = async (
           .from('matches')
           .insert(matchesToInsert);
         if (matchesError) throw matchesError;
+      }
+
+      const pendingRounds = fixtureGenerado.flatMap((round) => {
+        const jornada = (jornadasCreadas || []).find((item) => item.name === round.name);
+        return jornada && round.matches.some((match) => match.scanPendingResolution)
+          ? [{ jornadaId: jornada.id, matches: round.matches }]
+          : [];
+      });
+      if (pendingRounds.length) {
+        const nextConfig = withScannedPendingResolutions(config, pendingRounds);
+        const { error: configError } = await supabase.from('tournaments').update({ config: nextConfig }).eq('id', torneo.id);
+        if (configError) throw configError;
+        torneo.config = nextConfig;
       }
     }
 

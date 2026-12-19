@@ -100,13 +100,11 @@ Variables de las funciones:
 | `GOOGLE_CLOUD_VISION_PARENT` | `projects/ID/locations/us` o `eu` | Fija residencia regional opcional |
 | `ROL_JUEGO_CLIENT_OCR_MIN_CONFIDENCE` | numero de `0.76` a `0.99` | Umbral del rol local; predeterminado `0.76`, solo puede endurecerse |
 | `GEMINI_API_KEY` | secreto | Respaldo semantico existente |
-| `GEMINI_CEDULA_MODEL` | ID de modelo | Principal para cedulas; predeterminado `gemini-4-hydrogen`, con thinking `low` para reducir latencia |
-| `GEMINI_CEDULA_FALLBACK_MODEL` | ID de modelo | Respaldo para cedulas; predeterminado `gemini-3.8-flash` |
-| `GEMINI_CEDULA_EXTRA_FALLBACK_MODEL` | ID de modelo u `off` | Ultimo respaldo de cedulas cuando los anteriores fallan; predeterminado `gemini-3.6-flash`, dentro del mismo plazo total |
-| `GEMINI_MODEL` | ID de modelo | Principal para roles. El valor predeterminado es `gemini-4-hydrogen`, con thinking `low`. |
-| `GEMINI_FALLBACK_MODEL` | ID de modelo | Respaldo para roles. El valor predeterminado es `gemini-3.8-flash`. |
+| `GEMINI_CEDULA_MODEL` | ID de modelo | Principal compartido por cedulas y roles, predeterminado `gemini-helium` con thinking `medium` |
+| `GEMINI_CEDULA_FALLBACK_MODEL` | ID de modelo | Primer respaldo compartido por cedulas y roles, predeterminado `gemini-4-hydrogen` con thinking `low` |
+| `GEMINI_CEDULA_EXTRA_FALLBACK_MODEL` | ID de modelo u `off` | Ultimo respaldo, predeterminado `gemini-3.8-flash` con thinking `low` (o `gemini-3.6-flash` si ya se uso Flash 3.8), dentro del mismo plazo total |
 
-Los valores configurados para roles tienen prioridad sobre los predeterminados. La función incluye ambos modelos en la huella de la lectura y prueba el respaldo si el principal devuelve JSON inválido o una respuesta sin la estructura esperada.
+Los roles usan la misma configuración del principal y primer respaldo de cédulas. La función incluye ambos modelos y sus niveles de thinking en la huella de la lectura y prueba el respaldo si el principal devuelve JSON inválido o una respuesta sin la estructura esperada.
 
 El escáner de roles concede hasta 50 segundos al principal y 60 al respaldo dentro de un plazo total de 120 segundos. La preparación de la solicitud y el margen de respuesta reducen el tiempo restante cuando corresponde.
 

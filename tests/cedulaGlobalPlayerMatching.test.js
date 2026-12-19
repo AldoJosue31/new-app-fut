@@ -55,32 +55,79 @@ test("una lectura distante requiere confirmación y una ilegible no propone juga
   assert.equal(repeated.matched, null);
 });
 
-test("un apellido abreviado no convierte nombres de pila distintos en sugerencias", () => {
+test("un apellido compartido con un nombre de pila distinto requiere confirmación incluso con dorsal", () => {
   const player = { id: 1, first_name: "Ismael", last_name: "Martínez Vargas", dorsal: 0 };
   for (const name of ["Jorge Mtz", "Mtz Jorge", "Jorge Martínez Vargas", "Samuel Mtz"]) {
     const [match] = resolveScannedPlayerMatches([{ name, dorsal: 0 }], [player]);
     assert.equal(match.matched, null, name);
-    assert.deepEqual(match.reviewCandidates, [], name);
+    assert.deepEqual(match.reviewCandidates, [player], name);
+    assert.equal(match.reason, "dorsal-name-conflict", name);
   }
-  const [flatName] = resolveScannedPlayerMatches(["Jorge Mtz"], [registered(1, "Ismael Martínez Vargas", 0)]);
-  assert.deepEqual(flatName.reviewCandidates, []);
+  const flatPlayer = registered(1, "Ismael Martínez Vargas", 0);
+  const [flatName] = resolveScannedPlayerMatches(["Jorge Mtz"], [flatPlayer]);
+  assert.equal(flatName.matched, null);
+  assert.deepEqual(flatName.reviewCandidates, [flatPlayer]);
 });
 
-test("una inicial o un error de OCR con respaldo del nombre sí permiten revisar el candidato", () => {
+test("ordena las coincidencias parciales según el respaldo del nombre completo", () => {
   const jorge = { id: 1, first_name: "Juan Jorge", last_name: "Martínez de la Cruz", dorsal: 12 };
   const ismael = { id: 2, first_name: "Ismael", last_name: "Martínez Vargas", dorsal: 0 };
   for (const name of ["J. Mtz", "Mtz Jorje"]) {
     const [match] = resolveScannedPlayerMatches([name], [ismael, jorge]);
     assert.equal(match.matched, null, name);
-    assert.deepEqual(match.reviewCandidates, [jorge], name);
+    assert.deepEqual(match.reviewCandidates, [jorge, ismael], name);
   }
   const [exact] = resolveScannedPlayerMatches(["Jorge Mtz"], [ismael, jorge]);
   assert.equal(exact.matched?.id, jorge.id);
 });
 
-test("un nombre que solo coincide como segundo apellido no se sugiere", () => {
+test("un nombre que coincide con los apellidos registrados requiere confirmación", () => {
   const candidate = { id: 1, first_name: "José", last_name: "Martínez Juan" };
   const [match] = resolveScannedPlayerMatches(["Juan Martínez"], [candidate]);
+  assert.equal(match.matched, null);
+  assert.deepEqual(match.reviewCandidates, [candidate]);
+});
+
+test("ofrece una coincidencia parcial por cualquiera de los nombres o apellidos", () => {
+  const player = { id: 1, first_name: "Andrés", last_name: "Ramírez", dorsal: 8 };
+  for (const name of ["Andrés García", "Ramírez Pablo", "Pablo Andrés García Soto", "Andrés Pablo Ramírez Soto"]) {
+    const [match] = resolveScannedPlayerMatches([{ name }], [player]);
+    assert.equal(match.matched, null, name);
+    assert.equal(match.reason, "partial-name", name);
+    assert.deepEqual(match.reviewCandidates, [player], name);
+  }
+});
+
+test("permite elegir entre todos los nombres o apellidos compartidos de un plantel", () => {
+  const candidates = [
+    { id: 1, first_name: "Andrés", last_name: "López" },
+    { id: 2, first_name: "Andrés", last_name: "Hernández" },
+    { id: 3, first_name: "Mario", last_name: "Ramírez" },
+    { id: 4, first_name: "Juan", last_name: "Soto" },
+  ];
+  const [match] = resolveScannedPlayerMatches(["Andrés Ramírez"], candidates);
+  const rows = [{ ...match, side: "local", goals: 2, yellowCards: 1 }];
+  const [pending] = reviewScannedPlayers(rows);
+  assert.equal(pending.reviewStatus, "pending");
+  assert.equal(pending.matched, null);
+  assert.deepEqual(new Set(pending.reviewCandidates), new Set(candidates.slice(0, 3)));
+
+  for (const candidate of pending.reviewCandidates) {
+    const [accepted] = reviewScannedPlayers(rows, { 0: candidate.id });
+    assert.equal(accepted.matched, candidate);
+    assert.equal(accepted.reviewStatus, "accepted");
+    assert.equal(accepted.goals, 2);
+    assert.equal(accepted.yellowCards, 1);
+  }
+  const [rejected] = reviewScannedPlayers(rows, { 0: null });
+  assert.equal(rejected.reviewStatus, "rejected");
+  assert.equal(rejected.matched, null);
+});
+
+test("no sugiere jugadores por compartir únicamente partículas del apellido", () => {
+  const [match] = resolveScannedPlayerMatches(["Raúl de la Fuente"], [
+    { id: 1, first_name: "Mario", last_name: "de la Cruz" },
+  ]);
   assert.equal(match.matched, null);
   assert.deepEqual(match.reviewCandidates, []);
 });

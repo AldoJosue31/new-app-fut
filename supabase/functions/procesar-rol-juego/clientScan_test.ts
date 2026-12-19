@@ -20,7 +20,7 @@ const context = {
 
 Deno.test("acepta rol local completo tras revalidar participantes", () => {
   const ocr = normalizeClientOcr({
-    text: "Jornada 2",
+    text: "Jornada 2\nLUNES 7:00 PM Tigres Norte vs Real Sur\nMARTES 8:00 PM Union Centro vs Atletico Valle",
     confidence: 0.91,
     scan: {
       complete: true,
@@ -85,4 +85,21 @@ Deno.test("cobertura total declarada incompleta nunca evita Gemini", () => {
     !validateClientScheduleScan(ocr, context),
     "La cobertura determinista no debe sobreescribir la decision de baja confianza del parser local.",
   );
+});
+
+Deno.test("no acepta una tabla de posiciones ni una lista de equipos como rol aunque parezca cubrir toda la división", () => {
+  const entries = [{ localTeam: "Tigres Norte", visitorTeam: "Real Sur" }, {
+    localTeam: "Union Centro", visitorTeam: "Atletico Valle",
+  }];
+  for (const text of [
+    "Tabla de posiciones Jornada 2 Tigres Norte 24 puntos Real Sur 21 Union Centro 20 Atletico Valle 18",
+    "Tigres Norte Real Sur Union Centro Atletico Valle",
+  ]) {
+    const ocr = normalizeClientOcr({
+      text,
+      confidence: 0.96,
+      scan: { complete: true, noSharedSourceLines: true, minimumPairConfidence: 0.92, entries },
+    });
+    assert(!validateClientScheduleScan(ocr, context), "Debe pedir la validación visual de Gemini.");
+  }
 });

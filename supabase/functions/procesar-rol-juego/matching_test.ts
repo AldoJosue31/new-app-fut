@@ -12,6 +12,27 @@ const teams = [
   { id: "e", name: "Halcones Tulancingo" },
 ];
 
+Deno.test("conserva los cruces pendientes y programa solamente los que tienen horario", () => {
+  const context = {
+    divisionName: "Primera",
+    roundTitle: "Jornada 3",
+    roundStartDate: "2026-07-06",
+    roundEndDate: "2026-07-12",
+    teams: teams.slice(0, 4),
+  };
+  const scan = selectScheduleForDivision({ entries: [
+    { divisionLabel: "Primera", roundLabel: "Jornada 3", localTeam: teams[0].name, visitorTeam: teams[1].name,
+      scheduleLabel: " | LUNES | 18:00" },
+    { divisionLabel: "Primera", roundLabel: "Jornada 3", localTeam: teams[2].name, visitorTeam: teams[3].name,
+      scheduleLabel: " | MARTES | 19:00 PENDIENTE" },
+  ] }, context, { requireExactHeadings: true });
+  assert(scan.complete, "El partido pendiente sigue formando parte de la jornada.");
+  assert(scan.matches[0].date === "2026-07-06" && scan.matches[0].time === "18:00", "Conserva el horario legible.");
+  assert(scan.matches[1].schedulePending, "Detecta la indicacion pendiente.");
+  assert(scan.matches[1].date === "" && scan.matches[1].time === "", "No asigna horarios al pendiente.");
+  assert(scan.matches[1].rawSchedule.pendingLabel === "pendiente", "Conserva la evidencia.");
+});
+
 Deno.test("reutiliza los bloques completos de cuatro divisiones de la misma imagen", () => {
   const divisions = ["Primera", "Segunda", "Tercera", "Cuarta"];
   const contexts = divisions.map((divisionName, index) => ({

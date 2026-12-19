@@ -85,6 +85,8 @@ const comparableText = (value: unknown) =>
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
 
+const PENDING_SCHEDULE_PATTERN = /\b(?:pendientes?|(?:por|a)\s+(?:definir|confirmar|programar|reprogramar)|(?:sin|falta)\s+(?:fecha|horario|hora)|sin\s+programar|no\s+programad[oa]s?|aplazad[oa]s?|pospuest[oa]s?|(?:se\s+)?pospone)\b/;
+
 const normalizeYear = (value: unknown) => {
   const year = Number(value);
   if (!Number.isInteger(year)) return 0;
@@ -407,6 +409,18 @@ export const normalizeMatchSchedule = (
   const timeLabel = cleanText(
     raw?.timeLabel || extractTimeLabel(scheduleLabel),
   );
+  const pendingLabel = [scheduleLabel, raw?.dateLabel, raw?.weekdayLabel, raw?.timeLabel]
+    .map((value) => comparableText(value).match(PENDING_SCHEDULE_PATTERN)?.[0] || "")
+    .find(Boolean) || "";
+  if (pendingLabel) {
+    return {
+      date: "",
+      time: "",
+      dateTimeDetected: false,
+      schedulePending: true,
+      rawSchedule: { rangeLabel, dateLabel, weekdayLabel, timeLabel, dateSource: "", pendingLabel },
+    };
+  }
   const imageRange = parseSpanishDateRange(rangeLabel);
   const contextRange = parseContextRange(context);
   const referenceRange = imageRange || contextRange;
@@ -451,6 +465,7 @@ export const normalizeMatchSchedule = (
     date: normalizedDate,
     time,
     dateTimeDetected: Boolean(normalizedDate && time),
+    schedulePending: false,
     rawSchedule: {
       rangeLabel,
       dateLabel,

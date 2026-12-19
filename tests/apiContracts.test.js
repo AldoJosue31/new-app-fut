@@ -759,32 +759,167 @@ test("suspension restaura el profile si falla el bloqueo de Auth", async () => {
   });
 });
 
+test("desvincular delegado conserva la cuenta salvo que se solicite eliminarla", async () => {
+  for (const body of [{ teamId: 17, deleteAccount: false }, { teamId: 17 }]) {
+    const handler = unlinkDelegateHandler({
+      readJsonBody: async () => body,
+      requireManager: async () => ({ user: { id: "manager-1" } }),
+      requireUser: async () => ({
+        user: { id: "manager-1" },
+        client: {
+          rpc: async (name, params) => {
+            assert.equal(name, "unlink_team_delegate");
+            assert.deepEqual(params, { p_team_id: 17 });
+            return {
+              data: {
+                success: true,
+                delegate_profile_id: "delegate-1",
+                remaining_assignments: 0,
+              },
+              error: null,
+            };
+          },
+        },
+      }),
+    });
+    const res = createResponse();
+
+    await handler({ method: "POST", headers: {} }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.remainingAssignments, 0);
+    assert.equal(res.body.accountDeleted, false);
+    assert.equal(res.body.accountSuspended, false);
+  }
+});
+
 test("desvincular delegado evita borrar una cuenta con otras asignaciones", async () => {
-  let deleteCalls = 0;
   const handler = unlinkDelegateHandler({
     readJsonBody: async () => ({ teamId: 17, deleteAccount: true }),
     requireManager: async () => ({ user: { id: "manager-1" } }),
+    authorizeTeamManager: async () => ({ delegateProfileId: "delegate-1" }),
+    requireUser: async () => ({
+      user: { id: "manager-1" },
+    }),
+    supabaseAdmin: {
+      rpc: async () => ({ data: { error: "multiple_assignments" }, error: null }),
+    },
+  });
+  const res = createResponse();
+
+  await handler({ method: "POST", headers: {} }, res);
+
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.teamUnlinked, undefined);
+  assert.match(res.body.error, /sigue vinculada a otro equipo/);
+});
+
+test("desvincular delegado protege las imágenes antes de confirmar el borrado permanente", async () => {
+  const calls = [];
+  let copyReady = false;
+  let referencesReplaced = false;
+  const handler = unlinkDelegateHandler({
+    readJsonBody: async (req) => ({ teamId: 17, deleteAccount: true, ...req.body }),
+    requireManager: async () => ({ user: { id: "manager-1" } }),
+    authorizeTeamManager: async () => ({ delegateProfileId: "delegate-1" }),
     requireUser: async () => ({
       user: { id: "manager-1" },
       client: {
-        rpc: async () => ({
-          data: {
-            success: true,
-            delegate_profile_id: "delegate-1",
-            remaining_assignments: 2,
-          },
-          error: null,
-        }),
+        rpc: async (name, params) => {
+          assert.equal(name, "unlink_prepared_team_delegate");
+          assert.deepEqual(params, { p_team_id: 17, p_delegate_id: "delegate-1" });
+          calls.push("unlink");
+          return {
+            data: {
+              success: true,
+              delegate_profile_id: "delegate-1",
+              remaining_assignments: 0,
+            },
+            error: null,
+          };
+        },
       },
     }),
     supabaseAdmin: {
+      rpc: async (name, { p_apply }) => {
+        assert.equal(name, "prepare_delegate_storage");
+        calls.push(p_apply ? "replace references" : "plan");
+        const destination = referencesReplaced ? null : "retained.webp";
+        referencesReplaced ||= p_apply;
+        return {
+          data: {
+            files: [
+              { path: "current.webp", destination, copyReady },
+              { path: "old.webp", destination: null, copyReady: false },
+            ],
+          },
+          error: null,
+        };
+      },
+      storage: {
+        from(bucket) {
+          assert.equal(bucket, "logos");
+          return {
+            async copy(source, destination) {
+              assert.equal(source, "current.webp");
+              assert.equal(destination, "retained.webp");
+              copyReady = true;
+              calls.push("copy");
+              return { error: null };
+            },
+            async remove(paths) {
+              assert.deepEqual(paths, ["current.webp", "old.webp"]);
+              calls.push("remove");
+              return { error: null };
+            },
+          };
+        },
+      },
       auth: {
         admin: {
-          deleteUser: async () => {
-            deleteCalls += 1;
+          deleteUser: async (userId, shouldSoftDelete) => {
+            assert.equal(userId, "delegate-1");
+            assert.equal(shouldSoftDelete, false);
+            calls.push("delete from Auth");
             return { error: null };
           },
         },
+      },
+    },
+  });
+  const prepared = createResponse();
+  await handler({ method: "POST", headers: {}, body: { prepareOnly: true } }, prepared);
+  assert.equal(prepared.statusCode, 200);
+  assert.deepEqual(calls, ["plan", "copy"]);
+
+  const res = createResponse();
+
+  await handler({ method: "POST", headers: {} }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.success, true);
+  assert.equal(res.body.accountDeleted, true);
+  assert.deepEqual(calls, [
+    "plan", "copy", "plan", "replace references", "plan", "remove", "unlink", "delete from Auth",
+  ]);
+});
+
+test("desvincular delegado conserva el vínculo si falla la copia de una imagen", async () => {
+  const handler = unlinkDelegateHandler({
+    readJsonBody: async () => ({ teamId: 17, deleteAccount: true, prepareOnly: true }),
+    requireManager: async () => ({ user: { id: "manager-1" } }),
+    authorizeTeamManager: async () => ({ delegateProfileId: "delegate-1" }),
+    requireUser: async () => ({ user: { id: "manager-1" } }),
+    supabaseAdmin: {
+      rpc: async () => ({
+        data: { files: [{ path: "current.webp", destination: "retained.webp" }] },
+        error: null,
+      }),
+      storage: {
+        from: () => ({
+          copy: async () => ({ error: new Error("sensitive-storage-detail") }),
+        }),
       },
     },
   });
@@ -792,17 +927,17 @@ test("desvincular delegado evita borrar una cuenta con otras asignaciones", asyn
 
   await handler({ method: "POST", headers: {} }, res);
 
-  assert.equal(res.statusCode, 200);
-  assert.equal(res.body.success, true);
-  assert.equal(res.body.remainingAssignments, 2);
-  assert.equal(res.body.accountDeleted, false);
-  assert.equal(deleteCalls, 0);
+  assert.equal(res.statusCode, 502);
+  assert.equal(res.body.teamUnlinked, undefined);
+  assert.match(res.body.error, /No se pudieron proteger las imágenes/);
+  assert.doesNotMatch(JSON.stringify(res.body), /sensitive-storage-detail/);
 });
 
 test("desvincular delegado no expone el error interno de Auth", async () => {
   const handler = unlinkDelegateHandler({
     readJsonBody: async () => ({ teamId: 17, deleteAccount: true }),
     requireManager: async () => ({ user: { id: "manager-1" } }),
+    authorizeTeamManager: async () => ({ delegateProfileId: "delegate-1" }),
     requireUser: async () => ({
       user: { id: "manager-1" },
       client: {
@@ -817,6 +952,7 @@ test("desvincular delegado no expone el error interno de Auth", async () => {
       },
     }),
     supabaseAdmin: {
+      rpc: async () => ({ data: { files: [] }, error: null }),
       auth: {
         admin: {
           deleteUser: async () => ({
@@ -831,8 +967,11 @@ test("desvincular delegado no expone el error interno de Auth", async () => {
         eq() {
           return this;
         },
-        then(resolve, reject) {
-          return Promise.resolve({ error: null }).then(resolve, reject);
+        select() {
+          return this;
+        },
+        async maybeSingle() {
+          return { data: { id: "delegate-1" }, error: null };
         },
       }),
     },
@@ -841,12 +980,14 @@ test("desvincular delegado no expone el error interno de Auth", async () => {
 
   await handler({ method: "POST", headers: {} }, res);
 
-  assert.equal(res.statusCode, 200);
+  assert.equal(res.statusCode, 502);
+  assert.equal(res.body.teamUnlinked, true);
+  assert.equal(res.body.accountDeleted, false);
   assert.equal(res.body.accountSuspended, true);
   assert.doesNotMatch(JSON.stringify(res.body), /sensitive-provider-detail/);
   assert.equal(
-    res.body.warning,
-    "La eliminacion automatica fallo y requiere revision administrativa.",
+    res.body.error,
+    "El equipo quedó desvinculado, pero no se pudo eliminar la cuenta del delegado. Se requiere revisión administrativa.",
   );
 });
 
