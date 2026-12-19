@@ -95,7 +95,8 @@ export const buildFixtureRoundMatchesFromPairs = (
                 scannedDate: acceptedSchedule ? schedule.date : "",
                 scannedTime: acceptedSchedule ? schedule.time : "",
                 scanScheduleAccepted: acceptedSchedule,
-                scanScheduleAction: acceptedSchedule ? "apply" : null,
+                scanScheduleAction: acceptedSchedule ? "apply" : pair.schedulePending ? "clear" : null,
+                scanPendingResolution: Boolean(pair.schedulePending && !pair.isByeMatch),
                 scanScheduleSource: acceptedSchedule ? "rol-juego" : null,
             } : {}),
         };

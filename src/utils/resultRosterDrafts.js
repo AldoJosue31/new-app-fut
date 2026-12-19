@@ -15,7 +15,7 @@ export const isUnlinkedPlayerDraft = (draft, player) => {
     && search !== normalizePlayerSearch(getRosterPlayerName(player));
 };
 
-export const getUnlinkedScanPlayers = (players = []) => {
+export const getUnlinkedScanPlayers = (players = [], { includeGoals = true } = {}) => {
   const bySide = { local: [], visit: [] };
   for (const player of players) {
     if (player.matched || !Object.hasOwn(bySide, player.side)) continue;
@@ -25,7 +25,7 @@ export const getUnlinkedScanPlayers = (players = []) => {
       bySide[player.side].push({
         side: player.side,
         name,
-        goals: Math.max(0, Number.parseInt(player.goals, 10) || 0),
+        goals: includeGoals ? Math.max(0, Number.parseInt(player.goals, 10) || 0) : 0,
       });
     }
   }

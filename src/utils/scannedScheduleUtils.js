@@ -25,6 +25,13 @@ export const normalizeScannedTime = (value) => {
     return match ? `${match[1]}:${match[2]}` : "";
 };
 
+export const normalizeRoleScanSchedule = (match) => {
+    const explicitlyPending = match?.schedulePending === true;
+    const date = explicitlyPending ? "" : normalizeScannedDate(match?.date);
+    const time = explicitlyPending ? "" : normalizeScannedTime(match?.time);
+    return { date, time, schedulePending: explicitlyPending || !date || !time };
+};
+
 const timestampParts = (value) => {
     const match = String(value || "").match(
         /(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2})(?::\d{2})?/
@@ -33,6 +40,7 @@ const timestampParts = (value) => {
 };
 
 export const resolveScannedSchedule = (match) => {
+    if (match?.schedulePending === true) return { date: "", time: "", complete: false };
     const persisted = timestampParts(match?.date);
     const date =
         normalizeScannedDate(match?.scannedDate) ||

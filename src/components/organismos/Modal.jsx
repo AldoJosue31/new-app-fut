@@ -55,6 +55,7 @@ const unlockPageScroll = () => {
 export const Modal = ({
   isOpen,
   suspended = false,
+  interactionDisabled = false,
   onClose,
   closeDisabled = false,
   title,
@@ -131,9 +132,9 @@ export const Modal = ({
   );
 
   return createPortal(
-    <Overlay $padding={overlayPadding} $suspended={suspended} aria-hidden={suspended || undefined}
-      inert={suspended || undefined}
-      onClick={closeOnOverlayClick && !closeDisabled && !suspended ? onClose : undefined}>
+    <Overlay $padding={overlayPadding} $suspended={suspended} aria-hidden={suspended || interactionDisabled || undefined}
+      inert={suspended || interactionDisabled || undefined}
+      onClick={closeOnOverlayClick && !closeDisabled && !suspended && !interactionDisabled ? onClose : undefined}>
       {sidePanel ? <LayoutGroup id={sidePanel.id}><DockLayout
         {...positionMotionProps}
         $width={width}

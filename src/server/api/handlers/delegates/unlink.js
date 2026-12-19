@@ -2,6 +2,8 @@ import {
   readJsonBody,
   sendError,
 } from "../../httpContract.js";
+import { authorizeTeamManager } from "./account.js";
+import { protectDelegateStorage } from "./unlinkStorage.js";
 
 export const createHandler = (dependencies = {}) => {
   const readBody = dependencies.readJsonBody || readJsonBody;
@@ -9,6 +11,7 @@ export const createHandler = (dependencies = {}) => {
   const authorizeUser = dependencies.requireUser;
   const respondWithError = dependencies.sendError || sendError;
   const adminClient = dependencies.supabaseAdmin;
+  const authorizeTeam = dependencies.authorizeTeamManager || authorizeTeamManager;
 
   return async function handler(req, res) {
     if (req.method !== "POST") {
@@ -33,10 +36,49 @@ export const createHandler = (dependencies = {}) => {
         });
       }
       const deleteAccount = body.deleteAccount === true;
+      const prepareOnly = body.prepareOnly === true;
+      if (prepareOnly && !deleteAccount) {
+        return res.status(400).json({ error: "Selecciona la eliminación de la cuenta." });
+      }
 
-      const { data, error } = await client.rpc("unlink_team_delegate", {
-        p_team_id: teamId,
-      });
+      let rpcName = "unlink_team_delegate";
+      const rpcParams = { p_team_id: teamId };
+      if (deleteAccount) {
+        const { delegateProfileId } = await authorizeTeam(req, teamId, {
+          requireUser: async () => ({ user }),
+          supabaseAdmin: adminClient,
+        });
+        if (body.delegateProfileId && body.delegateProfileId !== delegateProfileId) {
+          return res.status(409).json({
+            error: "La asignación del delegado cambió. Vuelve a abrir el formulario.",
+          });
+        }
+
+        try {
+          await protectDelegateStorage({
+            adminClient,
+            teamId,
+            delegateId: delegateProfileId,
+            prepareOnly,
+          });
+        } catch (error) {
+          if (error?.statusCode === 409) return respondWithError(res, error);
+
+          console.error("Delegate storage preparation failed.", {
+            code: error?.code || null,
+            requestId: res.requestId || null,
+          });
+          return res.status(502).json({
+            error: "No se pudieron proteger las imágenes del delegado. Intenta nuevamente.",
+          });
+        }
+
+        if (prepareOnly) return res.status(200).json({ success: true });
+        rpcName = "unlink_prepared_team_delegate";
+        rpcParams.p_delegate_id = delegateProfileId;
+      }
+
+      const { data, error } = await client.rpc(rpcName, rpcParams);
 
       if (error) throw error;
       if (!data?.success) {

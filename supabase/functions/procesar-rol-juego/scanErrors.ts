@@ -1,10 +1,11 @@
 import { GeminiRoleResponseError } from "./scanResponse.ts";
 
 export {
-  DEFAULT_GEMINI_FALLBACK_MODEL,
-  DEFAULT_GEMINI_MODEL,
-  selectGeminiFallbackModel,
-  selectGeminiModel,
+  DEFAULT_DOCUMENT_GEMINI_FALLBACK_MODEL as DEFAULT_GEMINI_FALLBACK_MODEL,
+  DEFAULT_DOCUMENT_GEMINI_MODEL as DEFAULT_GEMINI_MODEL,
+  selectDocumentGeminiFallbackModel as selectGeminiFallbackModel,
+  selectDocumentGeminiModel as selectGeminiModel,
+  selectDocumentGeminiThinkingLevel as selectGeminiThinkingLevel,
 } from "../_shared/geminiScanModels.ts";
 
 const PACIFIC_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
@@ -85,12 +86,13 @@ export const summarizeProviderFailures = (
   // Si un modelo puede recuperarse antes que el otro, ese intento determina
   // cuando tiene sentido volver a escanear la imagen.
   const retryable = attempts.filter((attempt) => attempt.classification.retryable);
-  const next = retryable.length
+  const documentRejected = last.classification.responseStatus === 422;
+  const next = !documentRejected && retryable.length
     ? retryable.reduce((best, attempt) =>
       (attempt.classification.retryAfterSeconds || 0) <
           (best.classification.retryAfterSeconds || 0) ? attempt : best)
     : last;
-  const responseMessage = primary
+  const responseMessage = primary && !documentRejected
     ? `No se pudo completar la lectura. Modelo principal (${primary.model}): ${primary.classification.responseMessage} Modelo de respaldo (${last.model}): ${last.classification.responseMessage}`
     : last.classification.responseMessage;
   return {
@@ -246,6 +248,23 @@ export const classifyProviderError = (
   const { upstreamStatus: status, upstreamCode: code, message } = details;
 
   if (error instanceof GeminiRoleResponseError) {
+    if (error.reason !== "invalid") {
+      const rejection = {
+        "not-role": {
+          responseCode: "SCAN_NOT_ROLE_DOCUMENT",
+          responseMessage: "La imagen seleccionada no parece un rol de juegos. Carga una imagen que muestre los partidos a programar.",
+        },
+        unreadable: {
+          responseCode: "SCAN_UNREADABLE_DOCUMENT",
+          responseMessage: "No se pudieron identificar partidos en la imagen. Carga una foto clara y completa del rol de juegos.",
+        },
+        "no-matching-fixtures": {
+          responseCode: "SCAN_ROLE_MISMATCH",
+          responseMessage: "El rol de juegos no contiene cruces reconocibles de esta división. Revisa el documento y la jornada seleccionada.",
+        },
+      }[error.reason];
+      return { ...details, ...rejection, responseStatus: 422, retryable: false };
+    }
     return {
       ...details,
       responseStatus: 502,

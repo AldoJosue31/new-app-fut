@@ -79,7 +79,7 @@ export const PendingMatchCard = ({
           <ResolutionBadge $type={match.resolution.type}>
             {match.resolution.type === "default"
               ? `Victoria Default: ${match.resolution.winnerName}`
-              : "Se dejara pendiente"}
+              : "Se dejará pendiente"}
           </ResolutionBadge>
         )}
 

@@ -28,6 +28,8 @@ import {
 import { TournamentModal, ModalFooter } from "../TournamentModal";
 import { FixturePreviewSkeleton } from "../planificacion/Skeletons";
 import { ConfirmModal } from "../../../ConfirmModal";
+import { ScanExitConfirmation } from "../ScanExitConfirmation";
+import { useScanExitConfirmation } from "../../../../../hooks/useScanExitConfirmation.js";
 import {
     DEFAULT_FIXTURE_CRITERIA,
     resolveFixtureCriteria,
@@ -175,6 +177,7 @@ const buildFixtureSignature = (fixtureMatches = []) =>
                 acceptedSchedule ? schedule.date : "",
                 acceptedSchedule ? schedule.time : "",
                 match.scanScheduleAction || "",
+                Boolean(match.scanPendingResolution),
                 isScannedFixtureMatch(match),
             ]);
         })
@@ -431,6 +434,8 @@ export function FixturePreviewModal({
     onSaveFixtureCriteria = null,
     sharedRoleTournament = null,
 }) {
+    const { isConfirmationOpen, setScanActive, requestExit, continueScan, confirmExit, resetScanExit } =
+        useScanExitConfirmation({ modalOpen: isOpen, onClose });
     const mounted = useSyncExternalStore(
         () => () => {},
         () => true,
@@ -474,6 +479,7 @@ export function FixturePreviewModal({
     const teamLookup = useMemo(() => buildTeamLookup(teamOptions), [teamOptions]);
 
     useEffect(() => {
+        resetScanExit();
         if (isOpen) {
             setShowConfirmedRounds(false);
             setViewMode("cards");
@@ -485,7 +491,7 @@ export function FixturePreviewModal({
             setIsSavingFixtureCriteria(false);
             manualTextRoundsRef.current = new Set();
         }
-    }, [isOpen, isEditMode, savedFixtureCriteria]);
+    }, [isOpen, isEditMode, savedFixtureCriteria, resetScanExit]);
 
     const existingJornadas = existingData?.jornadas;
     useEffect(() => {
@@ -615,6 +621,7 @@ export function FixturePreviewModal({
                             scannedDate: scanScheduleAccepted ? schedule.date : "",
                             scannedTime: scanScheduleAccepted ? schedule.time : "",
                             scanScheduleAccepted,
+                            scanPendingResolution: Boolean(m.scanPendingResolution),
                             scanSource: isScannedFixtureMatch(m) ? "rol-juego" : null,
                         };
                     });
@@ -1236,9 +1243,10 @@ export function FixturePreviewModal({
         <>
         <TournamentModal
             isOpen={isOpen}
-            onClose={onClose}
+            onClose={() => requestExit(onClose)}
             width="1340px"
             suspended={isCriteriaModalOpen || Boolean(pendingUnlockMatch)}
+            interactionDisabled={isConfirmationOpen}
             closeOnOverlayClick={false}
             title={scanRoundIndex !== null ? (savedDraftForScan ? "Revisar rol guardado" : "Escanear rol de juegos") : isEditMode ? "Reorganizar Calendario" : "Editor de Fixture"}
         >
@@ -1541,7 +1549,8 @@ export function FixturePreviewModal({
                             getReuseTargets={sharedRoleTournament && !savedDraftForScan && isEditableOfficialJornada(activeScanJornada)
                                 ? () => getSharedRoleScanTargets(sharedRoleTournament, activeScanJornada)
                                 : null}
-                            onCancel={closeRoleScan}
+                            onCancel={() => requestExit(closeRoleScan)}
+                            onScanningChange={setScanActive}
                             onApply={handleApplyRolJuego}
                         />
                     </RoundScanViewport>
@@ -1561,6 +1570,7 @@ export function FixturePreviewModal({
                 </ModalFooter>}
             </>}
         </TournamentModal>
+        <ScanExitConfirmation isOpen={isConfirmationOpen} onContinue={continueScan} onExit={confirmExit} />
         <ConfirmModal
             isOpen={Boolean(pendingUnlockMatch)}
             onClose={() => setPendingUnlockMatch(null)}
@@ -2267,10 +2277,19 @@ const Content = styled.div`
 `;
 
 const RoundScanViewport = styled.div`
+    --result-modal-action-height: 38px;
+    --result-modal-action-padding: 6px 14px;
     display: flex;
-    flex: 1;
+    flex: 1 1 auto;
+    flex-direction: column;
+    width: 100%;
     min-height: 0;
-    background: ${({ theme }) => theme.bgtotal || theme.bg};
+    min-width: 0;
+
+    @media (max-width: 560px) {
+        --result-modal-action-height: 44px;
+        --result-modal-action-padding: 6px 10px;
+    }
 `;
 
 const Toolbar = styled.div`

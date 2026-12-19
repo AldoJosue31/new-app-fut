@@ -38,3 +38,11 @@ test("guarda un borrador con el plantel destino, descanso y horarios normalizado
   assert.equal(isSharedRoleDraftCurrent(draft, { ...destination, name: "Jornada 6" }, teams), false);
   assert.equal(buildSharedRoleDraft(target, { ...scan, byeTeamId: "22" }, source, "Primera"), null);
 });
+
+test("conserva la indicacion de pendiente al compartir el rol entre divisiones", () => {
+  const teams = [{ id: 21 }, { id: 22 }];
+  const target = { jornadaId: "98", teams, roundStartDate: "2026-11-02", roundEndDate: "2026-11-08" };
+  const scan = { matches: [{ localTeamId: "21", visitorTeamId: "22", schedulePending: true, date: "2026-11-07", time: "17:00" }] };
+  const draft = buildSharedRoleDraft(target, scan, source, "Primera");
+  assert.deepEqual(draft.payload.scan.matches, [{ localTeamId: "21", visitorTeamId: "22", date: "", time: "", schedulePending: true }]);
+});

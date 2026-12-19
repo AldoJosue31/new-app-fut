@@ -6,6 +6,7 @@ import {
   selectGeminiFallbackModel,
   selectGeminiExtraFallbackModel,
   selectGeminiModel,
+  selectGeminiThinkingLevel,
 } from "./scanErrors.ts";
 import { authorizeScanRequest, createScanQuotaGate, ScanRequestError } from "./scanAuthorization.ts";
 import { createProviderResourceKey, runScanWithFallback, ScanProviderCircuitBreaker } from "./scanProvider.ts";
@@ -35,8 +36,6 @@ const MAX_DETAIL_IMAGES = 2;
 const MAX_DETAIL_IMAGE_BYTES = 2.5 * 1024 * 1024;
 // Deja margen para el prompt y el JSON dentro del límite de 20 MB de Gemini.
 const MAX_INLINE_IMAGE_BYTES = 14_500_000;
-// Hydrogen usa high por defecto; fijar low mantiene la lectura interactiva.
-const GEMINI_THINKING_LEVEL = "low";
 const ALLOWED_MIME_TYPES = new Set([
   "image/jpeg",
   "image/png",
@@ -196,7 +195,7 @@ const createScanInteraction = (
   model,
   store: false,
   generation_config: {
-    thinking_level: GEMINI_THINKING_LEVEL,
+    thinking_level: selectGeminiThinkingLevel(model),
   },
   input: [
     { type: "text", text: scanInstructions },
@@ -535,7 +534,10 @@ Deno.serve(async (req) => {
       matchContext: fingerprintContext(matchContext),
       detailBlocks: detailImages.map(detail => detail.block),
       ocrPolicy,
-      modelProfile: { model, fallbackModel, extraFallbackModel, thinkingLevel: GEMINI_THINKING_LEVEL },
+      modelProfile: {
+        model, fallbackModel, extraFallbackModel,
+        thinkingLevels: [model, fallbackModel, extraFallbackModel].map(selectGeminiThinkingLevel),
+      },
       clientOcr: normalizedClientOcr
         ? {
           // Debe coincidir con el maximo que buildOcrHint incorpora al prompt;
@@ -667,7 +669,7 @@ Deno.serve(async (req) => {
         detailImageCount: detailImages.length,
         detailInputBytes: detailImages.reduce((total, detail) => total + detail.inputBytes, 0),
         mimeType,
-        thinkingLevel: GEMINI_THINKING_LEVEL,
+        thinkingLevel: selectGeminiThinkingLevel(activeModel),
         visualResolution: fullImageResolution,
         inputTokens: usage?.total_input_tokens,
         thoughtTokens: usage?.total_thought_tokens,

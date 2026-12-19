@@ -2,7 +2,7 @@ import "@supabase/functions-js/edge-runtime.d.ts";
 import { GoogleGenAI } from "@google/genai";
 import { type RawScheduleScan, selectScheduleForDivision } from "./matching.ts";
 import { createRoleScanFingerprint, RoleScanCache } from "./scanCache.ts";
-import { parseGeminiRoleScan } from "./scanResponse.ts";
+import { GeminiRoleResponseError, parseGeminiRoleScan } from "./scanResponse.ts";
 import {
   classifyProviderError,
   GEMINI_FALLBACK_MAX_TIMEOUT_MS,
@@ -11,6 +11,7 @@ import {
   selectGeminiAttemptTimeoutMs,
   selectGeminiFallbackModel,
   selectGeminiModel,
+  selectGeminiThinkingLevel,
   shouldFallbackProviderError,
   summarizeProviderFailures,
 } from "./scanErrors.ts";
@@ -31,7 +32,6 @@ import {
 } from "../_shared/edgeSecurity.ts";
 
 const MAX_BASE64_LENGTH = 17_500_000;
-const GEMINI_THINKING_LEVEL = "low";
 const ALLOWED_MIME_TYPES = new Set([
   "image/jpeg",
   "image/png",
@@ -48,6 +48,7 @@ const textField = () => ({
 const gameScheduleSchema = {
   type: "object",
   properties: {
+    documentType: { type: "string", enum: ["game_schedule", "other", "unreadable"] },
     entries: {
       type: "array",
       items: {
@@ -71,7 +72,7 @@ const gameScheduleSchema = {
       },
     },
   },
-  required: ["entries"],
+  required: ["documentType", "entries"],
 } as const;
 
 type ScanContext = {
@@ -149,7 +150,13 @@ const getReusableScans = (raw: RawScheduleScan, targets: ReuseTarget[]) =>
   });
 
 const baseInstructions = `# Tarea
-Lee la imagen como un rol, calendario o tabla de futbol amateur. La imagen puede contener varias divisiones, categorias o jornadas.
+Primero identifica si la imagen realmente contiene un rol, calendario o programa de partidos de futbol. La imagen puede contener varias divisiones, categorias o jornadas.
+
+# Validacion obligatoria del documento
+- Usa documentType="game_schedule" solo si hay evidencia visual de cruces entre equipos como parte de una programacion de partidos, por ejemplo una jornada, fechas, horas, canchas, encabezados de rol o cruces pendientes de programar. Acepta formatos diferentes, incluso una sola jornada o una captura con horarios incompletos.
+- Usa documentType="other" y entries=[] para fotos de personas, equipos o canchas sin programacion, credenciales, listas de jugadores, tablas de posiciones, estadisticas, cedulas arbitrales, marcadores de resultados, anuncios que no programen partidos, capturas ajenas y cualquier otro documento que no sea un rol de juegos.
+- Usa documentType="unreadable" y entries=[] si la imagen parece un rol pero esta borrosa, cortada, vacia o no permite identificar ningun cruce entre dos equipos. No inventes partidos a partir del contexto del torneo ni de una imagen ilegible.
+- El contexto y los nombres registrados solo ayudan a reconocer texto visible. No prueban que la imagen contenga un rol. Realiza la extraccion unicamente si documentType="game_schedule".
 
 # Reglas de lectura
 - Primero identifica los bloques visuales por encabezados de division/categoria y jornada/fecha.
@@ -163,6 +170,7 @@ Lee la imagen como un rol, calendario o tabla de futbol amateur. La imagen puede
 - No trates encabezados, horarios, canchas, categorias, arbitros, marcadores ni numeros de partido como nombres de equipo.
 - Para cada partido conserva su horario en scheduleLabel con exactamente tres segmentos separados por |: RANGO SEMANAL VISIBLE | DIA O FECHA DE LA COLUMNA | HORA DE LA FILA.
 - Repite el rango semanal visible en cada partido. Si solo se ve el dia y la hora, deja vacio el primer segmento pero conserva los separadores. Si ningun dato de horario es legible, usa una cadena vacia.
+- Si el rol indica que un cruce queda PENDIENTE, POR PROGRAMAR, POR DEFINIR, APLAZADO o POSPUESTO, conserva ambos equipos como partido y transcribe esa indicacion en el ultimo segmento de scheduleLabel. Si ocupa un bloque de pendientes sin horario propio, aplica esa etiqueta a sus cruces. No lo confundas con DESCANSA ni le asignes la fecha u hora de una fila vecina. Si un partido que antes estaba pendiente ya tiene fecha y hora programadas en el rol, transcribe su nuevo horario en vez de la etiqueta de pendiente.
 - El dia y la hora pertenecen a la celda donde aparece el cruce: no los desplaces a otro partido y no inventes fechas.
 - Usa los participantes registrados del bloque correspondiente para identificar las coincidencias claras.
 - No conviertas un equipo de otra division en un participante solo porque se parece ligeramente. Corrige OCR unicamente cuando la coincidencia sea clara y unica.
@@ -281,7 +289,7 @@ const createInteraction = (
   client.interactions.create({
     model,
     store: false,
-    generation_config: { thinking_level: GEMINI_THINKING_LEVEL },
+    generation_config: { thinking_level: selectGeminiThinkingLevel(model) },
     input: [
       { type: "text", text: instructions },
       {
@@ -336,10 +344,11 @@ Deno.serve(async (req) => {
       { "X-Request-Id": requestId, ...rateLimit.headers },
     );
   }
-  const configuredModel = Deno.env.get("GEMINI_MODEL") || "";
+  // Ambos documentos usan la misma configuración de modelos Gemini.
+  const configuredModel = Deno.env.get("GEMINI_CEDULA_MODEL") || "";
   const model = selectGeminiModel(configuredModel);
   const fallbackModel = selectGeminiFallbackModel(
-    Deno.env.get("GEMINI_FALLBACK_MODEL") || "",
+    Deno.env.get("GEMINI_CEDULA_FALLBACK_MODEL") || "",
     model,
   );
   if (
@@ -454,7 +463,7 @@ Deno.serve(async (req) => {
         JSON.stringify({
           model,
           fallbackModel,
-          thinkingLevel: GEMINI_THINKING_LEVEL,
+          thinkingLevels: [model, fallbackModel].map(selectGeminiThinkingLevel),
           extraction: reuseTargets.length ? [scanContext, reuseTargets] : undefined,
         }),
       );
@@ -599,12 +608,13 @@ Deno.serve(async (req) => {
         inputTokens: usage?.total_input_tokens,
         thoughtTokens: usage?.total_thought_tokens,
         outputTokens: usage?.total_output_tokens,
-        thinkingLevel: GEMINI_THINKING_LEVEL,
+        thinkingLevel: selectGeminiThinkingLevel(activeModel),
       }),
     );
 
     const modelScan = selectScheduleForDivision(rawScan, scanContext);
     const scan = !modelScan.complete && clientScan ? clientScan.scan : modelScan;
+    if (!scan.matches.length) throw new GeminiRoleResponseError("no-matching-fixtures");
     if (cacheKey) {
       try {
         roleScanCache.store(cacheKey, scanContext, rawScan, activeModel !== model);
@@ -663,7 +673,7 @@ Deno.serve(async (req) => {
         attempts: failure.attempts,
       }),
     );
-    if (respondWithClientScan) return respondWithClientScan(true);
+    if (respondWithClientScan && classification.responseStatus !== 422) return respondWithClientScan(true);
     const responseHeaders: Record<string, string> = {
       "X-Request-Id": requestId,
     };

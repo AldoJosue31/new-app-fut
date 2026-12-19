@@ -24,6 +24,8 @@ export const ConfirmModal = ({
   variant = "default",
   cancelText = "Cancelar",
   onCancel,
+  dialogRef,
+  confirmButtonRef,
   children             // <-- Nueva prop para inyectar contenido extra (como los números grandes)
 }) => {
   return (
@@ -32,6 +34,7 @@ export const ConfirmModal = ({
       onClose={onClose}
       title={title}
       width={width}
+      dialogRef={dialogRef}
       closeOnOverlayClick={false}
       showCloseButton={!loading}
     >
@@ -58,7 +61,7 @@ export const ConfirmModal = ({
             {variant === "review" ? (
               <>
                 <button type="button" className="review-secondary" onClick={onCancel || onClose}>{cancelText}</button>
-                <button type="button" className="review-primary" onClick={onConfirm} disabled={confirmDisabled}>
+                <button ref={confirmButtonRef} type="button" className="review-primary" onClick={onConfirm} disabled={confirmDisabled}>
                   {confirmIcon}{confirmText}
                 </button>
               </>

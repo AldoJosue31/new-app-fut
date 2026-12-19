@@ -1,11 +1,11 @@
 import { ScanShell, ScanBody, PanelHeading } from "../TournamentScanLayout";
 import { ModalFooter } from "../TournamentModal";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import styled, { keyframes } from "styled-components";
+import styled from "styled-components";
 import {
     RiArrowLeftLine,
     RiCalendarEventLine,
-    RiCameraLine,
+    RiErrorWarningLine,
     RiFileImageLine,
     RiRefreshLine,
     RiScan2Line,
@@ -17,16 +17,25 @@ import { findBestScanMatch } from "../../../../../utils/cedulaScanMatching";
 import {
     normalizeScannedDate,
     normalizeScannedTime,
+    normalizeRoleScanSchedule,
 } from "../../../../../utils/scannedScheduleUtils";
 import { sameSharedRoleWindow } from "../../../../../utils/sharedRoleScan.js";
+import { prepareImageForScan } from "../../../../../utils/scanImageUtils";
+import { useCedulaImageInput } from "../../../../../hooks/useCedulaImageInput.js";
+import { useCedulaPreviewZoom } from "../../../../../hooks/useCedulaPreviewZoom.js";
+import { useScanEnterShortcut } from "../../../../../hooks/useScanEnterShortcut.js";
+import { notify } from "../../../../../lib/notifications/notify.js";
+import { CedulaImagePicker } from "../planificacion/result_modal_components/CedulaImagePicker";
 import {
-    MAX_SCAN_IMAGE_BYTES,
-    isPotentialImageFile,
-    prepareImageForScan,
-} from "../../../../../utils/scanImageUtils";
+    PrimaryAction, SecondaryAction, PreviewFrame, PreviewFallback, ScanningOverlay,
+    ScanMatchContext, ScanErrorNotice, ScanShortcut, ScanProgressButton,
+    ReviewWorkspace, ReviewScrollArea, ReviewMediaPanel, ReviewMediaHeader,
+    ReviewPreviewFrame, ReviewSidebar,
+} from "../planificacion/result_modal_components/CedulaFlowPrimitives";
 
 const BYE_TEAM = { id: "BYE", name: "DESCANSA", img: null, isBye: true };
 const SCAN_COOLDOWN_STORAGE_KEY = "rol-juego-scan-cooldown-until";
+const REJECTED_ROLE_CODES = new Set(["SCAN_NOT_ROLE_DOCUMENT", "SCAN_UNREADABLE_DOCUMENT", "SCAN_ROLE_MISMATCH"]);
 
 const readScanCooldownUntil = () => {
     if (typeof window === "undefined") return 0;
@@ -121,6 +130,7 @@ const emptyReviewRow = (index) => ({
     visitorId: "",
     date: "",
     time: "",
+    schedulePending: true,
     rawSchedule: null,
 });
 
@@ -140,8 +150,7 @@ const buildRolJuegoReview = (scan, teams) => {
                 rawVisitor: String(match?.visitorTeam || ""),
                 localId: local ? String(local.id) : "",
                 visitorId: visitor ? String(visitor.id) : "",
-                date: normalizeScannedDate(match?.date),
-                time: normalizeScannedTime(match?.time),
+                ...normalizeRoleScanSchedule(match),
                 rawSchedule: match?.rawSchedule || null,
             };
         });
@@ -169,6 +178,7 @@ export function RolJuegoScanFlow({
     savedDraft = null,
     getReuseTargets = null,
     onCancel,
+    onScanningChange,
     onApply,
 }) {
     const [file, setFile] = useState(null);
@@ -185,34 +195,26 @@ export function RolJuegoScanFlow({
     const [byeId, setByeId] = useState(initialReview?.byeId || "");
     const [rawBye, setRawBye] = useState("");
     const [preserveDetectedSchedule, setPreserveDetectedSchedule] = useState(() =>
-        Boolean(initialReview && !savedWindowDiffers && initialReview.rows.every((row) => row.date && row.time)));
+        Boolean(initialReview && !savedWindowDiffers && initialReview.rows.some((row) => !row.schedulePending && row.date && row.time)));
     const [reusableScans, setReusableScans] = useState([]);
     const [selectedJornadaIds, setSelectedJornadaIds] = useState([]);
     const [reuseUnavailable, setReuseUnavailable] = useState(false);
     const [scanning, setScanning] = useState(false);
     const [scanProgress, setScanProgress] = useState(0);
+    const [scanElapsedSeconds, setScanElapsedSeconds] = useState(0);
     const [errorMessage, setErrorMessage] = useState("");
+    const [invalidRoleImage, setInvalidRoleImage] = useState(false);
     const [cooldownUntil, setCooldownUntil] = useState(0);
     const [cooldownSeconds, setCooldownSeconds] = useState(0);
     const [cooldownHydrated, setCooldownHydrated] = useState(false);
-    const [coarseDevice, setCoarseDevice] = useState(false);
-    const uploadInputRef = useRef(null);
-    const cameraInputRef = useRef(null);
     const progressTimerRef = useRef(null);
     const preparedImageRef = useRef(null);
     const scanInFlightRef = useRef(false);
+    const scanGenerationRef = useRef(0);
     const cooldownUntilRef = useRef(0);
 
     const expectedMatches = Math.floor(teams.length / 2);
     const needsBye = teams.length % 2 === 1;
-
-    useEffect(() => {
-        const query = window.matchMedia("(pointer: coarse), (max-width: 1024px)");
-        const update = () => setCoarseDevice(query.matches);
-        update();
-        query.addEventListener?.("change", update);
-        return () => query.removeEventListener?.("change", update);
-    }, []);
 
     useEffect(() => {
         const storedCooldownUntil = readScanCooldownUntil();
@@ -227,8 +229,12 @@ export function RolJuegoScanFlow({
     }, [previewUrl]);
 
     useEffect(() => () => {
+        scanGenerationRef.current += 1;
+        scanInFlightRef.current = false;
         if (progressTimerRef.current) window.clearInterval(progressTimerRef.current);
-    }, []);
+        progressTimerRef.current = null;
+        onScanningChange?.(false);
+    }, [onScanningChange]);
 
     useEffect(() => {
         if (!cooldownHydrated) return undefined;
@@ -261,19 +267,7 @@ export function RolJuegoScanFlow({
 
     const selectFile = useCallback((nextFile) => {
         if (!nextFile) return;
-        if (!isPotentialImageFile(nextFile)) {
-            setErrorMessage("Selecciona un archivo de imagen.");
-            return;
-        }
-        if (nextFile.size > MAX_SCAN_IMAGE_BYTES) {
-            setErrorMessage("La imagen debe pesar menos de 12 MB.");
-            return;
-        }
-
-        setPreviewUrl((current) => {
-            if (current) URL.revokeObjectURL(current);
-            return URL.createObjectURL(nextFile);
-        });
+        setPreviewUrl(URL.createObjectURL(nextFile));
         setFile(nextFile);
         preparedImageRef.current = fileToScanPayload(nextFile);
         setPreviewAvailable(null);
@@ -285,21 +279,17 @@ export function RolJuegoScanFlow({
         setSelectedJornadaIds([]);
         setReuseUnavailable(false);
         setErrorMessage("");
+        setInvalidRoleImage(false);
         setScanProgress(0);
     }, []);
 
-    useEffect(() => {
-        if (savedDraft) return undefined;
-        const handlePaste = (event) => {
-            const pastedFile = [...(event.clipboardData?.files || [])]
-                .find((item) => item.type?.startsWith("image/"));
-            if (!pastedFile) return;
-            event.preventDefault();
-            selectFile(pastedFile);
-        };
-        window.addEventListener("paste", handlePaste);
-        return () => window.removeEventListener("paste", handlePaste);
-    }, [savedDraft, selectFile]);
+    const showImageNotice = useCallback((message, type) => {
+        if (type === "success") notify.success(message);
+        else setErrorMessage(message);
+    }, []);
+    const imageInput = useCedulaImageInput({ onSelect: selectFile, showToast: showImageNotice, disabled: scanning || Boolean(savedDraft) });
+    const { coarseDevice } = imageInput;
+    const { zoomClicks, handlers: reviewPreviewZoomHandlers } = useCedulaPreviewZoom({ coarseDevice });
 
     const scanContext = useMemo(() => ({
         divisionName,
@@ -320,13 +310,15 @@ export function RolJuegoScanFlow({
         ) + (needsBye && !byeId ? 1 : 0);
         const allTeamsUsed = new Set(selectedIds).size === teams.length;
         const completeScheduleRows = reviewRows.filter(
-            (row) => normalizeScannedDate(row.date) && normalizeScannedTime(row.time)
+            (row) => !row.schedulePending && normalizeScannedDate(row.date) && normalizeScannedTime(row.time)
         ).length;
+        const pendingScheduleRows = reviewRows.filter((row) => row.schedulePending).length;
         return {
             duplicates: new Set(duplicates),
             missingSlots,
             completeScheduleRows,
-            scheduleIsValid: !preserveDetectedSchedule || completeScheduleRows === expectedMatches,
+            pendingScheduleRows,
+            scheduleIsValid: !preserveDetectedSchedule || completeScheduleRows + pendingScheduleRows === expectedMatches,
             isValid: reviewRows.length === expectedMatches
                 && missingSlots === 0
                 && duplicates.length === 0
@@ -335,49 +327,65 @@ export function RolJuegoScanFlow({
     }, [byeId, expectedMatches, needsBye, preserveDetectedSchedule, reviewRows, teams.length]);
 
     const scanImage = async () => {
-        if (!file || scanInFlightRef.current || Date.now() < cooldownUntilRef.current) return;
+        if (!file || invalidRoleImage || !cooldownHydrated || scanInFlightRef.current || Date.now() < cooldownUntilRef.current) return;
         scanInFlightRef.current = true;
+        const generation = ++scanGenerationRef.current;
+        const isCurrent = () => generation === scanGenerationRef.current;
+        const startedAt = Date.now();
         setScanning(true);
+        onScanningChange?.(true);
         setErrorMessage("");
         setReuseUnavailable(false);
         setScanProgress(6);
+        setScanElapsedSeconds(0);
         progressTimerRef.current = window.setInterval(() => {
+            setScanElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
             setScanProgress((current) => current < 90 ? Math.min(90, current + (current < 50 ? 4 : 2)) : current);
         }, 420);
 
         try {
             const targetsRequest = getReuseTargets?.().catch(() => {
-                setReuseUnavailable(true);
+                if (isCurrent()) setReuseUnavailable(true);
                 return [];
             });
             const image = await (preparedImageRef.current || fileToScanPayload(file));
+            if (!isCurrent()) return;
             setScanProgress((current) => Math.max(current, 18));
             let localScan = null;
             try {
                 const { runLocalRoleOcr } = await import(
                     "../../../../../utils/rolJuegoLocalOcr"
                 );
+                if (!isCurrent()) return;
                 localScan = await runLocalRoleOcr(image.blob, scanContext);
             } catch (localError) {
                 // La lectura local es una optimizacion: cualquier incompatibilidad
                 // de WASM, Worker o modelos conserva el flujo remoto actual.
                 console.info("OCR local de rol no disponible; usando respaldo remoto.", localError);
             }
+            if (!isCurrent()) return;
             setScanProgress((current) => Math.max(current, 58));
             // Edge vuelve a validar participantes, cobertura y confianza incluso
             // cuando el navegador pudo resolver toda la jornada. Si la lectura
             // local es fiable, la funcion responde sin consumir Gemini.
             const reuseTargets = await targetsRequest || [];
+            if (!isCurrent()) return;
             const data = await invokeScanFunction(
                 image,
                 { ...scanContext, reuseTargets },
                 localScan?.clientOcr || null,
             );
+            if (!isCurrent()) return;
             if (!data?.scan) throw new Error(data?.error || "La función no devolvió datos del escaneo.");
+            const review = buildRolJuegoReview(data.scan, teams);
+            if (!review.rows.some((row) => row.localId && row.visitorId)) {
+                throw Object.assign(new Error("No se identificaron partidos del rol de juegos para esta división. Selecciona otra imagen."), {
+                    code: "SCAN_ROLE_MISMATCH",
+                });
+            }
             if (progressTimerRef.current) window.clearInterval(progressTimerRef.current);
             progressTimerRef.current = null;
             setScanProgress(100);
-            const review = buildRolJuegoReview(data.scan, teams);
             const scansByJornadaId = new Map((data.reusableScans || []).map(({ jornadaId, scan }) => [jornadaId, scan]));
             setReusableScans(reuseTargets.flatMap((target) => {
                 const scan = scansByJornadaId.get(target.jornadaId);
@@ -390,20 +398,30 @@ export function RolJuegoScanFlow({
             setByeId(review.byeId);
             setRawBye(review.rawBye);
             setPreserveDetectedSchedule(
-                review.rows.length === expectedMatches &&
-                review.rows.every((row) => row.date && row.time)
+                review.rows.some((row) => !row.schedulePending && row.date && row.time)
             );
         } catch (error) {
+            if (!isCurrent()) return;
             if (error?.retryAfterSeconds > 0) startScanCooldown(error.retryAfterSeconds);
+            setInvalidRoleImage(REJECTED_ROLE_CODES.has(error?.code));
             setErrorMessage(error?.message || "No se pudo escanear el rol de juego.");
             setScanProgress(0);
         } finally {
-            scanInFlightRef.current = false;
-            if (progressTimerRef.current) window.clearInterval(progressTimerRef.current);
-            progressTimerRef.current = null;
-            setScanning(false);
+            if (isCurrent()) {
+                scanInFlightRef.current = false;
+                if (progressTimerRef.current) window.clearInterval(progressTimerRef.current);
+                progressTimerRef.current = null;
+                setScanning(false);
+                onScanningChange?.(false);
+            }
         }
     };
+
+    useScanEnterShortcut({
+        enabled: Boolean(file && !hasReview),
+        canScan: () => !invalidRoleImage && cooldownHydrated && !scanInFlightRef.current && Date.now() >= cooldownUntilRef.current,
+        onScan: scanImage,
+    });
 
     const updateRow = (rowId, field, value) => {
         setReviewRows((current) => current.map((row) => row.id === rowId ? { ...row, [field]: value } : row));
@@ -415,8 +433,9 @@ export function RolJuegoScanFlow({
         const pairs = reviewRows.map((row) => ({
             local: teamMap.get(row.localId),
             visitante: teamMap.get(row.visitorId),
-            scannedDate: preserveDetectedSchedule ? normalizeScannedDate(row.date) : "",
-            scannedTime: preserveDetectedSchedule ? normalizeScannedTime(row.time) : "",
+            scannedDate: preserveDetectedSchedule && !row.schedulePending ? normalizeScannedDate(row.date) : "",
+            scannedTime: preserveDetectedSchedule && !row.schedulePending ? normalizeScannedTime(row.time) : "",
+            schedulePending: row.schedulePending,
         }));
         if (needsBye) {
             pairs.push({
@@ -432,96 +451,90 @@ export function RolJuegoScanFlow({
         });
     };
 
+    const roleContext = (
+        <RoleScanContext aria-label={`Rol a escanear: ${roundTitle}`}>
+            <span className="context-label">Rol a escanear</span>
+            <div className="context-teams">
+                <strong title={roundTitle}>{roundTitle}</strong>
+                <span className="context-versus">{teams.length} equipos</span>
+            </div>
+            <span className="context-schedule">{[divisionName, tournamentName].filter(Boolean).join(" · ")}</span>
+        </RoleScanContext>
+    );
+    const scanErrorNotice = errorMessage && (
+        <ScanErrorNotice role="alert">
+            <RiErrorWarningLine aria-hidden="true" />
+            <div>
+                <strong>{errorMessage}</strong>
+                {file && <p>{invalidRoleImage
+                    ? "Selecciona otra imagen del rol de juegos."
+                    : cooldownSeconds > 0
+                    ? `Puedes volver a intentar en ${formatCooldown(cooldownSeconds)}. La imagen sigue lista.`
+                    : "La imagen sigue lista para volver a intentar."}</p>}
+            </div>
+        </ScanErrorNotice>
+    );
+
     if (!file && !savedDraft) {
         return (
             <ScanShell>
                 <PanelHeading>
                     <button type="button" onClick={onCancel} aria-label="Volver al fixture"><RiArrowLeftLine /></button>
                     <div>
-                        <h4>Escanear rol de juego · {roundTitle}</h4>
+                        <h4>Escanear rol de juegos</h4>
                         <p>{getReuseTargets
                             ? "Sube una imagen de esta jornada. Si incluye otras divisiones, podrás guardar sus cruces para revisarlos después."
                             : "Sube una imagen clara con los cruces de esta jornada."}</p>
                     </div>
                 </PanelHeading>
-                <ScanBody>
-                    <UploadZone type="button" onClick={() => uploadInputRef.current?.click()}>
-                        <RiFileImageLine />
-                        <strong>Cargar imagen del rol</strong>
-                        <span>{coarseDevice ? "Puedes elegir una foto o tomarla ahora" : "También puedes pegarla con Ctrl/Cmd + V"}</span>
-                    </UploadZone>
-                    {errorMessage && <ErrorNotice role="alert">{errorMessage}</ErrorNotice>}
-                </ScanBody>
-                <ModalFooter>
-                    <SecondaryAction type="button" onClick={onCancel}>Cancelar</SecondaryAction>
-                    {coarseDevice && (
-                        <SecondaryAction type="button" onClick={() => cameraInputRef.current?.click()}>
-                            <RiCameraLine /> Tomar foto
-                        </SecondaryAction>
-                    )}
-                    <PrimaryAction type="button" onClick={() => uploadInputRef.current?.click()}>
-                        <RiFileImageLine /> Elegir imagen
-                    </PrimaryAction>
-                </ModalFooter>
-                <input
-                    ref={uploadInputRef}
-                    hidden
-                    type="file"
-                    accept="image/*"
-                    onChange={(event) => {
-                        const nextFile = event.target.files?.[0];
-                        event.target.value = "";
-                        selectFile(nextFile);
-                    }}
-                />
-                <input
-                    ref={cameraInputRef}
-                    hidden
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    onChange={(event) => {
-                        const nextFile = event.target.files?.[0];
-                        event.target.value = "";
-                        selectFile(nextFile);
-                    }}
-                />
+                <CedulaImagePicker input={imageInput} documentName="rol de juegos" notice={scanErrorNotice}>
+                    {roleContext}
+                </CedulaImagePicker>
             </ScanShell>
         );
     }
 
     if (!hasReview) {
+        const cooldownLabel = formatCooldown(cooldownSeconds);
+        const scanStatus = scanProgress < 18 ? "Preparando imagen" : scanElapsedSeconds >= 45 ? "La lectura sigue en curso" : "Leyendo rol de juegos";
         return (
             <ScanShell>
                 <PanelHeading>
                     <button type="button" onClick={onCancel} aria-label="Volver al fixture"><RiArrowLeftLine /></button>
-                    <div><h4>Vista previa · {roundTitle}</h4><p>Comprueba que todos los nombres y cruces sean legibles.</p></div>
+                    <div><h4>Vista previa</h4><p>Comprueba que nombres, cruces y horarios sean legibles.</p></div>
                 </PanelHeading>
                 <ScanBody>
+                    {roleContext}
                     <PreviewFrame aria-busy={scanning}>
                         {previewAvailable !== false ? (
                             <img src={previewUrl} alt="Rol de juego seleccionado" onLoad={() => setPreviewAvailable(true)} onError={() => setPreviewAvailable(false)} />
                         ) : (
-                            <PreviewFallback><RiFileImageLine /><strong>Imagen lista para escanear</strong><span>{file.name}</span></PreviewFallback>
+                            <PreviewFallback><RiFileImageLine /><strong>Imagen lista para escanear</strong><span>{file.name}</span><small>{(file.size / (1024 * 1024)).toFixed(1)} MB · La vista previa no es compatible con este formato</small></PreviewFallback>
                         )}
                         {scanning && (
                             <ScanningOverlay aria-live="polite">
                                 <div className="scan-line" />
-                                <div className="scan-status"><RiScan2Line /><span>Interpretando cruces</span><strong>{scanProgress}%</strong></div>
+                                <div className="scan-status"><RiScan2Line /><span>{scanStatus}</span><strong>{scanElapsedSeconds}s</strong></div>
                             </ScanningOverlay>
                         )}
                     </PreviewFrame>
-                    {errorMessage && <ErrorNotice role="alert">{errorMessage}</ErrorNotice>}
+                    {scanErrorNotice}
                 </ScanBody>
                 <ModalFooter>
-                    <SecondaryAction type="button" disabled={scanning} onClick={() => { preparedImageRef.current = null; setFile(null); }}>
+                    {!coarseDevice && !scanning && !invalidRoleImage && cooldownSeconds === 0 && <ScanShortcut aria-hidden="true">Presiona <kbd>Enter</kbd> para escanear</ScanShortcut>}
+                    <SecondaryAction type="button" disabled={scanning} onClick={() => { preparedImageRef.current = null; setFile(null); setPreviewUrl(""); setErrorMessage(""); setInvalidRoleImage(false); }}>
                         <RiRefreshLine /> Cambiar imagen
                     </SecondaryAction>
-                    <PrimaryAction type="button" disabled={scanning || cooldownSeconds > 0} onClick={scanImage}>
-                        <RiScan2Line /> {scanning
-                            ? `Escaneando ${scanProgress}%`
-                            : cooldownSeconds > 0 ? `Reintentar en ${formatCooldown(cooldownSeconds)}` : "Escanear rol"}
-                    </PrimaryAction>
+                    <ScanProgressButton
+                        type="button" disabled={scanning || invalidRoleImage || !cooldownHydrated || cooldownSeconds > 0}
+                        onClick={scanImage} aria-keyshortcuts="Enter" $scanning={scanning} $progress={scanning ? scanProgress : 100}
+                        aria-label={scanning ? `${scanStatus}, ${scanElapsedSeconds} segundos` : invalidRoleImage ? "Imagen no válida" : cooldownSeconds > 0 ? `Reintentar escaneo en ${cooldownLabel}` : "Escanear rol"}
+                    >
+                        <span className="button-content"><RiScan2Line /> {scanning
+                            ? `Leyendo · ${scanElapsedSeconds}s`
+                            : invalidRoleImage ? "Imagen no válida" : cooldownSeconds > 0 ? `Reintentar en ${cooldownLabel}` : errorMessage ? "Reintentar" : "Escanear rol"}
+                        </span>
+                    </ScanProgressButton>
                 </ModalFooter>
             </ScanShell>
         );
@@ -533,139 +546,173 @@ export function RolJuegoScanFlow({
                 <button type="button" onClick={savedDraft ? onCancel : () => setHasReview(false)} aria-label={savedDraft ? "Volver al fixture" : "Volver a la imagen"}><RiArrowLeftLine /></button>
                 <div><h4>Revisar cruces · {roundTitle}</h4><p>Confirma que cada equipo aparezca una sola vez antes de bloquear la jornada.</p></div>
             </PanelHeading>
-            <ScanBody>
-                {savedDraft && <ReuseNotice>Rol guardado desde {savedDraft.payload.sourceDivision}.</ReuseNotice>}
-                {savedWindowDiffers && (
-                    <ReuseNotice>Las fechas de esta jornada difieren de las del rol guardado. Revísalas antes de guardar los horarios.</ReuseNotice>
-                )}
-
-                <ReviewSummary $valid={reviewValidation.isValid}>
-                    <strong>{reviewValidation.isValid ? "Jornada completa" : "Revisión necesaria"}</strong>
-                    <span>{reviewValidation.isValid ? `${teams.length} equipos interpretados` : "Completa los campos marcados y elimina equipos repetidos."}</span>
-                </ReviewSummary>
-
-                <ScheduleOption $active={preserveDetectedSchedule}>
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={preserveDetectedSchedule}
-                            onChange={(event) => setPreserveDetectedSchedule(event.target.checked)}
-                        />
-                        <span>
-                            <strong>Guardar fechas y horas detectadas</strong>
-                            <small>Es opcional. Puedes corregirlas antes de aplicar la jornada.</small>
-                        </span>
-                    </label>
-                    <ScheduleCount $complete={reviewValidation.completeScheduleRows === expectedMatches}>
-                        {reviewValidation.completeScheduleRows}/{expectedMatches} horarios completos
-                    </ScheduleCount>
-                </ScheduleOption>
-
-                <MatchReviewList>
-                    {reviewRows.map((row, index) => (
-                        <MatchReviewRow key={row.id}>
-                            <span className="match-number">{index + 1}</span>
-                            <TeamSelect $invalid={!row.localId || reviewValidation.duplicates.has(row.localId)}>
-                                <label htmlFor={`${row.id}-local`}>Local</label>
-                                <select id={`${row.id}-local`} value={row.localId} onChange={(event) => updateRow(row.id, "localId", event.target.value)}>
-                                    <option value="">Selecciona equipo</option>
-                                    {teams.map((team) => <option key={team.id} value={String(team.id)}>{team.name}</option>)}
-                                </select>
-                                {row.rawLocal && <small>Leído como: {row.rawLocal}</small>}
-                            </TeamSelect>
-                            <Versus>VS</Versus>
-                            <TeamSelect $invalid={!row.visitorId || reviewValidation.duplicates.has(row.visitorId)}>
-                                <label htmlFor={`${row.id}-visitor`}>Visitante</label>
-                                <select id={`${row.id}-visitor`} value={row.visitorId} onChange={(event) => updateRow(row.id, "visitorId", event.target.value)}>
-                                    <option value="">Selecciona equipo</option>
-                                    {teams.map((team) => <option key={team.id} value={String(team.id)}>{team.name}</option>)}
-                                </select>
-                                {row.rawVisitor && <small>Leído como: {row.rawVisitor}</small>}
-                            </TeamSelect>
-                            <ScheduleFields
-                                $invalid={preserveDetectedSchedule && !(normalizeScannedDate(row.date) && normalizeScannedTime(row.time))}
+            <ReviewScrollArea tabIndex={0} aria-label="Revisión del rol de juegos">
+                <RoleReviewWorkspace $hasImage={Boolean(file)}>
+                    {file && (
+                        <ReviewMediaPanel aria-labelledby="role-review-image-title">
+                            <ReviewMediaHeader>
+                                <div><span>Documento escaneado</span><strong id="role-review-image-title">Rol capturado</strong></div>
+                                <small>Pasa el cursor para ampliar. Clic o rueda ajustan el zoom. En móvil mantiene la vista completa.</small>
+                            </ReviewMediaHeader>
+                            <ReviewPreviewFrame
+                                $zoomClicks={zoomClicks}
+                                role="button" tabIndex={0}
+                                aria-label="Vista ampliable del rol de juegos. Haz clic o usa la rueda para ajustar el zoom."
+                                {...reviewPreviewZoomHandlers}
                             >
-                                <div>
-                                    <label htmlFor={`${row.id}-date`}><RiCalendarEventLine /> Fecha</label>
-                                    <input
-                                        id={`${row.id}-date`}
-                                        type="date"
-                                        value={row.date}
-                                        onChange={(event) => updateRow(row.id, "date", event.target.value)}
-                                    />
-                                </div>
-                                <div>
-                                    <label htmlFor={`${row.id}-time`}><RiTimeLine /> Hora</label>
-                                    <input
-                                        id={`${row.id}-time`}
-                                        type="time"
-                                        value={row.time}
-                                        onChange={(event) => updateRow(row.id, "time", event.target.value)}
-                                    />
-                                </div>
-                                <small>
-                                    {row.rawSchedule?.weekdayLabel || row.rawSchedule?.dateLabel || row.rawSchedule?.timeLabel
-                                        ? `Detectado: ${[
-                                            row.rawSchedule?.weekdayLabel || row.rawSchedule?.dateLabel,
-                                            row.rawSchedule?.timeLabel,
-                                        ].filter(Boolean).join(" · ")}`
-                                        : "Sin horario legible; puedes capturarlo manualmente."}
-                                </small>
-                            </ScheduleFields>
-                        </MatchReviewRow>
-                    ))}
-
-                    {needsBye && (
-                        <ByeReview $invalid={!byeId || reviewValidation.duplicates.has(byeId)}>
-                            <div><strong>Equipo que descansa</strong><span>La división tiene un número impar de participantes.</span></div>
-                            <div className="bye-control">
-                                <select value={byeId} onChange={(event) => setByeId(event.target.value)} aria-label="Equipo que descansa">
-                                    <option value="">Selecciona equipo</option>
-                                    {teams.map((team) => <option key={team.id} value={String(team.id)}>{team.name}</option>)}
-                                </select>
-                                {rawBye && <small>Leído como: {rawBye}</small>}
-                            </div>
-                        </ByeReview>
+                                {previewAvailable !== false ? (
+                                    <img src={previewUrl} alt="Rol de juego seleccionado" onLoad={() => setPreviewAvailable(true)} onError={() => setPreviewAvailable(false)} />
+                                ) : (
+                                    <PreviewFallback><RiFileImageLine /><strong>Imagen lista para revisar</strong><span>{file.name}</span></PreviewFallback>
+                                )}
+                            </ReviewPreviewFrame>
+                        </ReviewMediaPanel>
                     )}
-                </MatchReviewList>
+                    <ReviewSidebar>
+                        {savedDraft && <ReuseNotice>Rol guardado desde {savedDraft.payload.sourceDivision}.</ReuseNotice>}
+                        {savedWindowDiffers && (
+                            <ReuseNotice>Las fechas de esta jornada difieren de las del rol guardado. Revísalas antes de guardar los horarios.</ReuseNotice>
+                        )}
 
-                {reusableScans.length > 0 && (
-                    <ReuseOptions>
-                        <legend>Guardar el rol para otras divisiones</legend>
-                        {reusableScans.map(({ target }) => {
-                            const targetWindow = { start: target.roundStartDate, end: target.roundEndDate };
-                            const differentDates = !sameSharedRoleWindow(currentWindow, targetWindow);
-                            return (
-                                <label key={target.jornadaId}>
-                                    <input
-                                        type="checkbox"
-                                        checked={selectedJornadaIds.includes(target.jornadaId)}
-                                        onChange={(event) => {
-                                            const checked = event.target.checked;
-                                            setSelectedJornadaIds((ids) => checked
-                                                ? [...ids, target.jornadaId]
-                                                : ids.filter((id) => id !== target.jornadaId));
-                                        }}
-                                    />
-                                    <span>
-                                        <strong>{target.divisionName} · {target.roundTitle}</strong>
-                                        {differentDates && <small>Fechas distintas en esta división · {[targetWindow.start, targetWindow.end].filter(Boolean).join(" al ") || "sin fechas"}</small>}
-                                    </span>
-                                </label>
-                            );
-                        })}
-                        <p>Los borradores se crearán cuando guardes el fixture.</p>
-                    </ReuseOptions>
-                )}
-                {reuseUnavailable && <ReuseNotice>No se pudieron revisar las otras divisiones. Puedes aplicar los cruces de esta jornada.</ReuseNotice>}
-                {errorMessage && <ErrorNotice role="alert">{errorMessage}</ErrorNotice>}
-                {preserveDetectedSchedule && !reviewValidation.scheduleIsValid && (
-                    <ErrorNotice role="alert">
-                        Completa una fecha y una hora válidas para cada partido o desactiva el guardado de horarios.
-                    </ErrorNotice>
-                )}
-                {!savedDraft && <PrivacyNote>La imagen se usa solo para este análisis y no se guarda en el fixture.</PrivacyNote>}
-            </ScanBody>
+                        <ReviewSummary $valid={reviewValidation.isValid}>
+                            <strong>{reviewValidation.isValid ? "Jornada completa" : "Revisión necesaria"}</strong>
+                            <span>{reviewValidation.isValid ? `${teams.length} equipos interpretados` : "Completa los campos marcados y elimina equipos repetidos."}</span>
+                        </ReviewSummary>
+
+                        <ScheduleOption $active={preserveDetectedSchedule}>
+                            <label>
+                                <input
+                                    type="checkbox"
+                                    checked={preserveDetectedSchedule}
+                                    onChange={(event) => setPreserveDetectedSchedule(event.target.checked)}
+                                />
+                                <span>
+                                    <strong>Guardar fechas y horas detectadas</strong>
+                                    <small>Puedes corregirlas antes de aplicar. Los partidos marcados quedarán con la decisión de dejar pendiente.</small>
+                                </span>
+                            </label>
+                            <ScheduleCount $complete={reviewValidation.completeScheduleRows + reviewValidation.pendingScheduleRows === expectedMatches}>
+                                {reviewValidation.completeScheduleRows}/{expectedMatches} horarios completos
+                                {reviewValidation.pendingScheduleRows > 0 && ` · ${reviewValidation.pendingScheduleRows} pendientes`}
+                            </ScheduleCount>
+                        </ScheduleOption>
+
+                        <MatchReviewList>
+                            {reviewRows.map((row, index) => (
+                                <MatchReviewRow key={row.id}>
+                                    <span className="match-number">{index + 1}</span>
+                                    <TeamSelect $invalid={!row.localId || reviewValidation.duplicates.has(row.localId)}>
+                                        <label htmlFor={`${row.id}-local`}>Local</label>
+                                        <select id={`${row.id}-local`} value={row.localId} onChange={(event) => updateRow(row.id, "localId", event.target.value)}>
+                                            <option value="">Selecciona equipo</option>
+                                            {teams.map((team) => <option key={team.id} value={String(team.id)}>{team.name}</option>)}
+                                        </select>
+                                        {row.rawLocal && <small>Leído como: {row.rawLocal}</small>}
+                                    </TeamSelect>
+                                    <Versus>VS</Versus>
+                                    <TeamSelect $invalid={!row.visitorId || reviewValidation.duplicates.has(row.visitorId)}>
+                                        <label htmlFor={`${row.id}-visitor`}>Visitante</label>
+                                        <select id={`${row.id}-visitor`} value={row.visitorId} onChange={(event) => updateRow(row.id, "visitorId", event.target.value)}>
+                                            <option value="">Selecciona equipo</option>
+                                            {teams.map((team) => <option key={team.id} value={String(team.id)}>{team.name}</option>)}
+                                        </select>
+                                        {row.rawVisitor && <small>Leído como: {row.rawVisitor}</small>}
+                                    </TeamSelect>
+                                    <ScheduleFields
+                                        $invalid={preserveDetectedSchedule && !row.schedulePending && !(normalizeScannedDate(row.date) && normalizeScannedTime(row.time))}
+                                    >
+                                        <div>
+                                            <label htmlFor={`${row.id}-date`}><RiCalendarEventLine /> Fecha</label>
+                                            <input
+                                                id={`${row.id}-date`}
+                                                type="date"
+                                                value={row.date}
+                                                disabled={row.schedulePending}
+                                                onChange={(event) => updateRow(row.id, "date", event.target.value)}
+                                            />
+                                        </div>
+                                        <div>
+                                            <label htmlFor={`${row.id}-time`}><RiTimeLine /> Hora</label>
+                                            <input
+                                                id={`${row.id}-time`}
+                                                type="time"
+                                                value={row.time}
+                                                disabled={row.schedulePending}
+                                                onChange={(event) => updateRow(row.id, "time", event.target.value)}
+                                            />
+                                        </div>
+                                        <label className="pending-toggle">
+                                            <input type="checkbox" checked={row.schedulePending}
+                                                onChange={(event) => updateRow(row.id, "schedulePending", event.target.checked)} />
+                                            Dejar pendiente
+                                        </label>
+                                        <small>
+                                            {row.rawSchedule?.pendingLabel
+                                                ? `Detectado: ${row.rawSchedule.pendingLabel}`
+                                                : row.rawSchedule?.weekdayLabel || row.rawSchedule?.dateLabel || row.rawSchedule?.timeLabel
+                                                ? `Detectado: ${[
+                                                    row.rawSchedule?.weekdayLabel || row.rawSchedule?.dateLabel,
+                                                    row.rawSchedule?.timeLabel,
+                                                ].filter(Boolean).join(" · ")}`
+                                                : "Sin horario legible; puedes capturarlo manualmente."}
+                                        </small>
+                                    </ScheduleFields>
+                                </MatchReviewRow>
+                            ))}
+
+                            {needsBye && (
+                                <ByeReview $invalid={!byeId || reviewValidation.duplicates.has(byeId)}>
+                                    <div><strong>Equipo que descansa</strong><span>La división tiene un número impar de participantes.</span></div>
+                                    <div className="bye-control">
+                                        <select value={byeId} onChange={(event) => setByeId(event.target.value)} aria-label="Equipo que descansa">
+                                            <option value="">Selecciona equipo</option>
+                                            {teams.map((team) => <option key={team.id} value={String(team.id)}>{team.name}</option>)}
+                                        </select>
+                                        {rawBye && <small>Leído como: {rawBye}</small>}
+                                    </div>
+                                </ByeReview>
+                            )}
+                        </MatchReviewList>
+
+                        {reusableScans.length > 0 && (
+                            <ReuseOptions>
+                                <legend>Guardar el rol para otras divisiones</legend>
+                                {reusableScans.map(({ target }) => {
+                                    const targetWindow = { start: target.roundStartDate, end: target.roundEndDate };
+                                    const differentDates = !sameSharedRoleWindow(currentWindow, targetWindow);
+                                    return (
+                                        <label key={target.jornadaId}>
+                                            <input
+                                                type="checkbox"
+                                                checked={selectedJornadaIds.includes(target.jornadaId)}
+                                                onChange={(event) => {
+                                                    const checked = event.target.checked;
+                                                    setSelectedJornadaIds((ids) => checked
+                                                        ? [...ids, target.jornadaId]
+                                                        : ids.filter((id) => id !== target.jornadaId));
+                                                }}
+                                            />
+                                            <span>
+                                                <strong>{target.divisionName} · {target.roundTitle}</strong>
+                                                {differentDates && <small>Fechas distintas en esta división · {[targetWindow.start, targetWindow.end].filter(Boolean).join(" al ") || "sin fechas"}</small>}
+                                            </span>
+                                        </label>
+                                    );
+                                })}
+                                <p>Los borradores se crearán cuando guardes el fixture.</p>
+                            </ReuseOptions>
+                        )}
+                        {reuseUnavailable && <ReuseNotice>No se pudieron revisar las otras divisiones. Puedes aplicar los cruces de esta jornada.</ReuseNotice>}
+                        {errorMessage && <ErrorNotice role="alert">{errorMessage}</ErrorNotice>}
+                        {preserveDetectedSchedule && !reviewValidation.scheduleIsValid && (
+                            <ErrorNotice role="alert">
+                                Completa la fecha y hora de los partidos sin horario o márcalos como pendientes.
+                            </ErrorNotice>
+                        )}
+                        {!savedDraft && <PrivacyNote>La imagen se usa solo para este análisis y no se guarda en el fixture.</PrivacyNote>}
+                    </ReviewSidebar>
+                </RoleReviewWorkspace>
+            </ReviewScrollArea>
             <ModalFooter>
                 <SecondaryAction type="button" onClick={onCancel}>Cancelar</SecondaryAction>
                 <PrimaryAction
@@ -680,30 +727,13 @@ export function RolJuegoScanFlow({
     );
 }
 
-const scanSweep = keyframes`from{transform:translateY(-70px);opacity:0}12%{opacity:1}88%{opacity:1}to{transform:translateY(calc(100% + 10px));opacity:0}`;
-
-const UploadZone = styled.button`
-    width:100%;min-height:250px;border:2px dashed ${({theme})=>theme.bg4};border-radius:14px;background:${({theme})=>theme.bgcards};color:${({theme})=>theme.text};display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;cursor:pointer;
-    svg{font-size:2rem;color:${v.colorPrincipal};} strong{font-size:1rem;} span{font-size:.82rem;color:${({theme})=>theme.textFade};}
-    &:hover{border-color:${v.colorPrincipal};} &:focus-visible{outline:3px solid ${v.colorPrincipal}44;outline-offset:2px;}
+const RoleScanContext = styled(ScanMatchContext)`
+    .context-teams strong{max-width:100%;}
+    .context-schedule{max-width:36ch;white-space:normal;overflow-wrap:anywhere;}
 `;
-const PreviewFrame = styled.div`
-    position:relative;min-height:330px;max-height:52vh;border-radius:14px;overflow:hidden;background:#111820;display:grid;place-items:center;
-    img{width:100%;height:100%;max-height:52vh;object-fit:contain;display:block;}
+const RoleReviewWorkspace = styled(ReviewWorkspace)`
+    grid-template-columns: ${({ $hasImage }) => $hasImage ? undefined : "minmax(0,1fr)"};
 `;
-const PreviewFallback = styled.div`display:flex;flex-direction:column;align-items:center;gap:8px;color:#fff;padding:32px;text-align:center;svg{font-size:2rem;color:${v.colorPrincipal};}span{opacity:.7;font-size:.82rem;}`;
-const ScanningOverlay = styled.div`
-    position:absolute;inset:0;display:grid;place-items:center;background:rgba(7,14,20,.56);overflow:hidden;
-    .scan-line{position:absolute;left:4%;right:4%;top:0;height:70px;background:linear-gradient(to bottom,${v.colorPrincipal} 0 2px,${v.colorPrincipal}30 2px,transparent 70px);animation:${scanSweep} 2s cubic-bezier(.45,0,.55,1) infinite;}
-    .scan-status{position:relative;display:flex;align-items:center;gap:8px;padding:10px 13px;border-radius:10px;background:rgba(7,14,20,.92);color:#fff;font-size:.85rem;}.scan-status svg{color:${v.colorPrincipal};}.scan-status strong{font-variant-numeric:tabular-nums;}
-    @media(prefers-reduced-motion:reduce){.scan-line{animation:none;top:45%;}}
-`;
-const Action = styled.button`
-    min-height:42px;padding:9px 16px;border-radius:10px;font:inherit;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;
-    &:disabled{cursor:not-allowed;opacity:.55;} &:focus-visible{outline:3px solid ${v.colorPrincipal}44;outline-offset:2px;}
-`;
-const PrimaryAction = styled(Action)`border:1px solid ${v.colorPrincipal};background:${v.colorPrincipal};color:#fff;`;
-const SecondaryAction = styled(Action)`border:1px solid ${({theme})=>theme.bg4};background:${({theme})=>theme.bgcards};color:${({theme})=>theme.text};&:hover:not(:disabled){background:${({theme})=>theme.bg3};}`;
 const ErrorNotice = styled.div`padding:10px 12px;border-radius:10px;background:${v.colorError}14;color:${v.colorError};font-size:.86rem;font-weight:600;`;
 
 const ReuseNotice = styled.p`
@@ -748,8 +778,11 @@ const MatchReviewRow = styled.div`
     @media(max-width:650px){grid-template-columns:30px 1fr;align-items:start;.match-number{grid-row:1 / span 3;}.versus{display:none;}}
 `;
 const ScheduleFields = styled.div`
-    grid-column:2 / -1;display:grid;grid-template-columns:minmax(145px,1fr) minmax(125px,.8fr) minmax(190px,1.4fr);align-items:end;gap:10px;padding-top:10px;border-top:1px solid ${({theme})=>theme.bg3};
-    >div{display:flex;flex-direction:column;gap:4px;}label{display:flex;align-items:center;gap:5px;color:${({theme})=>theme.textFade};font-size:.72rem;font-weight:700;}label svg{color:${v.colorPrincipal};}input{width:100%;min-height:38px;border:1px solid ${({theme,$invalid})=>$invalid ? v.colorError : theme.bg4};border-radius:8px;background:${({theme})=>theme.bg2};color:${({theme})=>theme.text};padding:7px 9px;font:inherit;font-size:.84rem;}input:focus-visible{outline:3px solid ${v.colorPrincipal}35;outline-offset:1px;}small{align-self:center;color:${({theme})=>theme.textFade};font-size:.74rem;line-height:1.35;}
+    grid-column:2 / -1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;gap:10px;padding-top:10px;border-top:1px solid ${({theme})=>theme.bg3};
+    >div{display:flex;flex-direction:column;gap:4px;min-width:0;}label{display:flex;align-items:center;gap:5px;color:${({theme})=>theme.textFade};font-size:.72rem;font-weight:700;}label svg{color:${v.colorPrincipal};}input{box-sizing:border-box;width:100%;min-width:0;min-height:38px;border:1px solid ${({theme,$invalid})=>$invalid ? v.colorError : theme.bg4};border-radius:8px;background:${({theme})=>theme.bg2};color:${({theme})=>theme.text};padding:7px 9px;font:inherit;font-size:.84rem;}input:focus-visible{outline:3px solid ${v.colorPrincipal}35;outline-offset:1px;}small{grid-column:1/-1;align-self:center;color:${({theme})=>theme.textFade};font-size:.74rem;line-height:1.35;}
+    input:disabled{opacity:.55;}
+    .pending-toggle{grid-column:1/-1;gap:8px;min-height:32px;cursor:pointer;color:${({theme})=>theme.text};font-size:.82rem;}
+    .pending-toggle input{width:16px;height:16px;min-height:0;margin:0;padding:0;accent-color:${v.colorPrincipal};flex:0 0 auto;}
     @media(max-width:650px){grid-column:2;grid-template-columns:repeat(2,minmax(0,1fr)); >div,input{min-width:0;}small{grid-column:1 / -1;align-self:start;}}
 `;
 const TeamSelect = styled.div`

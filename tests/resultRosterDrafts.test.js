@@ -23,6 +23,26 @@ test("copia la lectura original con sus goles solo al equipo detectado", () => {
   });
 });
 
+test("conserva los nombres pendientes de ambos equipos sin goles en un partido por default", () => {
+  const players = [
+    { side: "local", name: "Raúl Contreras", goals: 2 },
+    { side: "local", name: "Luis Pérez", matched: { id: 5 }, goals: 1 },
+    { side: "visit", name: "Hugo Ramón", reviewStatus: "rejected", goals: 1 },
+  ];
+  const toCopy = getUnlinkedScanPlayers(players, { includeGoals: false });
+  assert.deepEqual(toCopy, {
+    local: [{ side: "local", name: "Raúl Contreras", goals: 0 }],
+    visit: [{ side: "visit", name: "Hugo Ramón", goals: 0 }],
+  });
+  const local = placeScannedPlayerDrafts([], toCopy.local, "l");
+  const visit = placeScannedPlayerDrafts([], toCopy.visit, "v");
+  assert.equal(local.drafts[local.roster[0].idTemp], "Raúl Contreras");
+  assert.equal(visit.drafts[visit.roster[0].idTemp], "Hugo Ramón");
+  assert.equal(local.roster[0].goals, 0);
+  assert.equal(visit.roster[0].goals, 0);
+  assert.equal(getUnlinkedScanPlayers(players).local[0].goals, 2);
+});
+
 test("una confirmación manual quita del conteo el nombre y la sugerencia ocupada, sin tocar al otro equipo", () => {
   const candidate = { id: 5 };
   const rows = [

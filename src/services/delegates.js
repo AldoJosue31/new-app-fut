@@ -370,10 +370,14 @@ export const getTeamDelegateRequestSummaries = async (teamIds = []) => {
 export const unlinkTeamDelegateService = async ({
   teamId,
   deleteAccount = false,
+  prepareOnly = false,
+  delegateProfileId,
 }) =>
   callAuthenticatedEndpoint("/api/delegates/unlink", "POST", {
     teamId,
     deleteAccount,
+    prepareOnly,
+    delegateProfileId,
   });
 
 export const getLinkedDelegateAccountService = async (teamId) =>

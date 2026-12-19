@@ -258,6 +258,7 @@ const canonicalizeSection = (
     date: string;
     time: string;
     dateTimeDetected: boolean;
+    schedulePending: boolean;
     rawSchedule: ReturnType<typeof normalizeMatchSchedule>["rawSchedule"];
   }>;
   let rejectedMatches = 0;
@@ -325,6 +326,7 @@ const canonicalizeSection = (
       date: match.date,
       time: match.time,
       dateTimeDetected: match.dateTimeDetected,
+      schedulePending: match.schedulePending,
       rawSchedule: match.rawSchedule,
     }));
 

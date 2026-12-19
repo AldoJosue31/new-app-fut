@@ -6,7 +6,7 @@ import { RiCameraLine, RiClipboardLine, RiFileImageLine } from 'react-icons/ri';
 import { v } from '../../../../../../styles/variables';
 import { PrimaryAction, SecondaryAction } from './CedulaFlowPrimitives';
 
-export function CedulaImagePicker({ input, children, notice, extraAction }) {
+export function CedulaImagePicker({ input, children, notice, extraAction, documentName = "cédula" }) {
   const { uploadRef, cameraRef, onFileChange, pasteFromClipboard, coarseDevice, disabled } = input;
   return <>
     <ScanBody>
@@ -24,8 +24,8 @@ export function CedulaImagePicker({ input, children, notice, extraAction }) {
       <SecondaryAction type="button" disabled={disabled} onClick={pasteFromClipboard}><RiClipboardLine /> Pegar imagen</SecondaryAction>
       {coarseDevice && <PrimaryAction type="button" disabled={disabled} onClick={() => cameraRef.current?.click()}><RiCameraLine /> Tomar foto</PrimaryAction>}
     </ModalFooter>
-    <input ref={uploadRef} hidden type="file" accept="image/*" disabled={disabled} onChange={onFileChange} aria-label="Subir foto de cédula" />
-    <input ref={cameraRef} hidden type="file" accept="image/*" capture="environment" disabled={disabled} onChange={onFileChange} aria-label="Tomar foto de cédula" />
+    <input ref={uploadRef} hidden type="file" accept="image/*" disabled={disabled} onChange={onFileChange} aria-label={`Subir foto de ${documentName}`} />
+    <input ref={cameraRef} hidden type="file" accept="image/*" capture="environment" disabled={disabled} onChange={onFileChange} aria-label={`Tomar foto de ${documentName}`} />
   </>;
 }
 

@@ -87,7 +87,8 @@ export function TeamForm({
   const [activeInvitation, setActiveInvitation] = useState(null);
   const [loadingInvitation, setLoadingInvitation] = useState(false);
   const [inviteActionLoading, setInviteActionLoading] = useState(false);
-  const [unlinkLoading, setUnlinkLoading] = useState(false);
+  const [unlinkStage, setUnlinkStage] = useState("");
+  const [unlinkError, setUnlinkError] = useState("");
   const [showUnlinkConfirm, setShowUnlinkConfirm] = useState(false);
   const [unlinkDeleteAccount, setUnlinkDeleteAccount] = useState(null);
   const [delegateProfileForm, setDelegateProfileForm] = useState(
@@ -105,6 +106,7 @@ export function TeamForm({
   });
 
   const isLinkedDelegate = Boolean(linkedDelegateAssignment?.delegate_profile_id);
+  const unlinkLoading = Boolean(unlinkStage);
   const delegateDisplayName = (form.delegate_name || "").trim();
   const delegateInputDisplay = isLinkedDelegate
     ? delegateDisplayName || "Delegado vinculado"
@@ -620,6 +622,7 @@ export function TeamForm({
 
   const openUnlinkConfirm = () => {
     setUnlinkDeleteAccount(null);
+    setUnlinkError("");
     setShowUnlinkConfirm(true);
   };
 
@@ -631,14 +634,27 @@ export function TeamForm({
       return;
     }
 
-    setUnlinkLoading(true);
+    setUnlinkError("");
+    setUnlinkStage(unlinkDeleteAccount ? "preparing" : "unlinking");
     let teamUnlinked = false;
 
     try {
-      const response = await unlinkTeamDelegateService({
+      const unlinkOptions = {
         teamId,
         deleteAccount: unlinkDeleteAccount,
-      });
+        delegateProfileId: linkedDelegateAssignment?.delegate_profile_id,
+      };
+      if (unlinkDeleteAccount) {
+        const prepared = await unlinkTeamDelegateService({
+          ...unlinkOptions,
+          prepareOnly: true,
+        });
+        if (prepared?.success !== true) {
+          throw new Error("No se pudieron proteger las imágenes del delegado.");
+        }
+        setUnlinkStage("deleting");
+      }
+      const response = await unlinkTeamDelegateService(unlinkOptions);
       teamUnlinked = response?.success === true;
 
       if (!teamUnlinked || (unlinkDeleteAccount && response.accountDeleted !== true)) {
@@ -657,10 +673,9 @@ export function TeamForm({
       );
     } catch (error) {
       teamUnlinked ||= error.teamUnlinked === true;
-      showToast?.(
-        error.message || "No se pudo desvincular la cuenta del delegado.",
-        "error"
-      );
+      const message = error.message || "No se pudo desvincular la cuenta del delegado.";
+      if (teamUnlinked) showToast?.(message, "error");
+      else setUnlinkError(message);
     } finally {
       if (teamUnlinked) {
         onDelegateLinkStateChanged?.({
@@ -672,7 +687,7 @@ export function TeamForm({
         setShowUnlinkConfirm(false);
         setActiveInvitation(null);
       }
-      setUnlinkLoading(false);
+      setUnlinkStage("");
     }
   };
 
@@ -1260,12 +1275,12 @@ export function TeamForm({
         showCloseButton={false}
         closeOnOverlayClick={false}
       >
-        <UnlinkDialogContent aria-busy={unlinkLoading}>
+        <UnlinkDialogContent>
           <p>
             <strong>{delegateDisplayName || "El delegado"}</strong> perderá el
             acceso a <strong>{teamToEdit?.name || "este equipo"}</strong>.
           </p>
-          <fieldset disabled={unlinkLoading}>
+          <fieldset aria-busy={unlinkLoading} disabled={unlinkLoading}>
             <legend>¿Qué quieres hacer con su cuenta?</legend>
             <label>
               <input
@@ -1288,11 +1303,23 @@ export function TeamForm({
               />
               <span>
                 <strong>Eliminar la cuenta definitivamente</strong>
-                <small>Perderá el acceso a su cuenta y se borrarán las solicitudes de cambio que envió.</small>
+                <small>
+                  Se conservarán el escudo y las fotos vigentes del equipo. Se
+                  borrarán sus solicitudes de cambio y las imágenes sin uso.
+                </small>
               </span>
             </label>
           </fieldset>
-          {unlinkLoading && <p role="status">Procesando la desvinculación…</p>}
+          {unlinkError && <p className="unlink-error" role="alert">{unlinkError}</p>}
+          {unlinkLoading && (
+            <p role="status">
+              {unlinkStage === "preparing"
+                ? "Protegiendo las imágenes vigentes…"
+                : unlinkStage === "deleting"
+                  ? "Eliminando la cuenta…"
+                  : "Desvinculando al delegado…"}
+            </p>
+          )}
           <ConfirmationActions>
             <ActionButton
               type="button"
@@ -1692,6 +1719,7 @@ const UnlinkDialogContent = styled.div`
   }
 
   small { opacity: 0.82; }
+  .unlink-error { color: ${v.rojo}; }
 
   @media (max-width: 480px) {
     button { flex: 1 1 100%; }
