@@ -23,7 +23,7 @@ export const getDefaultStandingsExportSettings = (isAppDark = false) => ({
 
 const isKnownId = (designs, id) => designs.some((design) => design.id === id);
 
-const normalizeSettings = (value, isAppDark) => {
+export const normalizeStandingsExportSettings = (value, isAppDark) => {
     const defaults = getDefaultStandingsExportSettings(isAppDark);
     if (!value || typeof value !== "object" || Array.isArray(value) || value.version !== SETTINGS_VERSION) {
         return defaults;
@@ -51,7 +51,7 @@ export const readStandingsExportSettings = ({ userId, torneoId, isAppDark = fals
 
     try {
         const stored = resolveStorage(storage)?.getItem(key);
-        return stored ? normalizeSettings(JSON.parse(stored), isAppDark) : getDefaultStandingsExportSettings(isAppDark);
+        return stored ? normalizeStandingsExportSettings(JSON.parse(stored), isAppDark) : getDefaultStandingsExportSettings(isAppDark);
     } catch {
         return getDefaultStandingsExportSettings(isAppDark);
     }
@@ -62,7 +62,7 @@ export const saveStandingsExportSettings = ({ userId, torneoId, settings, storag
     if (!key) return false;
 
     try {
-        const safeSettings = normalizeSettings({ ...settings, version: SETTINGS_VERSION }, false);
+        const safeSettings = normalizeStandingsExportSettings({ ...settings, version: SETTINGS_VERSION }, false);
         const target = resolveStorage(storage);
         if (!target) return false;
         target.setItem(key, JSON.stringify(safeSettings));

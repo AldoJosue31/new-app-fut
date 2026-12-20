@@ -13,8 +13,9 @@ const subscribeReducedMotion = (notify) => {
     return () => preference.removeEventListener("change", notify);
 };
 
-function DesignSlide({ design, slot, scale, exportHeight, instantNavigation, reducedMotion, layoutProps, exportRef, onNavigate, disabled }) {
+function DesignSlide({ design, slot, scale, exportHeight, instantNavigation, reducedMotion, layoutComponent, layoutProps, exportRef, onNavigate, disabled }) {
     const isCurrent = slot === 0;
+    const Layout = layoutComponent;
     const isNeighbor = Math.abs(slot) === 1;
     const width = 1080 * scale;
     const instant = reducedMotion || instantNavigation;
@@ -42,7 +43,7 @@ function DesignSlide({ design, slot, scale, exportHeight, instantNavigation, red
                     aria-hidden="true"
                     style={{ width: 1080, height: exportHeight, transform: `scale(${scale})`, transformOrigin: "top left" }}
                 >
-                    <MemoizedStandingsExportLayout
+                    <Layout
                         {...layoutProps}
                         tableDesign={design.tableDesign}
                         backgroundDesign={design.backgroundDesign}
@@ -63,7 +64,7 @@ function DesignSlide({ design, slot, scale, exportHeight, instantNavigation, red
     );
 }
 
-export default function StandingsDesignCarousel({ designs, selectedIndex, scale, exportHeight, instantNavigation, layoutProps, exportRef, stageRef, onNavigate, disabled }) {
+export default function StandingsDesignCarousel({ designs, selectedIndex, scale, exportHeight, instantNavigation, layoutComponent = MemoizedStandingsExportLayout, layoutProps, exportRef, stageRef, onNavigate, disabled }) {
     const reducedMotion = useSyncExternalStore(subscribeReducedMotion, readReducedMotion, serverReducedMotion);
     const wheelNavigation = useRef(null);
     const count = designs.length;
@@ -107,6 +108,7 @@ export default function StandingsDesignCarousel({ designs, selectedIndex, scale,
                         exportHeight={exportHeight}
                         instantNavigation={instantNavigation}
                         reducedMotion={reducedMotion}
+                        layoutComponent={layoutComponent}
                         layoutProps={layoutProps}
                         exportRef={exportRef}
                         onNavigate={onNavigate}
