@@ -5,6 +5,7 @@ import {
   RiBookLine,
   RiBuilding2Line,
   RiSettings4Line,
+  RiShakeHandsLine,
 } from "react-icons/ri";
 import { GiWhistle } from "react-icons/gi";
 import { ContentContainer } from "../atomos/ContentContainer";
@@ -15,12 +16,14 @@ import { LigaConfigTab } from "../organismos/tabs/liga/LigaConfigTab";
 import { LigaDivisionsTab } from "../organismos/tabs/liga/LigaDivisionsTab";
 import { LigaRefereesTab } from "../organismos/tabs/liga/LigaRefereesTab";
 import { LigaRulesTab } from "../organismos/tabs/liga/LigaRulesTab";
+import { LigaSponsorsTab } from "../organismos/tabs/liga/LigaSponsorsTab";
 
 const leagueTabs = [
-  { id: "general", label: "Configuración", icon: <RiSettings4Line /> },
-  { id: "rules", label: "Plantilla Reglas", icon: <RiBookLine /> },
+  { id: "general", label: "Configuración", mobileLabel: "Config.", icon: <RiSettings4Line /> },
+  { id: "rules", label: "Plantilla Reglas", mobileLabel: "Reglas", icon: <RiBookLine /> },
   { id: "divisions", label: "Divisiones", icon: <RiBuilding2Line /> },
   { id: "referees", label: "Árbitros", icon: <GiWhistle /> },
+  { id: "sponsors", label: "Patrocinadores", mobileLabel: "Sponsors", icon: <RiShakeHandsLine /> },
 ];
 
 function getLeagueTab(pathname, routeTab) {
@@ -121,6 +124,9 @@ export function LigaTemplate({
               onDelete={onDeleteReferee}
               loading={loading}
             />
+          )}
+          {activeTab === "sponsors" && leagueData && (
+            <LigaSponsorsTab key={leagueData.id} league={leagueData} />
           )}
         </ContentGrid>
       </StyledContentContainer>

@@ -65,8 +65,6 @@ export const GoleadoresTab = ({
     goleadores: goleadoresMostrados,
     effectiveJornada,
     jornadasConfirmadasForDropdown,
-    activeJornadaName,
-    activeJornadaSummary,
     isLoading,
   } = useTorneoGoleadoresLogic({
     torneo,
@@ -316,14 +314,21 @@ export const GoleadoresTab = ({
         </TableScrollWrapper>
       </TableCard>
 
-      <GoleadoresExportModal
-        isOpen={showExportModal}
-        onClose={() => setShowExportModal(false)}
-        goleadores={goleadoresMostrados}
-        torneo={torneo}
-        activeJornadaName={activeJornadaName}
-        activeJornadaSummary={activeJornadaSummary}
-      />
+      {showExportModal && (
+        <GoleadoresExportModal
+          key={torneo?.id}
+          isOpen={showExportModal}
+          onClose={() => setShowExportModal(false)}
+          goleadores={goleadores}
+          torneo={torneo}
+          equipos={equipos}
+          partidos={partidos}
+          jornadas={jornadas}
+          reglas={reglas}
+          goalEvents={goalEvents}
+          initialJornadaView={selectedJornadaView}
+        />
+      )}
     </Container>
   );
 };

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import styled from "styled-components";
 import { Icon } from "@iconify/react";
 import { useAuthStore } from "../../../store/AuthStore";
@@ -13,6 +14,8 @@ import { ConfirmModal } from "../ConfirmModal";
 import { ROLES } from "../../../utils/constants";
 import { useNavigationProgress } from "../../app/NavigationProgress";
 import { APP_NAME } from "../../../lib/brand.js";
+import { buildSettingsPath, ROUTES, SETTINGS_TABS } from "../../../lib/navigation/routes.js";
+import { CompactAccountMenu } from "./CompactAccountMenu";
 
 const SIDEBAR_LAYER = 200;
 export const SIDEBAR_OPEN_WIDTH = 236;
@@ -23,21 +26,21 @@ export const sidebarTransition = `${SIDEBAR_DURATION} cubic-bezier(0.23, 1, 0.32
 
 const ManagerLinksArray = [
   { label: "Partidos", icon: "mdi:soccer-field", to: "/partidos" },
-  { label: "Equipos", icon: "fluent:people-team-24-filled", to: "/equipos" },
   { label: "Torneos", icon: "ph:trophy-fill", to: "/torneos" },
+  { label: "Equipos", icon: "fluent:people-team-24-filled", to: "/equipos" },
   { label: "Mi Liga", icon: "material-symbols:leaderboard", to: "/liga" },
 ];
 
-const ManagerSecondaryLinks = [
-  { label: "Configuracion", icon: "material-symbols:settings-outline", to: "/configuracion" },
+const AccountLinks = [
+  { label: "Mi cuenta", icon: "material-symbols:account-circle-outline", tab: SETTINGS_TABS.ACCOUNT },
+];
+
+const SettingsLinks = [
+  { label: "Configuración", icon: "material-symbols:settings-outline", tab: SETTINGS_TABS.PREFERENCES },
 ];
 
 const DelegateLinksArray = [
   { label: "Mis Equipos", icon: "fluent:people-team-24-filled", to: "/equipos" },
-];
-
-const DelegateSecondaryLinks = [
-  { label: "Configuracion", icon: "material-symbols:settings-outline", to: "/configuracion" },
 ];
 
 const AdminLinksArray = [
@@ -45,29 +48,40 @@ const AdminLinksArray = [
 ];
 
 export function Sidebar({ state, setState, currentPath = "/" }) {
-  const cerrarSesion = useAuthStore((authState) => authState.cerrarSesion);
   const profile = useAuthStore((authState) => authState.profile);
-  const authLoadingAction = useAuthStore(
-    (authState) => authState.authLoadingAction
-  );
+  const cerrarSesion = useAuthStore((authState) => authState.cerrarSesion);
+  const authLoadingAction = useAuthStore((authState) => authState.authLoadingAction);
   const selectedDivision = useDivisionStore(
     (divisionState) => divisionState.selectedDivision
   );
   const { startNavigation } = useNavigationProgress();
+  const settingsTab = useSearchParams().get("tab") === SETTINGS_TABS.ACCOUNT
+    ? SETTINGS_TABS.ACCOUNT
+    : SETTINGS_TABS.PREFERENCES;
+  const accountName = profile?.full_name?.trim();
+  const accountInitial = accountName?.match(/\p{L}\p{M}*/u)?.[0].toUpperCase();
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [logoutError, setLogoutError] = useState("");
   const [isLoggingOut, setIsLoggingOut] = useState(false);
-
   const isAdmin = profile?.role === ROLES.ADMIN;
   const isDelegate = profile?.role === ROLES.DELEGATE;
   const isManager = profile?.role === ROLES.MANAGER;
   const hasResolvedRole = isAdmin || isDelegate || isManager;
-  const logoutPending = isLoggingOut || authLoadingAction;
+  const showAccount = isManager || isDelegate;
+  const showLogout = state && hasResolvedRole;
+  const logoutPending = authLoadingAction || isLoggingOut;
   const sidebarHomePath = isDelegate
     ? "/equipos"
     : isAdmin || isManager
       ? "/dashboard"
       : currentPath;
+
+  const openLogoutModal = () => {
+    if (logoutPending) return;
+
+    setLogoutError("");
+    setShowLogoutModal(true);
+  };
 
   const handleLogout = async () => {
     if (logoutPending) return;
@@ -81,15 +95,9 @@ export function Sidebar({ state, setState, currentPath = "/" }) {
       window.location.replace("/login");
     } catch (error) {
       setIsLoggingOut(false);
-      console.error('Error al cerrar sesión:', error);
-      setLogoutError('No se pudo cerrar la sesión. Revisa tu conexión e inténtalo de nuevo.');
+      console.error("Error al cerrar sesión:", error);
+      setLogoutError("No se pudo cerrar la sesión. Revisa tu conexión e inténtalo de nuevo.");
     }
-  };
-
-  const openLogoutModal = () => {
-    if (logoutPending) return;
-    setLogoutError("");
-    setShowLogoutModal(true);
   };
 
   const getManagerLinkTo = (to) => {
@@ -152,28 +160,57 @@ export function Sidebar({ state, setState, currentPath = "/" }) {
     getClassName = (_label, { isActive }) => `Links${isActive ? " active" : ""}`,
     getTo = (to) => to
   ) =>
-    links.map(({ icon, label, to, color }) => {
-      const destination = getTo(to);
-      const isActive =
-        currentPath === destination ||
-        currentPath.startsWith(`${destination}/`);
+    links.map(({ icon, label, to, tab }) => {
+      const destination = tab ? buildSettingsPath(tab) : getTo(to);
+      const isAccount = tab === SETTINGS_TABS.ACCOUNT;
+      const isActive = tab
+        ? currentPath === ROUTES.CONFIGURATION && settingsTab === tab
+        : currentPath === destination || currentPath.startsWith(`${destination}/`);
+      const className = getClassName(label, { isActive });
+      const onNavigate = (event) => handleNavigationStart(event, { destination, label });
+      const content = (
+        <span className="content">
+          {isAccount && accountInitial ? (
+            <AccountInitial aria-hidden="true">{accountInitial}</AccountInitial>
+          ) : (
+            <Icon aria-hidden="true" className="Linkicon" icon={icon} />
+          )}
+          {isAccount ? (
+            <span className="link-label account-details">
+              <span>{label}</span>
+              {accountName && <span className="account-name">{accountName}</span>}
+            </span>
+          ) : (
+            <span className="link-label">{label}</span>
+          )}
+        </span>
+      );
 
       return (
         <div className="LinkContainer" key={label}>
-          <Link
-            href={destination}
-            className={getClassName(label, { isActive })}
-            aria-current={isActive ? "page" : undefined}
-            aria-label={label}
-            onClick={(event) =>
-              handleNavigationStart(event, { destination, label })
-            }
-          >
-            <span className="content">
-              <Icon color={color} className="Linkicon" icon={icon} />
-              <span className="link-label">{label}</span>
-            </span>
-          </Link>
+          {isAccount && !state ? (
+            <CompactAccountMenu
+              className={className}
+              destination={destination}
+              isActive={isActive}
+              onNavigate={onNavigate}
+              onLogout={openLogoutModal}
+              logoutPending={logoutPending}
+            >
+              {content}
+            </CompactAccountMenu>
+          ) : (
+            <Link
+              href={destination}
+              className={className}
+              aria-current={isActive ? "page" : undefined}
+              aria-label={label}
+              title={isAccount ? accountName : undefined}
+              onClick={onNavigate}
+            >
+              {content}
+            </Link>
+          )}
         </div>
       );
     });
@@ -194,71 +231,84 @@ export function Sidebar({ state, setState, currentPath = "/" }) {
       </button>
 
       <Container id="app-sidebar" data-open={state}>
-        <div className="Logocontent">
-          <Link
-            href={sidebarHomePath}
-            className="logo-link"
-            aria-label={APP_NAME}
-            onClick={(event) =>
-              handleNavigationStart(event, {
-                destination: sidebarHomePath,
-                label: "Panel",
-              })
-            }
-          >
-            <BrandLogo alt="" variant="mark" className="logo-mark" />
-            <BrandLogo alt="" variant="horizontal" className="logo-wordmark" />
-          </Link>
+        <div className="sidebar-content" data-center-navigation={isManager}>
+          <div className="Logocontent">
+            <Link
+              href={sidebarHomePath}
+              className="logo-link"
+              aria-label={APP_NAME}
+              onClick={(event) =>
+                handleNavigationStart(event, {
+                  destination: sidebarHomePath,
+                  label: "Panel",
+                })
+              }
+            >
+              <BrandLogo alt="" variant="mark" className="logo-mark" />
+              <BrandLogo alt="" variant="horizontal" className="logo-wordmark" />
+            </Link>
+          </div>
+
+          {isAdmin ? (
+            <>
+              <MenuLabel>Administracion</MenuLabel>
+              {renderLinks(AdminLinksArray)}
+            </>
+          ) : isDelegate ? (
+            <>
+              <MenuLabel>Delegado</MenuLabel>
+              {renderLinks(DelegateLinksArray)}
+            </>
+          ) : isManager ? (
+            <nav className="manager-navigation" aria-label="Navegación principal">
+              {renderLinks(
+                ManagerLinksArray,
+                (label, { isActive }) => getManagerLinkClass(label, isActive),
+                getManagerLinkTo
+              )}
+            </nav>
+          ) : null}
         </div>
 
-        {!isLoggingOut && isAdmin ? (
-          <>
-            <MenuLabel>Administracion</MenuLabel>
-            {renderLinks(AdminLinksArray)}
-          </>
-        ) : !isLoggingOut && isDelegate ? (
-          <>
-            <MenuLabel>Delegado</MenuLabel>
-            {renderLinks(DelegateLinksArray)}
-            <Divider />
-            {renderLinks(DelegateSecondaryLinks)}
-          </>
-        ) : !isLoggingOut && isManager ? (
-          <>
-            {renderLinks(
-              ManagerLinksArray,
-              (label, { isActive }) => getManagerLinkClass(label, isActive),
-              getManagerLinkTo
-            )}
-            <Divider />
-            {renderLinks(ManagerSecondaryLinks)}
-          </>
-        ) : null}
+        <div className="sidebar-utilities">
+          {hasResolvedRole && <Divider />}
+          <div style={{ display: "flex", justifyContent: "center", width: "100%" }}>
+            <ToggleTema />
+          </div>
 
-        {hasResolvedRole && !isLoggingOut && <Divider />}
-        <div style={{ display: "flex", justifyContent: "center", width: "100%" }}>
-          <ToggleTema />
+          {isManager && (
+            <>
+              <Divider />
+              <div role="group" aria-label="División actual">
+                <DivisionSelector isOpen={state} currentPath={currentPath} />
+              </div>
+            </>
+          )}
+
+          {showAccount && <div className="sidebar-settings">{renderLinks(SettingsLinks)}</div>}
         </div>
 
-        <div className="LinkContainer">
-          <button
-            type="button"
-            className="Links logoutButton"
-            onClick={openLogoutModal}
-            disabled={logoutPending}
-            aria-label="Cerrar sesión"
-          >
-            <span className="content">
-              <Icon className="Linkicon" icon="material-symbols:logout-rounded" color={v.rojo} style={{ fontSize: "28px" }} />
-              <span className="link-label" style={{ color: v.rojo, fontWeight: "600" }}>
-                {isLoggingOut ? "Cerrando..." : "Cerrar Sesion"}
-              </span>
-            </span>
-          </button>
-        </div>
-
-        {isManager && !isLoggingOut && (
-          <DivisionSelector isOpen={state} currentPath={currentPath} />
+        {(showAccount || showLogout) && (
+          <div className="account-panel">
+            <div className="account-controls" data-combined={showAccount && showLogout}>
+              {showAccount && renderLinks(AccountLinks)}
+              {showLogout && (
+                <button
+                  type="button"
+                  className="Links logoutButton"
+                  aria-label="Cerrar sesión"
+                  title="Cerrar sesión"
+                  disabled={logoutPending}
+                  onClick={openLogoutModal}
+                >
+                  <span className="content">
+                    <Icon aria-hidden="true" className="Linkicon" icon="material-symbols:logout-rounded" />
+                    <span className="link-label">Cerrar sesión</span>
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
         )}
       </Container>
 
@@ -367,7 +417,8 @@ const Overlay = styled.div`
 `;
 
 const Container = styled.div`
-  background: ${({ theme }) => theme.bgNav || theme.bgtotal};
+  --sidebar-surface: ${({ theme }) => theme.bgNav || theme.bgtotal};
+  background-color: var(--sidebar-surface);
   color: ${(props) => props.theme.text};
   position: fixed;
   top: 0;
@@ -379,9 +430,33 @@ const Container = styled.div`
   visibility: hidden;
   pointer-events: none;
   transition: transform ${sidebarTransition}, visibility 0s linear ${SIDEBAR_DURATION};
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   overflow-x: hidden;
+  scroll-padding-block-end: calc(68px + env(safe-area-inset-bottom, 0px));
   border-right: 2px solid ${({ theme }) => theme.color2};
+
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    background-color: color-mix(in srgb, var(--sidebar-surface) 76%, transparent);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+  }
+
+  .sidebar-content {
+    flex: none;
+
+    &[data-center-navigation="true"] {
+      display: flex;
+      flex: 1 0 auto;
+      flex-direction: column;
+    }
+  }
+
+  .sidebar-utilities {
+    flex: none;
+    margin-block-start: auto;
+  }
 
   &[data-open="true"] {
     transform: translateX(0);
@@ -528,6 +603,142 @@ const Container = styled.div`
     opacity: 1;
   }
 
+  .manager-navigation {
+    margin-block: auto;
+
+    .LinkContainer + .LinkContainer {
+      margin-block-start: 20px;
+    }
+
+    .Linkicon {
+      width: 1em;
+      height: 1em;
+    }
+  }
+
+  &[data-open="false"] .manager-navigation {
+    .LinkContainer {
+      margin-inline: 9px;
+    }
+
+    .content {
+      justify-content: center;
+      gap: 0;
+      padding-inline: 0;
+    }
+
+    .link-label {
+      display: none;
+    }
+  }
+
+  :is(.sidebar-settings, .account-panel) .Links .content {
+    gap: 14px;
+    padding-inline-end: 6px;
+  }
+
+  .account-details > span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .account-name {
+    margin-block-start: 2px;
+    color: ${({ theme }) => theme.text};
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1.25;
+    text-transform: none;
+  }
+
+  .account-panel {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    flex: none;
+    padding: 4px 10px max(4px, env(safe-area-inset-bottom, 0px)) 8px;
+    background-color: inherit;
+    -webkit-backdrop-filter: inherit;
+    backdrop-filter: inherit;
+
+    .LinkContainer {
+      min-width: 0;
+      margin: 0;
+    }
+
+    .account-controls {
+      border: 1px solid ${({ theme }) => theme.color2};
+      border-radius: 12px;
+    }
+
+    .account-menu-trigger {
+      border: 0;
+      background: transparent;
+      font: inherit;
+      text-align: start;
+      padding: 0;
+
+      &:hover,
+      &[aria-expanded="true"],
+      &.active {
+        background: ${({ theme }) => theme.bg6};
+      }
+
+      &:focus-visible {
+        outline: 2px solid ${({ theme }) => theme.primary};
+        outline-offset: -2px;
+      }
+    }
+
+    .logoutButton {
+      border: 0;
+      background: transparent;
+      color: ${v.rojo};
+      font: inherit;
+      padding: 0;
+
+      .Linkicon {
+        font-size: 28px;
+      }
+
+      &:hover:not(:disabled) {
+        background: ${({ theme }) => theme.bgAlpha};
+      }
+
+      &:focus-visible {
+        outline: 2px solid ${({ theme }) => theme.primary};
+        outline-offset: -2px;
+      }
+
+      &:disabled {
+        opacity: 0.65;
+        cursor: wait;
+      }
+    }
+
+    .account-controls[data-combined="true"] {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 44px;
+      align-items: center;
+      gap: 4px;
+      padding-inline-end: 4px;
+
+      .logoutButton {
+        height: 44px;
+
+        .content {
+          justify-content: center;
+          padding: 0;
+        }
+
+        .link-label {
+          display: none;
+        }
+      }
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     transition: none;
 
@@ -536,25 +747,20 @@ const Container = styled.div`
       transition: none;
     }
   }
+`;
 
-  .logoutButton {
-    border: 0;
-    background: transparent;
-    padding: 0;
-    font: inherit;
-    text-align: inherit;
-    text-transform: inherit;
-
-    &:focus-visible {
-      outline: 2px solid ${({ theme }) => theme.primary || v.colorPrincipal};
-      outline-offset: 2px;
-    }
-
-    &:disabled {
-      cursor: wait;
-      opacity: 0.65;
-    }
-  }
+const AccountInitial = styled.span`
+  display: grid;
+  flex: 0 0 33px;
+  width: 33px;
+  height: 33px;
+  place-items: center;
+  border: 1px solid ${({ theme }) => theme.bg5};
+  border-radius: 50%;
+  background: ${({ theme }) => theme.bg6};
+  color: ${({ theme }) => theme.text};
+  font-size: 1rem;
+  font-weight: 700;
 `;
 
 const Divider = styled.div`

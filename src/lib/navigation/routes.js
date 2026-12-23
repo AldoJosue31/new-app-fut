@@ -1,5 +1,10 @@
 const encodePathSegment = (value) => encodeURIComponent(String(value));
 
+export const SETTINGS_TABS = Object.freeze({
+  ACCOUNT: "cuenta",
+  PREFERENCES: "preferencias",
+});
+
 export const ROUTES = Object.freeze({
   ADMIN_MANAGERS: "/admin/managers",
   AUTH_CALLBACK: "/auth/callback",
@@ -22,6 +27,9 @@ export const ROUTES = Object.freeze({
   TEAMS_PATTERN: "/equipos/:teamId?",
   TOURNAMENTS_PATTERN: "/torneos/:torneoOrTab?/:tab?/:jornadaId?/:view?",
 });
+
+export const buildSettingsPath = (tab) =>
+  tab ? `${ROUTES.CONFIGURATION}?tab=${encodePathSegment(tab)}` : ROUTES.CONFIGURATION;
 
 export const buildDivisionTeamsPath = (divisionId, teamId) => {
   const base = `/division/${encodePathSegment(divisionId)}/equipos`;

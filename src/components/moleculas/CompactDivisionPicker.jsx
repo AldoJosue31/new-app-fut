@@ -2,8 +2,8 @@ import React, { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { IoIosCheckmark } from "react-icons/io";
 import styled from "styled-components";
-import { Device } from "../../styles/breakpoints";
 import { v } from "../../styles/variables";
+import { CompactSidebarMenu, positionCompactSidebarMenu } from "./CompactSidebarMenu";
 
 function getInitials(name) {
   return name?.trim().split(/\s+/).map((word) => word[0]).slice(0, 2).join("").toUpperCase() || "??";
@@ -34,10 +34,7 @@ export function CompactDivisionPicker({
     let pointedOption = null;
 
     function updatePosition() {
-      const anchor = trigger.getBoundingClientRect();
-      const viewportHeight = document.documentElement.clientHeight;
-      menu.style.left = `${anchor.right + 24}px`;
-      menu.style.top = `${Math.max(8, Math.min(anchor.top, viewportHeight - menu.offsetHeight - 8))}px`;
+      positionCompactSidebarMenu(menu, trigger, { centerVertically: true });
     }
 
     function handlePointerDown(event) {
@@ -277,39 +274,7 @@ const InitialsButton = styled.button`
   }
 `;
 
-const DivisionMenu = styled.div`
-  position: fixed;
-  z-index: 250;
-  width: 15rem;
-  max-height: min(20rem, calc(100dvh - 16px));
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 5px;
-  border: 1px solid ${({ theme }) => theme.color2};
-  border-radius: 12px;
-  background: ${({ theme }) => theme.bgcards};
-  color: ${({ theme }) => theme.text};
-  box-shadow: 0 8px 24px rgba(4, 31, 48, 0.24);
-  user-select: none;
-  opacity: 0;
-  visibility: hidden;
-  transform: translateX(-5px);
-  transition: opacity 110ms ease-in, transform 110ms ease-in, visibility 0s 110ms;
-  pointer-events: none;
-
-  &[data-open="true"] {
-    opacity: 1;
-    visibility: visible;
-    transform: translateX(0);
-    transition: opacity 140ms ease-out, transform 140ms ease-out;
-    pointer-events: auto;
-
-    @starting-style {
-      opacity: 0;
-      transform: translateX(-5px);
-    }
-  }
-
+const DivisionMenu = styled(CompactSidebarMenu)`
   button {
     display: grid;
     grid-template-columns: 28px minmax(0, 1fr) 20px;
@@ -363,15 +328,4 @@ const DivisionMenu = styled.div`
     font-size: 1.25rem;
   }
 
-  @media not all and ${Device.tablet} {
-    display: none;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    transition: none;
-
-    &[data-open="true"] {
-      transition: none;
-    }
-  }
 `;
