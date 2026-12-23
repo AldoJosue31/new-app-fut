@@ -142,4 +142,3 @@ export const drawLogoBorder = (ctx, size, color, shape, borderWidth) => {
   }
   ctx.putImageData(imageData, 0, 0);
 };
-
