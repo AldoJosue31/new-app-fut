@@ -231,7 +231,7 @@ export function Sidebar({ state, setState, currentPath = "/" }) {
       </button>
 
       <Container id="app-sidebar" data-open={state}>
-        <div className="sidebar-content">
+        <div className="sidebar-content" data-center-navigation={isManager}>
           <div className="Logocontent">
             <Link
               href={sidebarHomePath}
@@ -259,10 +259,14 @@ export function Sidebar({ state, setState, currentPath = "/" }) {
               <MenuLabel>Delegado</MenuLabel>
               {renderLinks(DelegateLinksArray)}
             </>
-          ) : isManager ? renderLinks(
-            ManagerLinksArray,
-            (label, { isActive }) => getManagerLinkClass(label, isActive),
-            getManagerLinkTo
+          ) : isManager ? (
+            <nav className="manager-navigation" aria-label="Navegación principal">
+              {renderLinks(
+                ManagerLinksArray,
+                (label, { isActive }) => getManagerLinkClass(label, isActive),
+                getManagerLinkTo
+              )}
+            </nav>
           ) : null}
         </div>
 
@@ -413,7 +417,8 @@ const Overlay = styled.div`
 `;
 
 const Container = styled.div`
-  background: ${({ theme }) => theme.bgNav || theme.bgtotal};
+  --sidebar-surface: ${({ theme }) => theme.bgNav || theme.bgtotal};
+  background-color: var(--sidebar-surface);
   color: ${(props) => props.theme.text};
   position: fixed;
   top: 0;
@@ -432,8 +437,20 @@ const Container = styled.div`
   scroll-padding-block-end: calc(68px + env(safe-area-inset-bottom, 0px));
   border-right: 2px solid ${({ theme }) => theme.color2};
 
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    background-color: color-mix(in srgb, var(--sidebar-surface) 76%, transparent);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+  }
+
   .sidebar-content {
     flex: none;
+
+    &[data-center-navigation="true"] {
+      display: flex;
+      flex: 1 0 auto;
+      flex-direction: column;
+    }
   }
 
   .sidebar-utilities {
@@ -586,6 +603,35 @@ const Container = styled.div`
     opacity: 1;
   }
 
+  .manager-navigation {
+    margin-block: auto;
+
+    .LinkContainer + .LinkContainer {
+      margin-block-start: 20px;
+    }
+
+    .Linkicon {
+      width: 1em;
+      height: 1em;
+    }
+  }
+
+  &[data-open="false"] .manager-navigation {
+    .LinkContainer {
+      margin-inline: 9px;
+    }
+
+    .content {
+      justify-content: center;
+      gap: 0;
+      padding-inline: 0;
+    }
+
+    .link-label {
+      display: none;
+    }
+  }
+
   :is(.sidebar-settings, .account-panel) .Links .content {
     gap: 14px;
     padding-inline-end: 6px;
@@ -612,7 +658,9 @@ const Container = styled.div`
     z-index: 1;
     flex: none;
     padding: 4px 10px max(4px, env(safe-area-inset-bottom, 0px)) 8px;
-    background: inherit;
+    background-color: inherit;
+    -webkit-backdrop-filter: inherit;
+    backdrop-filter: inherit;
 
     .LinkContainer {
       min-width: 0;
