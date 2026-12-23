@@ -3,6 +3,8 @@ import { RiUser3Line } from 'react-icons/ri';
 import { DynamicTeamLogo } from '../../../../equipos/DynamicTeamLogo';
 import { getStandingsExportAppearance } from '../standings/standingsExportStyles';
 import { ExportPitchBackground } from '../shared/ExportPitchBackground';
+import ExportSponsorBar from '../shared/ExportSponsorBar';
+import { getSponsorSpace } from '../../../../../../utils/sponsorSettings';
 
 const CHART_COLORS = ['#10b981', '#38bdf8', '#f59e0b', '#f97316', '#8b5cf6', '#ef4444', '#64748b'];
 const EMPTY_MESSAGE = 'No hay goleadores para la jornada seleccionada.';
@@ -179,7 +181,7 @@ function ScorerBars({ rows, colors, rowHeight, headerHeight, compact, maxGoals }
   );
 }
 
-function ScorerPie({ rows, colors, isMobile, leagueColors }) {
+function ScorerPie({ rows, colors, isMobile, leagueColors, bodyHeight }) {
   const segments = rows.slice(0, 6).map((row, index) => ({
     ...row,
     color: index === 0 ? colors.primary : index === 1 && leagueColors?.secondary ? leagueColors.secondary : CHART_COLORS[index],
@@ -195,12 +197,24 @@ function ScorerPie({ rows, colors, isMobile, leagueColors }) {
     return { ...segment, percentage, offset };
   });
 
-  const diameter = isMobile ? 570 : 420;
+  const padding = isMobile ? 32 : 24;
+  const gap = isMobile ? 30 : 20;
+  const contentHeight = Math.max(100, bodyHeight - 2 * padding - 2 * colors.borderWidth);
+  const desiredLegend = 42 + chartSegments.length * 68;
+  const diameter = Math.min(isMobile ? 570 : 420,
+    isMobile ? Math.max(120, contentHeight - gap - Math.min(desiredLegend, contentHeight * 0.48)) : contentHeight);
+  const legendHeight = isMobile ? contentHeight - diameter - gap : contentHeight;
+  const headerHeight = Math.min(42, Math.max(18, legendHeight / (chartSegments.length + 1)));
+  const legendRowHeight = Math.min(72, Math.max(18, (legendHeight - headerHeight) / Math.max(1, chartSegments.length)));
+  const nameSize = Math.min(23, legendRowHeight * 0.31);
+  const teamSize = Math.min(16, legendRowHeight * 0.23);
+  const countSize = Math.min(24, legendRowHeight * 0.43);
+  const chartTypeScale = Math.min(1, diameter / 420);
   return (
     <div style={{
-      ...panelStyle(colors), height: '100%', padding: isMobile ? 32 : 24,
+      ...panelStyle(colors), height: '100%', padding,
       display: 'flex', flexDirection: isMobile ? 'column' : 'row',
-      alignItems: 'center', justifyContent: 'center', gap: isMobile ? 30 : 20,
+      alignItems: 'center', justifyContent: 'center', gap,
     }}>
       <div style={{ position: 'relative', width: diameter, height: diameter, flexShrink: 0 }}>
         <svg viewBox="0 0 240 240" width="100%" height="100%">
@@ -216,33 +230,33 @@ function ScorerPie({ rows, colors, isMobile, leagueColors }) {
           </g>
         </svg>
         <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-          <span style={{ fontSize: 22, fontWeight: 800, color: colors.subtext }}>TOTAL</span>
-          <strong style={{ fontSize: 64, color: colors.text, fontWeight: 900 }}>{totalGoals}</strong>
-          <span style={{ fontSize: 23, fontWeight: 700, color: colors.subtext }}>goles</span>
+          <span style={{ fontSize: 22 * chartTypeScale, fontWeight: 800, color: colors.subtext }}>TOTAL</span>
+          <strong style={{ fontSize: 64 * chartTypeScale, color: colors.text, fontWeight: 900 }}>{totalGoals}</strong>
+          <span style={{ fontSize: 23 * chartTypeScale, fontWeight: 700, color: colors.subtext }}>goles</span>
         </div>
       </div>
-      <div style={{ width: isMobile ? '100%' : undefined, flex: '1 1 auto', minWidth: 0 }}>
+      <div style={{ width: isMobile ? '100%' : undefined, flex: isMobile ? '0 0 auto' : '1 1 auto', minWidth: 0 }}>
         <div style={{
-          display: 'grid', gridTemplateColumns: '1fr 70px 85px', gap: 8, padding: '12px 14px', borderRadius: colors.radius,
-          backgroundColor: colors.headerBg, color: colors.headerText, fontSize: 18, fontWeight: 800,
+          display: 'grid', gridTemplateColumns: '1fr 70px 85px', gap: 8, padding: '0 14px', borderRadius: colors.radius,
+          height: headerHeight, boxSizing: 'border-box', alignItems: 'center', backgroundColor: colors.headerBg, color: colors.headerText, fontSize: Math.min(18, headerHeight * 0.5), fontWeight: 800,
         }}>
           <span>JUGADOR</span><span style={{ textAlign: 'right' }}>GOLES</span><span style={{ textAlign: 'right' }}>%</span>
         </div>
         {chartSegments.map((segment) => (
           <div key={segment.rank} style={{
             display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 70px 85px', alignItems: 'center',
-            gap: 8, padding: '12px 14px', borderBottom: `1px solid ${colors.border}`,
+            gap: 8, padding: '0 14px', height: legendRowHeight, boxSizing: 'border-box', overflow: 'hidden', borderBottom: `1px solid ${colors.border}`,
             backgroundColor: segment.rank % 2 === 0 ? colors.zebra : 'transparent',
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-              <span style={{ width: 14, height: 14, borderRadius: '50%', backgroundColor: segment.color, flexShrink: 0 }} />
+              <span style={{ width: Math.min(14, legendRowHeight * 0.3), height: Math.min(14, legendRowHeight * 0.3), borderRadius: '50%', backgroundColor: segment.color, flexShrink: 0 }} />
               <div style={{ minWidth: 0 }}>
-                <div style={{ ...twoLines, fontSize: 23, fontWeight: 800, lineHeight: 1.15 }}>{segment.name}</div>
-                <div style={{ ...singleLine, fontSize: 16, color: colors.subtext }}>{segment.team_name || 'Sin equipo'}</div>
+                <div style={{ ...twoLines, fontSize: nameSize, fontWeight: 800, lineHeight: 1.15 }}>{segment.name}</div>
+                <div style={{ ...singleLine, fontSize: teamSize, color: colors.subtext, lineHeight: 1.15 }}>{segment.team_name || 'Sin equipo'}</div>
               </div>
             </div>
-            <span style={{ ...goalStyle(colors, 24), justifySelf: 'end' }}>{segment.goals}</span>
-            <span style={{ fontSize: 19, color: colors.subtext, fontWeight: 700, textAlign: 'right' }}>{(segment.percentage * 100).toFixed(1)}%</span>
+            <span style={{ ...goalStyle(colors, countSize), justifySelf: 'end' }}>{segment.goals}</span>
+            <span style={{ fontSize: Math.min(19, countSize), color: colors.subtext, fontWeight: 700, textAlign: 'right' }}>{(segment.percentage * 100).toFixed(1)}%</span>
           </div>
         ))}
       </div>
@@ -253,7 +267,7 @@ function ScorerPie({ rows, colors, isMobile, leagueColors }) {
 const GoleadoresExportLayout = forwardRef(({
   goleadores = [], torneo = {}, metaInfo = {}, themeMode = 'light', layoutMode = 'desktop',
   visualizationMode = 'table', showGeneratedDate = true, tableDesign = 'classic',
-  backgroundDesign = 'solid', leagueColors = null,
+  backgroundDesign = 'solid', leagueColors = null, sponsorBands = null,
 }, ref) => {
   const isMobile = layoutMode === 'mobile';
   const isDark = themeMode === 'dark';
@@ -267,13 +281,15 @@ const GoleadoresExportLayout = forwardRef(({
 
   const height = isMobile ? 1920 : 1350;
   const verticalPadding = isMobile ? 32 : 20;
+  const topPadding = sponsorBands?.settings.edgeToEdge && sponsorBands.top.length ? 0 : verticalPadding;
+  const bottomPadding = sponsorBands?.settings.edgeToEdge && sponsorBands.bottom.length ? 0 : verticalPadding;
   const gap = isMobile ? 20 : 12;
   const hasLogo = Boolean(metaInfo.leagueLogo);
   const headerHeight = isMobile ? (hasLogo ? 300 : 250) : (hasLogo ? 235 : 180);
   const summaryHeight = isMobile ? 116 : 104;
   const footerHeight = showGeneratedDate ? 34 : 0;
-  const bodyHeight = height - 2 * verticalPadding - gap * (showGeneratedDate ? 3 : 2) - headerHeight - summaryHeight - footerHeight;
-  const splitRows = rows.length > (isMobile ? 34 : 22);
+  const bodyHeight = height - topPadding - bottomPadding - gap * (showGeneratedDate ? 3 : 2) - headerHeight - summaryHeight - footerHeight - getSponsorSpace(sponsorBands, gap);
+  const splitRows = rows.length > Math.min(isMobile ? 34 : 22, Math.max(1, Math.floor(bodyHeight / 32) - 1));
   const half = Math.ceil(rows.length / 2);
   const groups = splitRows ? [rows.slice(0, half), rows.slice(half)] : [rows];
   const tableHeaderHeight = Math.min(isMobile ? 62 : 54, bodyHeight / (Math.max(...groups.map((group) => group.length), 1) + 1));
@@ -284,13 +300,14 @@ const GoleadoresExportLayout = forwardRef(({
   return (
     <div ref={ref} style={{
       width: 1080, height, boxSizing: 'border-box',
-      padding: `${verticalPadding}px ${isMobile ? 40 : 50}px`,
+      padding: `${topPadding}px ${isMobile ? 40 : 50}px ${bottomPadding}px`,
       backgroundColor: page.bg, backgroundImage: page.backgroundImage, color: page.text,
       fontFamily: 'Arial, sans-serif', fontVariantNumeric: 'tabular-nums',
       display: 'flex', flexDirection: 'column', gap,
       position: 'relative', isolation: 'isolate', overflow: 'hidden',
     }}>
       {backgroundDesign === 'pitch' && <ExportPitchBackground pageColors={page} isDark={isDark} leagueColors={leagueColors} />}
+      {sponsorBands?.top.length > 0 && <ExportSponsorBar sponsors={sponsorBands.top} settings={sponsorBands.settings} page={page} isDark={isDark} position="top" />}
 
       <header style={{
         height: headerHeight, boxSizing: 'border-box', flexShrink: 0,
@@ -334,7 +351,7 @@ const GoleadoresExportLayout = forwardRef(({
         {!rows.length ? (
           <div style={{ ...panelStyle(colors), height: '100%', display: 'grid', placeItems: 'center', color: colors.subtext, fontSize: 24, fontWeight: 700 }}>{EMPTY_MESSAGE}</div>
         ) : visualizationMode === 'pie' ? (
-          <ScorerPie rows={rows} colors={colors} isMobile={isMobile} leagueColors={leagueColors} />
+          <ScorerPie rows={rows} colors={colors} isMobile={isMobile} leagueColors={leagueColors} bodyHeight={bodyHeight} />
         ) : (
           <div style={{ height: '100%', display: 'grid', gridTemplateColumns: splitRows ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)', gap }}>
             {groups.map((group) => {
@@ -354,6 +371,7 @@ const GoleadoresExportLayout = forwardRef(({
           Generado el {new Date().toLocaleDateString()}
         </footer>
       )}
+      {sponsorBands?.bottom.length > 0 && <ExportSponsorBar sponsors={sponsorBands.bottom} settings={sponsorBands.settings} page={page} isDark={isDark} position="bottom" />}
     </div>
   );
 });

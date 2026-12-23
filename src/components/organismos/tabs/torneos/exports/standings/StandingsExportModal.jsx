@@ -41,7 +41,7 @@ export default function StandingsExportModal({
         selectedJornadaView
     });
 
-    const { metaInfo, loading } = useExportTournamentMeta(isOpen, torneo?.id);
+    const { metaInfo, loading, sponsorData } = useExportTournamentMeta(isOpen, torneo?.id);
 
     const saveSettings = useCallback((settings) => {
         saveStandingsExportSettings({ userId, torneoId: torneo?.id, settings });
@@ -62,6 +62,8 @@ export default function StandingsExportModal({
             onSettingsChange={saveSettings}
             isPreviewLoading={loading || isCalculating}
             leagueColors={metaInfo.leagueColors}
+            sponsorData={sponsorData}
+            sponsorExportType="standings"
             layoutProps={{
                 tablaGeneral,
                 torneo,

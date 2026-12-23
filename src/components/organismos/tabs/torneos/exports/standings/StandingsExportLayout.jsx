@@ -13,8 +13,10 @@ import {
 import { DynamicTeamLogo } from "../../../../equipos/DynamicTeamLogo";
 import { getStandingsExportAppearance } from "./standingsExportStyles";
 import { ExportPitchBackground } from "../shared/ExportPitchBackground";
+import ExportSponsorBar from '../shared/ExportSponsorBar';
+import { getSponsorSpace } from '../../../../../../utils/sponsorSettings';
 
-const StandingsExportLayout = forwardRef(({ tablaGeneral = [], torneo = {}, config = {}, metaInfo = {}, themeMode = 'light', layoutMode = 'desktop', showGeneratedDate = true, tableDesign = 'classic', backgroundDesign = 'solid', leagueColors = null }, ref) => {
+const StandingsExportLayout = forwardRef(({ tablaGeneral = [], torneo = {}, config = {}, metaInfo = {}, themeMode = 'light', layoutMode = 'desktop', showGeneratedDate = true, tableDesign = 'classic', backgroundDesign = 'solid', leagueColors = null, sponsorBands = null }, ref) => {
     const isDark = themeMode === 'dark';
     const isMobile = layoutMode === 'mobile'; // "mobile" = Historia (1080x1920), "desktop" = Post 4:5 (1080x1350)
     
@@ -44,6 +46,8 @@ const StandingsExportLayout = forwardRef(({ tablaGeneral = [], torneo = {}, conf
     const totalEquipos = Math.max(tablaGeneral.length, 1);
     const hasLogo = !!metaInfo?.leagueLogo;
     const verticalPadding = isMobile ? 32 : 20;
+    const topPadding = sponsorBands?.settings.edgeToEdge && sponsorBands.top.length ? 0 : verticalPadding;
+    const bottomPadding = sponsorBands?.settings.edgeToEdge && sponsorBands.bottom.length ? 0 : verticalPadding;
     const sectionGap = isMobile ? 20 : 12;
     const tableAreaRef = useRef(null);
     const [tableSize, setTableSize] = useState(null);
@@ -64,8 +68,8 @@ const StandingsExportLayout = forwardRef(({ tablaGeneral = [], torneo = {}, conf
     // Status badges also take space: counting teams alone can clip the footer.
     const headerHeight = hasLogo ? (isMobile ? 300 : 235) : (isMobile ? 250 : 180);
     const tableHeight = (isMobile ? 1920 : 1350)
-        - verticalPadding * 2 - headerHeight
-        - sectionGap * 2 - 60;
+        - topPadding - bottomPadding - headerHeight
+        - sectionGap * 2 - 60 - getSponsorSpace(sponsorBands, sectionGap);
     const availableHeight = (tableSize?.height ?? tableHeight) - colors.borderWidth * 2;
     const availableWidth = (tableSize?.width ?? (1080 - (isMobile ? 80 : 100))) - colors.borderWidth * 2;
     const tableHeaderHeight = Math.min(isMobile ? 64 : 56, availableHeight / (totalEquipos + 1));
@@ -298,7 +302,7 @@ const StandingsExportLayout = forwardRef(({ tablaGeneral = [], torneo = {}, conf
             backgroundImage: pageColors.backgroundImage,
             fontFamily: 'Arial, sans-serif',
             color: pageColors.text,
-            padding: `${verticalPadding}px ${isMobile ? 40 : 50}px`,
+            padding: `${topPadding}px ${isMobile ? 40 : 50}px ${bottomPadding}px`,
             boxSizing: 'border-box',
             display: 'flex',
             flexDirection: 'column',
@@ -310,6 +314,7 @@ const StandingsExportLayout = forwardRef(({ tablaGeneral = [], torneo = {}, conf
             {backgroundDesign === 'pitch' && (
                 <ExportPitchBackground pageColors={pageColors} isDark={isDark} leagueColors={leagueColors} />
             )}
+            {sponsorBands?.top.length > 0 && <ExportSponsorBar sponsors={sponsorBands.top} settings={sponsorBands.settings} page={pageColors} isDark={isDark} position="top" style={{ marginBottom: sectionGap }} />}
             <div style={{ 
                 display: 'flex',
                 alignItems: 'center',
@@ -378,6 +383,7 @@ const StandingsExportLayout = forwardRef(({ tablaGeneral = [], torneo = {}, conf
                     </div>
                 )}
             </div>
+            {sponsorBands?.bottom.length > 0 && <ExportSponsorBar sponsors={sponsorBands.bottom} settings={sponsorBands.settings} page={pageColors} isDark={isDark} position="bottom" style={{ marginTop: sectionGap }} />}
         </div>
     );
 });

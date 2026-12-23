@@ -151,11 +151,15 @@ export function TabsNavigation({
           type="button"
           role="tab"
           aria-selected={activeTab === tab.id}
+          aria-label={tab.label}
           tabIndex={activeTab === tab.id ? 0 : -1}
           title={tab.label}
         >
           {tab.icon && <span className="icon">{tab.icon}</span>}
-          <span className="label">{tab.label}</span>
+          <span className={`label${tab.mobileLabel ? ' has-mobile-label' : ''}`}>
+            <span className="label-full">{tab.label}</span>
+            {tab.mobileLabel && <span className="label-mobile">{tab.mobileLabel}</span>}
+          </span>
         </TabButton>
       ))}
     </Container>
@@ -267,6 +271,8 @@ const TabButton = styled.button`
     white-space: ${({ $equalWidth }) => ($equalWidth ? "normal" : "nowrap")};
   }
 
+  .label-mobile { display: none; }
+
   .icon {
     display: flex;
     align-items: center;
@@ -297,6 +303,8 @@ const TabButton = styled.button`
       overflow-wrap: normal;
       white-space: nowrap;
     }
+    .has-mobile-label .label-full { display: none; }
+    .has-mobile-label .label-mobile { display: inline; }
 
     .icon {
       flex: 0 0 auto;

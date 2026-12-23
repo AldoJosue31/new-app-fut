@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
 import {
   createRecoveryTestSession,
   recoveryTestProfile,
@@ -98,6 +99,479 @@ const expectMode = async (page, view) => {
 
 const definitionPath = "/division/94/torneos/123/definir";
 
+test("gestiona patrocinadores y permite configurar su posición en las exportaciones", async ({ page }, testInfo) => {
+  const logo = readFileSync(new URL("../../public/bracket-unity-mark.png", import.meta.url));
+  const sponsorId = "84917f55-0e15-4755-9ac3-74c88ba40e07";
+  let registered = [{ id: sponsorId, league_id: league.id, name: "Marca de prueba", active: true, display_scale: 1, sort_order: 0, original_path: `${league.id}/${sponsorId}/original.png`, processed_path: `${league.id}/${sponsorId}/processed.png`, cutout_path: null, edit_settings: {}, updated_at: "2026-12-19T00:00:00.000Z" }];
+  const settings = [];
+  await page.route("**/rest/v1/league_sponsors?**", (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      const row = request.postDataJSON();
+      registered = [...registered, row];
+      return route.fulfill({ status: 201, json: row });
+    }
+    return route.fulfill({ json: registered });
+  });
+  await page.route("**/rest/v1/league_sponsor_export_settings?**", async (route) => {
+    if (route.request().method() === "POST") {
+      const next = route.request().postDataJSON();
+      const index = settings.findIndex((row) => row.league_id === next.league_id && row.export_type === next.export_type);
+      if (index === -1) settings.push(next);
+      else settings[index] = next;
+      return route.fulfill({ status: 201, json: [] });
+    }
+    return route.fulfill({ json: settings });
+  });
+  await page.route("**/storage/v1/object/**", (route) => {
+    const method = route.request().method();
+    if (method === "GET") return route.fulfill({ contentType: "image/png", body: logo });
+    return route.fulfill({ status: 200, json: { Key: "sponsors/test.png" } });
+  });
+  await page.goto("/liga/sponsors");
+  await expect(page.getByRole("heading", { name: "Patrocinadores", exact: true })).toBeVisible();
+  await page.getByRole("switch", { name: /Mostrar patrocinadores/ }).check();
+  await expect(page.getByText("Marca de prueba", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Ambas", exact: true }).click();
+  await expect(page.locator('[data-sponsor-bars-preview] section[aria-label="Patrocinadores"]')).toHaveCount(2);
+  await page.getByRole("button", { name: "Apariencia", exact: true }).click();
+  await page.getByRole("button", { name: "Franja sólida", exact: true }).click();
+  await page.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect.poll(() => settings.length).toBe(1);
+  expect(settings[0].settings).toMatchObject({ enabled: true, position: "both", style: "strip" });
+  const viewport = await page.evaluate(() => ({ width: document.documentElement.clientWidth, scrollWidth: document.documentElement.scrollWidth, scrollX: window.scrollX, visualOffset: window.visualViewport?.offsetLeft, headingLeft: document.querySelector('.heading').getBoundingClientRect().left, scrolled: [...document.querySelectorAll('*')].filter((el) => el.scrollLeft > 1).map((el) => ({ name: el.tagName, className: String(el.className), scrollLeft: el.scrollLeft })).slice(0, 10) }));
+  expect(viewport.scrollWidth, JSON.stringify(viewport)).toBeLessThanOrEqual(viewport.width + 1);
+  expect(viewport.scrollX, JSON.stringify(viewport)).toBe(0);
+  expect(viewport.headingLeft, JSON.stringify(viewport)).toBeGreaterThanOrEqual(0);
+  expect(viewport.visualOffset || 0, JSON.stringify(viewport)).toBe(0);
+  await page.screenshot({ path: testInfo.outputPath("sponsors-preview.png"), fullPage: true });
+  await page.getByRole("button", { name: "Agregar patrocinador", exact: true }).click();
+  await page.getByText("Nombre", { exact: true }).locator("input").fill("Segunda marca");
+  const contrastSamples = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 200;
+    const context = canvas.getContext('2d');
+    return ['#111111', '#ffffff'].map((color) => {
+      context.clearRect(0, 0, 200, 200);
+      context.fillStyle = color;
+      context.fillRect(color === '#ffffff' ? 65 : 60, color === '#ffffff' ? 55 : 60, 80, 80);
+      return canvas.toDataURL('image/png').split(',')[1];
+    });
+  });
+  const logoFileInput = page.locator('input[type="file"][accept="image/png,image/jpeg,image/webp"]');
+  const logoEditor = page.getByRole('dialog', { name: 'Editar logo' });
+  for (const [index, tone] of ['light', 'dark'].entries()) {
+    await logoFileInput.setInputFiles({ name: `contraste-${index}.png`, mimeType: 'image/png', buffer: Buffer.from(contrastSamples[index], 'base64') });
+    await expect(logoEditor.locator('.artboard')).toHaveAttribute('data-checker-tone', tone);
+    await expect(logoEditor.locator('.crop-corner')).toHaveCount(4);
+    await expect(logoEditor.locator('.crop-grid i')).toHaveCount(4);
+    if (tone === 'dark') {
+      await logoEditor.getByLabel('Formato del logo').selectOption('wide');
+      await expect.poll(async () => {
+        const box = await logoEditor.locator('.crop-frame').boundingBox();
+        return box.width / box.height;
+      }).toBeCloseTo(2, 1);
+      await logoEditor.getByLabel('Formato del logo').selectOption('square');
+      await expect.poll(async () => {
+        const box = await logoEditor.locator('.crop-frame').boundingBox();
+        return box.width / box.height;
+      }).toBeCloseTo(1, 1);
+      await logoEditor.getByRole('button', { name: 'Centrar', exact: true }).click();
+      const editable = logoEditor.locator('canvas');
+      const box = await editable.boundingBox();
+      const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const touch = testInfo.project.use.hasTouch ? await page.context().newCDPSession(page) : null;
+      const touchEvent = (type, x, y) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
+      if (touch) await touchEvent('touchStart', center.x, center.y);
+      else {
+        await page.mouse.move(center.x, center.y);
+        await page.mouse.down();
+      }
+      const move = (x, y) => touch ? touchEvent('touchMove', x, y) : page.mouse.move(x, y);
+      await move(center.x + 35, center.y + 30);
+      await move(center.x + 4, center.y + 30);
+      await expect(logoEditor.locator('[data-axis="x"]')).toHaveAttribute('data-active', 'true');
+      await expect(logoEditor.locator('[data-axis="y"]')).toHaveAttribute('data-active', 'false');
+      await move(center.x + 4, center.y + 4);
+      if (touch) {
+        await touchEvent('touchEnd');
+        await touch.detach();
+      } else await page.mouse.up();
+      await expect(logoEditor.locator('[data-axis="y"]')).toHaveAttribute('data-active', 'true');
+      await expect(logoEditor.locator('[data-axis="x"]')).toHaveAttribute('data-active', 'true');
+      const visibleCenter = await editable.evaluate((canvas) => {
+        const { width, height } = canvas;
+        const { data } = canvas.getContext('2d').getImageData(0, 0, width, height);
+        let minX = width, minY = height, maxX = 0, maxY = 0;
+        for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+          if (data[(y * width + x) * 4 + 3] < 12) continue;
+          minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+          minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+        }
+        return { x: (minX + maxX + 1) / 2 - width / 2, y: (minY + maxY + 1) / 2 - height / 2 };
+      });
+      expect(Math.abs(visibleCenter.x)).toBeLessThan(1.5);
+      expect(Math.abs(visibleCenter.y)).toBeLessThan(1.5);
+      await page.screenshot({ path: testInfo.outputPath('sponsor-center-guides.png') });
+      await expect(logoEditor.locator('[data-axis="x"]')).toHaveAttribute('data-active', 'false', { timeout: 1800 });
+      await expect(logoEditor.locator('[data-axis="y"]')).toHaveAttribute('data-active', 'false', { timeout: 1800 });
+      await logoEditor.getByRole('button', { name: 'Cuadrícula', exact: true }).click();
+      await expect(logoEditor.locator('.crop-grid')).toHaveCount(0);
+      await expect(logoEditor.locator('.crop-corner')).toHaveCount(4);
+    }
+    await logoEditor.getByRole('button', { name: 'Cancelar', exact: true }).click();
+    await expect(logoEditor).toHaveCount(0);
+  }
+  await expect(page.getByText('Pegar con Ctrl/Cmd + V')).toBeVisible();
+  const pasted = await page.getByText('Nombre', { exact: true }).locator('input').evaluate((input, encoded) => {
+    const textClipboard = new DataTransfer();
+    textClipboard.setData('text/plain', 'Marca');
+    const textPaste = new ClipboardEvent('paste', { clipboardData: textClipboard, bubbles: true, cancelable: true });
+    input.dispatchEvent(textPaste);
+    const clipboard = new DataTransfer();
+    const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+    clipboard.items.add(new File([bytes], 'marca.png', { type: 'image/png' }));
+    const imagePaste = new ClipboardEvent('paste', { clipboardData: clipboard, bubbles: true, cancelable: true });
+    input.dispatchEvent(imagePaste);
+    return { textPrevented: textPaste.defaultPrevented, imagePrevented: imagePaste.defaultPrevented };
+  }, logo.toString('base64'));
+  expect(pasted).toEqual({ textPrevented: false, imagePrevented: true });
+  await expect(page.getByRole("dialog", { name: "Editar logo" })).toBeVisible();
+  const editorPreview = page.locator('.artboard canvas');
+  await page.getByRole("slider", { name: /Rotación/ }).fill("25");
+  await page.getByRole('button', { name: 'Fondo y contorno' }).click();
+  await page.getByRole("checkbox", { name: "Contorno del logo" }).check();
+  await page.getByRole('slider', { name: 'Grosor', exact: true }).fill('16');
+  await expect(editorPreview).toBeInViewport({ ratio: 0.95 });
+  await expect(page.getByRole('button', { name: 'Centrar', exact: true })).toBeInViewport({ ratio: 0.95 });
+  await expect(page.getByRole('button', { name: 'Restablecer', exact: true })).toBeInViewport({ ratio: 0.95 });
+  await page.getByRole('button', { name: 'Encuadre', exact: true }).click();
+  await expect(page.getByRole('slider', { name: /Rotación/ })).toHaveValue('25');
+  await page.getByRole('button', { name: 'Fondo y contorno' }).click();
+  await page.screenshot({ path: testInfo.outputPath("sponsor-editor.png"), fullPage: true });
+  await page.getByRole("button", { name: "Aplicar ajustes" }).click();
+  await page.getByRole("button", { name: "Guardar patrocinador" }).click();
+  await page.getByRole("button", { name: /Biblioteca/ }).click();
+  await expect(page.locator('.sponsor-row').getByText("Segunda marca", { exact: true })).toBeVisible();
+  expect(registered[1].edit_settings).toMatchObject({ rotation: 25, border: true, borderWidth: 16 });
+  await page.reload();
+  await expect(page.locator('.placement-table').getByText("Segunda marca", { exact: true })).toBeVisible();
+  await expect(page.locator('[data-sponsor-bars-preview] section[aria-label="Patrocinadores"]')).toHaveCount(2);
+  settings.push({ league_id: league.id, export_type: "goleadores", settings: { enabled: true, position: "bottom", style: "integrated" } });
+  const secondDivision = { ...division, id: 95, name: 'Segunda' };
+  const secondTournament = { ...tournament, id: 124, division_id: 95, division: secondDivision };
+  await page.route('**/rest/v1/divisions?**', (route) => route.fulfill({ json: [division, secondDivision] }));
+  await page.route('**/api/divisions/95/workspace', (route) => route.fulfill({ json: { division: secondDivision, league, activeTournament: secondTournament, teams, matches, standings: [] } }));
+  await page.route("**/rest/v1/tournaments?**", (route) => {
+    const object = route.request().headers().accept?.includes("application/vnd.pgrst.object+json");
+    const params = new URL(route.request().url()).searchParams;
+    const selected = params.get('id') === 'eq.124' || params.get('division_id') === 'eq.95' ? secondTournament : tournament;
+    const record = { ...selected, division: { ...selected.division, league } };
+    return route.fulfill({ json: object ? record : [record] });
+  });
+  for (const [tab, title, count] of [["standings", "Exportar Tabla", 2], ["goleadores", "Exportar tabla de goleo", 1]]) {
+    await page.goto(`/division/94/torneos/123/${tab}`);
+    await page.getByTitle(title, { exact: true }).click();
+    const currentSlide = page.locator('[data-standings-slide][data-current="true"]');
+    await expect(currentSlide.locator('section[aria-label="Patrocinadores"]')).toHaveCount(count);
+    await expect(currentSlide.locator('section[aria-label="Patrocinadores"] img').first()).toHaveJSProperty("complete", true);
+    const previewSize = await page.locator('.preview-viewport').boundingBox();
+    if (!testInfo.project.use.hasTouch) {
+      expect(previewSize.width).toBeGreaterThan(1180);
+    }
+    await page.getByRole("button", { name: /Patrocinadores Visibles/ }).click();
+    await expect(page.getByRole('complementary', { name: 'Patrocinadores' })).toBeVisible();
+    const openPreviewSize = await page.locator('.preview-viewport').boundingBox();
+    expect(openPreviewSize.height).toBeGreaterThan(170);
+    if (!testInfo.project.use.hasTouch) expect(openPreviewSize.height).toBeGreaterThanOrEqual(previewSize.height - 2);
+    await page.getByRole("switch", { name: /Mostrar patrocinadores/ }).uncheck();
+    await expect(currentSlide.locator('section[aria-label="Patrocinadores"]')).toHaveCount(0);
+    await expect(page.getByText('Guardado para todas las divisiones')).toBeVisible();
+    expect(settings.find((row) => row.export_type === tab).settings.enabled).toBe(false);
+    await page.getByRole("switch", { name: /Mostrar patrocinadores/ }).check();
+    await expect(currentSlide.locator('section[aria-label="Patrocinadores"]')).toHaveCount(count);
+    await page.getByRole('button', { name: 'Apariencia', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Integrado', exact: true })).toBeVisible();
+    await page.getByRole('checkbox', { name: 'De borde a borde' }).check();
+    await expect(page.getByRole('slider', { name: 'Tamaño del logo de Marca de prueba' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Distribución', exact: true }).click();
+    const logoRow = page.getByRole('row', { name: /Marca de prueba/ });
+    await logoRow.getByRole('slider', { name: 'Tamaño del logo de Marca de prueba', exact: true }).fill('1.3');
+    await expect(page.getByRole('slider', { name: 'Tamaño del logo de Segunda marca', exact: true })).toHaveValue('1');
+    await expect(page.getByText('Guardado para todas las divisiones')).toBeVisible();
+    expect(settings.find((row) => row.export_type === tab).settings).toMatchObject({ enabled: true, edgeToEdge: true, logoScales: { [sponsorId]: 1.3 } });
+    await page.screenshot({ path: testInfo.outputPath(`${tab}-sponsor-inspector.png`) });
+    await page.getByRole("button", { name: /Patrocinadores Visibles/ }).click();
+    await page.getByRole('button', { name: 'Datos', exact: true }).click();
+    await expect(page.getByRole('switch', { name: /fecha de generación/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Diseño', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Personalizar', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Cerrar panel de configuración' }).click();
+    await page.screenshot({ path: testInfo.outputPath(`${tab}-sponsors.png`) });
+    if (!testInfo.project.use.hasTouch) {
+      const downloadPromise = page.waitForEvent("download");
+      await page.getByRole("button", { name: "Descargar", exact: true }).click();
+      const download = await downloadPromise;
+      const png = readFileSync(await download.path());
+      expect(png.readUInt32BE(16)).toBe(2160);
+      expect(png.readUInt32BE(20)).toBe(2700);
+      const logoPixels = await page.evaluate(async (encoded) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${encoded}`;
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width; canvas.height = img.height;
+        const context = canvas.getContext('2d');
+        context.drawImage(img, 0, 0);
+        const { data } = context.getImageData(0, img.height - 240, img.width, 240);
+        let count = 0;
+        for (let i = 0; i < data.length; i += 4) if (data[i] < 80 && data[i + 1] > 140 && data[i + 2] > 140) count += 1;
+        return count;
+      }, png.toString('base64'));
+      expect(logoPixels).toBeGreaterThan(25);
+    }
+    await page.goto(`/division/95/torneos/124/${tab}`);
+    await page.getByTitle(title, { exact: true }).click();
+    await expect(currentSlide.locator('section[aria-label="Patrocinadores"]')).toHaveCount(count);
+    await page.getByRole('button', { name: /Patrocinadores Visibles/ }).click();
+    await page.getByRole('button', { name: 'Apariencia', exact: true }).click();
+    await expect(page.getByRole('checkbox', { name: 'De borde a borde' })).toBeChecked();
+    await page.getByRole('button', { name: 'Distribución', exact: true }).click();
+    await expect(page.getByRole('slider', { name: 'Tamaño del logo de Marca de prueba', exact: true })).toHaveValue('1.3');
+  }
+  await page.goto('/liga/sponsors');
+  await page.getByRole('button', { name: 'Apariencia', exact: true }).click();
+  await expect(page.getByRole('checkbox', { name: 'De borde a borde' })).toBeChecked();
+  await page.getByRole('button', { name: 'Distribución', exact: true }).click();
+  await expect(page.getByRole('slider', { name: 'Tamaño del logo de Marca de prueba', exact: true })).toHaveValue('1.3');
+});
+
+test("distribuye varios logos sin solapamientos y conserva las asignaciones por barra", async ({ page }, testInfo) => {
+  const logoImages = await page.evaluate(() => {
+    const shapes = [[280, 64], [68, 240], [120, 120], [240, 100]];
+    return Array.from({ length: 12 }, (_, index) => {
+      const [width, height] = shapes[index % shapes.length];
+      const canvas = document.createElement('canvas');
+      canvas.width = width; canvas.height = height;
+      const context = canvas.getContext('2d');
+      context.fillStyle = `hsl(${index * 29} 70% 35%)`;
+      context.fillRect(0, 0, width, height);
+      context.fillStyle = '#fff';
+      context.font = `bold ${Math.min(width, height) * 0.5}px Arial`;
+      context.textAlign = 'center'; context.textBaseline = 'middle';
+      context.fillText(`M${index + 1}`, width / 2, height / 2);
+      return { base64: canvas.toDataURL('image/png').split(',')[1], color: [...context.getImageData(0, 0, 1, 1).data].slice(0, 3) };
+    });
+  });
+  const sponsors = Array.from({ length: 12 }, (_, index) => {
+    const id = `84917f55-0e15-4755-9ac3-${String(index + 1).padStart(12, '0')}`;
+    return { id, league_id: league.id, name: `Marca ${String(index + 1).padStart(2, '0')}`, active: true, display_scale: [0.5, 1, 1.5, 1.25][index % 4], sort_order: index, original_path: `${league.id}/${id}/original.png`, processed_path: `${league.id}/${id}/processed.png`, cutout_path: null, edit_settings: {}, updated_at: '2026-12-19T00:00:00.000Z' };
+  });
+  const storedSettings = [
+    { league_id: league.id, export_type: 'standings', settings: { enabled: true, position: 'both', style: 'integrated', gap: 36, height: 76 } },
+    { league_id: league.id, export_type: 'goleadores', settings: { enabled: true, position: 'both', style: 'hierarchy', topIds: sponsors.slice(9).map((item) => item.id), bottomIds: sponsors.slice(0, 9).map((item) => item.id), gap: 36, height: 76 } },
+  ];
+  await page.route('**/rest/v1/league_sponsors?**', (route) => route.fulfill({ json: sponsors }));
+  await page.route('**/rest/v1/league_sponsor_export_settings?**', (route) => {
+    if (route.request().method() === 'POST') {
+      const next = route.request().postDataJSON();
+      const index = storedSettings.findIndex((item) => item.export_type === next.export_type);
+      storedSettings[index] = next;
+      return route.fulfill({ status: 201, json: [] });
+    }
+    return route.fulfill({ json: storedSettings });
+  });
+  await page.route('**/storage/v1/object/**', (route) => {
+    const index = sponsors.findIndex(({ id }) => route.request().url().includes(id));
+    return route.fulfill({ contentType: 'image/png', body: Buffer.from(logoImages[index < 0 ? 0 : index].base64, 'base64') });
+  });
+  await page.route('**/rest/v1/tournaments?**', (route) => {
+    const object = route.request().headers().accept?.includes('application/vnd.pgrst.object+json');
+    const record = { ...tournament, division: { ...division, league } };
+    return route.fulfill({ json: object ? record : [record] });
+  });
+
+  const assertBar = async (scope, position, indices) => {
+    const bar = scope.locator(`[data-sponsor-position="${position}"]`);
+    await expect(bar.locator('[data-sponsor-id]')).toHaveCount(indices.length);
+    const ids = await bar.locator('[data-sponsor-id]').evaluateAll((items) => items.map((item) => item.dataset.sponsorId));
+    expect(ids).toEqual(indices.map((index) => sponsors[index].id));
+    await bar.locator('img').evaluateAll((images) => Promise.all(images.map((image) => image.decode())));
+    const result = await bar.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      const cells = [...element.querySelectorAll('[data-sponsor-id]')].map((cell) => {
+        const image = cell.querySelector('img');
+        return { cell: cell.getBoundingClientRect(), image: image?.getBoundingClientRect(), fit: image && getComputedStyle(image).objectFit, imageLoaded: image?.complete && image?.naturalWidth > 0 };
+      });
+      const exceeds = (inner, outer) => inner.left < outer.left - 0.75 || inner.right > outer.right + 0.75 || inner.top < outer.top - 0.75 || inner.bottom > outer.bottom + 0.75;
+      const overflow = cells.some(({ cell, image, fit, imageLoaded }) => !imageLoaded || !image || cell.width <= 0 || cell.height <= 0 || image.width <= 0 || image.height <= 0 || fit !== 'contain' || exceeds(cell, rect) || exceeds(image, cell));
+      const overlap = cells.some(({ cell }, index) => cells.slice(index + 1).some(({ cell: other }) => Math.min(cell.right, other.right) - Math.max(cell.left, other.left) > 0.75 && Math.min(cell.bottom, other.bottom) - Math.max(cell.top, other.top) > 0.75));
+      const rows = [...element.querySelectorAll('[data-sponsor-row]')].map((row) => row.querySelectorAll('[data-sponsor-id]').length);
+      return { overflow, overlap, rows };
+    });
+    expect(result.overflow, `${position}: ${JSON.stringify(result)}`).toBe(false);
+    expect(result.overlap, `${position}: ${JSON.stringify(result)}`).toBe(false);
+    expect(Math.max(...result.rows) - Math.min(...result.rows)).toBeLessThanOrEqual(1);
+    return result.rows;
+  };
+
+  await page.goto('/liga/sponsors');
+  const fullPreview = page.locator('.preview-stage');
+  await page.getByRole('button', { name: /Biblioteca/ }).click();
+  const thumbnails = page.locator('.logo-thumbnail img');
+  await expect(thumbnails).toHaveCount(12);
+  expect(await thumbnails.evaluateAll((images) => images.every((image) => {
+    const bounds = image.getBoundingClientRect();
+    const parent = image.parentElement.getBoundingClientRect();
+    return bounds.left >= parent.left - 0.5 && bounds.right <= parent.right + 0.5 && bounds.top >= parent.top - 0.5 && bounds.bottom <= parent.bottom + 0.5;
+  }))).toBe(true);
+  await page.getByRole('button', { name: 'Configurar barras', exact: true }).click();
+  await page.getByRole('button', { name: 'Imagen completa', exact: true }).click();
+  await page.getByRole('button', { name: 'Apariencia', exact: true }).click();
+  const all = Array.from({ length: 12 }, (_, index) => index);
+  for (const style of ['Integrado', 'Franja sólida', 'Individual', 'Jerárquico']) {
+    await page.getByRole('button', { name: style, exact: true }).click();
+    await assertBar(fullPreview, 'top', all);
+    await assertBar(fullPreview, 'bottom', all);
+  }
+  await page.getByRole('button', { name: 'Historia', exact: true }).click();
+  await assertBar(fullPreview, 'top', all);
+  await assertBar(fullPreview, 'bottom', all);
+
+  await page.getByRole('button', { name: 'Barras', exact: true }).click();
+  const barPreview = page.locator('[data-sponsor-bars-preview]');
+  await expect(barPreview).toBeVisible();
+  await page.getByRole('button', { name: 'Distribución', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'Todos arriba', exact: true }).uncheck();
+  await page.getByRole('checkbox', { name: 'Todos abajo', exact: true }).uncheck();
+  const top = all.slice(0, 7);
+  const bottom = all.slice(7);
+  for (const index of top) await page.getByRole('checkbox', { name: `Mostrar ${sponsors[index].name} arriba`, exact: true }).check();
+  for (const index of bottom) await page.getByRole('checkbox', { name: `Mostrar ${sponsors[index].name} abajo`, exact: true }).check();
+  await page.getByRole('button', { name: 'Apariencia', exact: true }).click();
+  await page.getByRole('button', { name: 'Integrado', exact: true }).click();
+  await page.getByRole('button', { name: 'Distribución', exact: true }).click();
+  expect(await assertBar(barPreview, 'top', top)).toEqual([4, 3]);
+  expect(await assertBar(barPreview, 'bottom', bottom)).toEqual([5]);
+  await page.getByRole('checkbox', { name: `Mostrar ${sponsors[0].name} abajo`, exact: true }).check();
+  const both = [0, ...bottom];
+  await assertBar(barPreview, 'bottom', both);
+  await page.locator('.placement-table').screenshot({ path: testInfo.outputPath('sponsor-placement.png') });
+  await page.getByRole('button', { name: 'Goleadores', exact: true }).click();
+  await page.getByRole('button', { name: 'Apariencia', exact: true }).click();
+  await page.getByRole('slider', { name: 'Altura de barra', exact: true }).fill('80');
+  await page.getByRole('checkbox', { name: 'De borde a borde' }).check();
+  await page.getByRole('checkbox', { name: 'Una sola fila horizontal' }).check();
+  await page.getByRole('button', { name: 'Tabla general', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'De borde a borde' }).check();
+  await page.getByRole('checkbox', { name: 'Una sola fila horizontal' }).check();
+  await page.getByRole('button', { name: 'Distribución', exact: true }).click();
+  await page.getByRole('slider', { name: 'Tamaño del logo de Marca 01', exact: true }).fill('1.2');
+  await expect(page.getByText('2 exportaciones · Sin guardar', { exact: true })).toBeVisible();
+  await assertBar(barPreview, 'top', top);
+  await assertBar(barPreview, 'bottom', both);
+  if (testInfo.project.use.hasTouch) {
+    await page.locator('.inspector-panel').scrollIntoViewIfNeeded();
+    await expect(page.getByRole('button', { name: 'Guardar cambios' })).toBeInViewport({ ratio: 0.95 });
+  }
+  await page.getByRole('button', { name: 'Guardar cambios' }).click();
+  await expect.poll(() => storedSettings[0].settings.topIds).toEqual(top.map((index) => sponsors[index].id));
+  await expect.poll(() => storedSettings[1].settings.height).toBe(80);
+  await expect.poll(() => storedSettings[0].settings.logoScales[sponsors[0].id]).toBe(1.2);
+  await page.getByRole('button', { name: 'Ampliar barras' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Vista previa de las barras' });
+  await assertBar(dialog, 'top', top);
+  await assertBar(dialog, 'bottom', both);
+  await page.screenshot({ path: testInfo.outputPath('multiple-sponsors-bars.png') });
+  await dialog.getByRole('button', { name: 'Cerrar vista previa' }).click();
+  await page.reload();
+  await assertBar(barPreview, 'top', top);
+  await assertBar(barPreview, 'bottom', both);
+  await page.screenshot({ path: testInfo.outputPath('new-sponsor-workspace.png'), fullPage: true });
+
+  for (const [tab, button, topIds, bottomIds] of [['standings', 'Exportar Tabla', top, both], ['goleadores', 'Exportar tabla de goleo', [9, 10, 11], all.slice(0, 9)]]) {
+    await page.goto(`/division/94/torneos/123/${tab}`);
+    await page.getByTitle(button, { exact: true }).click();
+    const slide = page.locator('[data-standings-slide][data-current="true"]');
+    await assertBar(slide, 'top', topIds);
+    await assertBar(slide, 'bottom', bottomIds);
+    const edgeBounds = await slide.evaluate((element) => {
+      const page = element.querySelector('.slide-image > div').getBoundingClientRect();
+      return ['top', 'bottom'].map((position) => {
+        const bar = element.querySelector(`[data-sponsor-position="${position}"]`);
+        const bounds = bar.getBoundingClientRect();
+        return { left: Math.abs(bounds.left - page.left), right: Math.abs(bounds.right - page.right), edge: Math.abs(bounds[position] - page[position]), rows: bar.querySelectorAll('[data-sponsor-row]').length };
+      });
+    });
+    for (const bounds of edgeBounds) {
+      expect(bounds.left).toBeLessThan(1);
+      expect(bounds.right).toBeLessThan(1);
+      expect(bounds.edge).toBeLessThan(1);
+      expect(bounds.rows).toBe(1);
+    }
+    await page.screenshot({ path: testInfo.outputPath(`${tab}-multiple-sponsors.png`) });
+    if (!testInfo.project.use.hasTouch) {
+      const positions = await slide.evaluate((element) => {
+        const root = element.querySelector('.slide-image > div').getBoundingClientRect();
+        return [...element.querySelectorAll('[data-sponsor-id]')].map((cell) => {
+          const image = cell.querySelector('img');
+          const rect = image.getBoundingClientRect();
+          const fit = Math.min(rect.width / image.naturalWidth, rect.height / image.naturalHeight);
+          const width = image.naturalWidth * fit;
+          const height = image.naturalHeight * fit;
+          return { id: cell.dataset.sponsorId, x: (rect.left + rect.width / 2 - width * 0.25 - root.left) / root.width, y: (rect.top + rect.height / 2 - height * 0.25 - root.top) / root.height };
+        });
+      });
+      const downloadPromise = page.waitForEvent('download');
+      await page.getByRole('button', { name: 'Descargar', exact: true }).click();
+      const png = readFileSync(await (await downloadPromise).path());
+      const pixels = await page.evaluate(async ({ encoded, positions: points }) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${encoded}`;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width; canvas.height = image.height;
+        const context = canvas.getContext('2d');
+        context.drawImage(image, 0, 0);
+        return points.map(({ id, x, y }) => ({ id, color: [...context.getImageData(Math.round(x * image.width), Math.round(y * image.height), 1, 1).data].slice(0, 3) }));
+      }, { encoded: png.toString('base64'), positions });
+      for (const { id, color } of pixels) {
+        const expected = logoImages[sponsors.findIndex((sponsor) => sponsor.id === id)].color;
+        expect(Math.max(...color.map((channel, index) => Math.abs(channel - expected[index]))), `Logo ${id} en PNG de ${tab}`).toBeLessThan(20);
+      }
+    }
+  }
+});
+
+test("el menú de cuenta del sidebar compacto permite navegar y cerrar sesión", async ({ page, isMobile }) => {
+  test.skip(isMobile, "El sidebar compacto se muestra en escritorio");
+  await page.goto("/dashboard");
+
+  const trigger = page.locator("#app-sidebar").getByRole("button", { name: "Mi cuenta" });
+  const menu = page.getByRole("menu", { name: "Cuenta", exact: true });
+  const account = menu.getByRole("menuitem", { name: "Mi cuenta" });
+  const logout = menu.getByRole("menuitem", { name: "Cerrar sesión" });
+
+  await trigger.click();
+  await expect(account).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(logout).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(trigger).toBeFocused();
+
+  await trigger.click();
+  await logout.click();
+  await expect(menu).toBeHidden();
+  await expect(page.getByRole("button", { name: "Salir", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Cancelar", exact: true }).click();
+
+  await trigger.press("Enter");
+  await account.click();
+  await expect(page).toHaveURL(/\/configuracion\?tab=cuenta$/);
+  await expect(page.getByRole("textbox", { name: "Nombre completo" })).toBeVisible();
+});
+
 test("resalta y selecciona divisiones del sidebar compacto al mantener pulsado el ratón", async ({ page }, testInfo) => {
   test.skip(testInfo.project.use.hasTouch, "El sidebar compacto se muestra en pantallas de escritorio");
   await page.setViewportSize({ width: 1280, height: 650 });
@@ -108,12 +582,18 @@ test("resalta y selecciona divisiones del sidebar compacto al mantener pulsado e
 
   await page.goto("/dashboard");
   const sidebar = page.locator("#app-sidebar");
+  const logout = sidebar.getByRole("button", { name: "Cerrar sesión" });
+  await expect(logout).toHaveCount(0);
   const trigger = sidebar.getByRole("button", { name: /^Cambiar división/ });
   const menu = page.getByRole("menu", { name: "Divisiones" });
   const option = (name) => menu.getByRole("menuitemradio", { name, exact: true });
 
   await trigger.click();
   await expect(menu).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  const [triggerBounds, menuBounds] = await Promise.all([trigger.boundingBox(), menu.boundingBox()]);
+  const triggerCenter = triggerBounds.y + triggerBounds.height / 2;
+  const menuCenter = menuBounds.y + menuBounds.height / 2;
+  expect(Math.abs(triggerCenter - menuCenter)).toBeLessThanOrEqual(1);
   await expect(option("Primera")).toHaveAttribute("aria-checked", "true");
   await expect(option("Primera")).toBeFocused();
   await page.keyboard.press("End");
@@ -172,6 +652,7 @@ test("resalta y selecciona divisiones del sidebar compacto al mantener pulsado e
 
   await trigger.click();
   await page.getByRole("button", { name: "Abrir menú", exact: true }).click();
+  await expect(logout).toBeVisible();
   await expect(menu).toBeHidden();
   await expect(sidebar.getByRole("combobox", { name: "División actual" })).toHaveValue("96");
 });
@@ -962,6 +1443,8 @@ test("el sidebar móvil llena la pantalla y mantiene el scroll de la página", a
 
   const sidebar = page.locator("#app-sidebar");
   const trigger = page.getByRole("button", { name: "Abrir menú" });
+  const accountBottomOffset = () => sidebar.locator(".account-panel").evaluate((panel) =>
+    Math.abs(panel.getBoundingClientRect().bottom - window.visualViewport.height));
   const scrollPage = () => page.evaluate(() => window.scrollY);
 
   await expect(trigger).toBeVisible();
@@ -975,10 +1458,13 @@ test("el sidebar móvil llena la pantalla y mantiene el scroll de la página", a
     const bounds = panel.getBoundingClientRect();
     return Math.max(Math.abs(bounds.top), Math.abs(bounds.bottom - window.visualViewport.height));
   })).toBeLessThanOrEqual(1);
+  await expect.poll(accountBottomOffset).toBeLessThanOrEqual(1);
+  await expect(sidebar.getByRole("button", { name: "Cerrar sesión" })).toBeVisible();
 
   await page.mouse.move(100, 200);
   await page.mouse.wheel(0, 1000);
   await expect.poll(() => sidebar.evaluate((panel) => panel.scrollTop)).toBeGreaterThan(0);
+  await expect.poll(accountBottomOffset).toBeLessThanOrEqual(1);
   await page.mouse.wheel(0, 1000);
   await page.mouse.move(350, 200);
   await page.mouse.wheel(0, 1000);

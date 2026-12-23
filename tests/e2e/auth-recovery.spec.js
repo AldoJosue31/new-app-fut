@@ -27,7 +27,7 @@ const seedSession = async (context, baseURL, { serverAvailable = false } = {}) =
 };
 
 for (const resumeEvent of ["online", "focus"]) {
-  test(`recupera una validacion fallida al recibir ${resumeEvent} sin volver al login`, async ({ page, context, baseURL }) => {
+  test(`recupera una validacion fallida al recibir ${resumeEvent} sin volver al login`, async ({ page, context, baseURL, isMobile }) => {
     const cookieName = await seedSession(context, baseURL);
     let profileAvailable = false;
     let profileReads = 0;
@@ -54,7 +54,8 @@ for (const resumeEvent of ["online", "focus"]) {
     await page.evaluate((event) => window.dispatchEvent(new Event(event)), resumeEvent);
     await expect(page.locator(".contentRouters")).toBeVisible();
     await expect(page).toHaveURL(/\/configuracion\?tab=cuenta$/);
-    await expect(page.getByRole("button", { name: /cerrar sesi[oó]n/i })).toBeVisible();
+    if (isMobile) await page.getByRole("button", { name: "Abrir menú" }).click();
+    await expect(page.getByRole(isMobile ? "link" : "button", { name: "Mi cuenta" })).toBeVisible();
     expect((await context.cookies()).some((cookie) => cookie.name === cookieName)).toBe(true);
 
     await page.reload({ waitUntil: "domcontentloaded" });

@@ -3,6 +3,7 @@ import {
     STANDINGS_DESIGN_PRESETS,
     STANDINGS_TABLE_DESIGNS
 } from "./standingsExportStyles.js";
+import { normalizeSponsorSettings } from "../../../../../../utils/sponsorSettings.js";
 
 const SETTINGS_VERSION = 1;
 
@@ -18,7 +19,8 @@ export const getDefaultStandingsExportSettings = (isAppDark = false) => ({
     presetId: STANDINGS_DESIGN_PRESETS[0].id,
     tableDesignId: STANDINGS_TABLE_DESIGNS[0].id,
     backgroundDesignId: STANDINGS_BACKGROUND_DESIGNS[0].id,
-    useLeagueColors: false
+    useLeagueColors: false,
+    sponsorSettings: null
 });
 
 const isKnownId = (designs, id) => designs.some((design) => design.id === id);
@@ -38,7 +40,9 @@ export const normalizeStandingsExportSettings = (value, isAppDark) => {
         presetId: isKnownId(STANDINGS_DESIGN_PRESETS, value.presetId) ? value.presetId : defaults.presetId,
         tableDesignId: isKnownId(STANDINGS_TABLE_DESIGNS, value.tableDesignId) ? value.tableDesignId : defaults.tableDesignId,
         backgroundDesignId: isKnownId(STANDINGS_BACKGROUND_DESIGNS, value.backgroundDesignId) ? value.backgroundDesignId : defaults.backgroundDesignId,
-        useLeagueColors: typeof value.useLeagueColors === "boolean" ? value.useLeagueColors : defaults.useLeagueColors
+        useLeagueColors: typeof value.useLeagueColors === "boolean" ? value.useLeagueColors : defaults.useLeagueColors,
+        sponsorSettings: value.sponsorSettings && typeof value.sponsorSettings === "object" && !Array.isArray(value.sponsorSettings)
+            ? normalizeSponsorSettings(value.sponsorSettings) : null
     };
 };
 

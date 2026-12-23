@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import styled from "styled-components";
 import { v } from "../../styles/variables";
 import { Btnsave } from "../moleculas/Btnsave";
@@ -20,10 +21,14 @@ import { getDelegateLeagueNames } from "../../services/delegates";
 import { TournamentAutoRedirectPreference } from "../TournamentAutoRedirectPreference";
 import PasskeySettings from "../organismos/auth/PasskeySettings.jsx";
 import { usePasskeyOrigin } from "../../lib/auth/passkeys.js";
+import { buildSettingsPath, SETTINGS_TABS } from "../../lib/navigation/routes.js";
 
 export function ConfiguracionTemplate({ state, setState }) {
   const { user, profile, fetchProfile } = useAuthStore();
   const passkeyOrigin = usePasskeyOrigin();
+  const settingsTab = useSearchParams().get("tab");
+  const showAccount = settingsTab !== SETTINGS_TABS.PREFERENCES;
+  const showPreferences = settingsTab !== SETTINGS_TABS.ACCOUNT;
   const [nombre, setNombre] = useState("");
   const [leagueName, setLeagueName] = useState(null);
   const [loadingUpdate, setLoadingUpdate] = useState(false);
@@ -44,7 +49,7 @@ export function ConfiguracionTemplate({ state, setState }) {
 
   useEffect(() => {
     const loadLeagueName = async () => {
-      if (!user || !profile?.role) return;
+      if (!showAccount || !user || !profile?.role) return;
       try {
         if (profile.role === "delegate") {
           const delegateLeagueNames = await getDelegateLeagueNames(user.id);
@@ -60,7 +65,7 @@ export function ConfiguracionTemplate({ state, setState }) {
     };
 
     loadLeagueName();
-  }, [profile?.role, user]);
+  }, [profile?.role, showAccount, user]);
 
   const handleUpdateProfile = async (e) => {
     e.preventDefault();
@@ -80,7 +85,8 @@ export function ConfiguracionTemplate({ state, setState }) {
   const handleLinkGoogle = async () => {
     setLoadingLink(true);
     try {
-      await linkGoogleIdentity();
+      const returnTab = settingsTab === SETTINGS_TABS.ACCOUNT ? settingsTab : undefined;
+      await linkGoogleIdentity(buildSettingsPath(returnTab));
     } catch (error) {
       alert("Error: " + error.message);
       setLoadingLink(false);
@@ -121,7 +127,7 @@ export function ConfiguracionTemplate({ state, setState }) {
   return (
     <>
       <PageHeader
-        title="Configuración"
+        title={showPreferences ? "Configuración" : "Mi cuenta"}
         maxWidth="600px"
         marginBottom="0"
         state={state}
@@ -131,106 +137,117 @@ export function ConfiguracionTemplate({ state, setState }) {
       <StyledContentContainer>
         <MainContainer>
           <Card maxWidth="600px">
-            <CardHeader Icono={v.iconoUser} titulo="Mi Información" />
-            {leagueName && <Badge color={v.colorPrincipal}>Liga: {leagueName}</Badge>}
-
-            <form onSubmit={handleUpdateProfile}>
-              <Label>ID de Usuario</Label>
-              <InputText2>
-                <input className="form__field disabled" value={user?.id || ""} disabled type="text" aria-label="ID de usuario" />
-              </InputText2>
-
-              <Label>Rol en la Liga</Label>
-              <RoleBadge $role={profile?.role || "default"}>
-                {!profile ? "Cargando..." : getRoleLabel(profile.role)}
-              </RoleBadge>
-
-              <Label>Nombre Completo</Label>
-              <InputText2>
-                <input
-                  aria-label="Nombre completo"
-                  className="form__field"
-                  value={nombre}
-                  onChange={(e) => setNombre(e.target.value)}
-                  placeholder="Tu nombre completo"
-                  type="text"
-                />
-              </InputText2>
-
-              <Label>Correo Electrónico</Label>
-              <InputText2>
-                <input className="form__field disabled" value={user?.email || ""} disabled type="text" aria-label="Correo electrónico" />
-              </InputText2>
-
-              <div className="actions">
-                <Btnsave
-                  titulo={loadingUpdate ? "Guardando..." : "Guardar Cambios"}
-                  bgcolor={v.colorPrincipal}
-                  color="#fff"
-                  icono={<v.iconoguardar />}
-                  disabled={loadingUpdate}
-                />
-              </div>
-            </form>
-
-            <Divider />
-
-            <PreferencesSection>
-              <h4>Preferencias</h4>
-              <TournamentAutoRedirectPreference />
-            </PreferencesSection>
-
-            {passkeyOrigin && user?.id && (
+            {showAccount && (
               <>
-                <Divider />
-                <PasskeySettings key={user.id} />
+                <CardHeader Icono={v.iconoUser} titulo="Mi Información" />
+                {leagueName && <Badge color={v.colorPrincipal}>Liga: {leagueName}</Badge>}
+
+                <form onSubmit={handleUpdateProfile}>
+                  <Label>ID de Usuario</Label>
+                  <InputText2>
+                    <input className="form__field disabled" value={user?.id || ""} disabled type="text" aria-label="ID de usuario" />
+                  </InputText2>
+
+                  <Label>Rol en la Liga</Label>
+                  <RoleBadge $role={profile?.role || "default"}>
+                    {!profile ? "Cargando..." : getRoleLabel(profile.role)}
+                  </RoleBadge>
+
+                  <Label>Nombre Completo</Label>
+                  <InputText2>
+                    <input
+                      aria-label="Nombre completo"
+                      className="form__field"
+                      value={nombre}
+                      onChange={(e) => setNombre(e.target.value)}
+                      placeholder="Tu nombre completo"
+                      type="text"
+                    />
+                  </InputText2>
+
+                  <Label>Correo Electrónico</Label>
+                  <InputText2>
+                    <input className="form__field disabled" value={user?.email || ""} disabled type="text" aria-label="Correo electrónico" />
+                  </InputText2>
+
+                  <div className="actions">
+                    <Btnsave
+                      titulo={loadingUpdate ? "Guardando..." : "Guardar Cambios"}
+                      bgcolor={v.colorPrincipal}
+                      color="#fff"
+                      icono={<v.iconoguardar />}
+                      disabled={loadingUpdate}
+                    />
+                  </div>
+                </form>
               </>
             )}
 
-            <Divider />
+            {showPreferences && (
+              <>
+                {showAccount && <Divider />}
+                <PreferencesSection>
+                  <h4>Preferencias</h4>
+                  <TournamentAutoRedirectPreference />
+                </PreferencesSection>
+              </>
+            )}
 
-            <LinkedAccounts>
-              <h4>Cuentas Vinculadas</h4>
-              <div className="account-item">
-                <div className="left">
-                  {isGoogleLinked && googleAvatar ? (
-                    <img src={googleAvatar} alt="Avatar Google" className="google-avatar" />
-                  ) : (
-                    <span className="google-icon">
-                      <v.iconogoogle />
-                    </span>
-                  )}
-                  <div className="info">
-                    <span>{isGoogleLinked && googleEmail ? googleEmail : "Google"}</span>
-                    <small>
-                      {isGoogleLinked ? "Cuenta vinculada correctamente" : "Vincula tu cuenta"}
-                    </small>
+            {showAccount && (
+              <>
+                {passkeyOrigin && user?.id && (
+                  <>
+                    <Divider />
+                    <PasskeySettings key={user.id} />
+                  </>
+                )}
+
+                <Divider />
+
+                <LinkedAccounts>
+                  <h4>Cuentas Vinculadas</h4>
+                  <div className="account-item">
+                    <div className="left">
+                      {isGoogleLinked && googleAvatar ? (
+                        <img src={googleAvatar} alt="Avatar Google" className="google-avatar" />
+                      ) : (
+                        <span className="google-icon">
+                          <v.iconogoogle />
+                        </span>
+                      )}
+                      <div className="info">
+                        <span>{isGoogleLinked && googleEmail ? googleEmail : "Google"}</span>
+                        <small>
+                          {isGoogleLinked ? "Cuenta vinculada correctamente" : "Vincula tu cuenta"}
+                        </small>
+                      </div>
+                    </div>
+
+                    <div className="right">
+                      {isGoogleLinked ? (
+                        <ActionsGroup>
+                          <StatusBadge $active>Conectado</StatusBadge>
+                          <Btnsave
+                            funcion={handleUnlinkGoogle}
+                            titulo={loadingUnlink ? "..." : "Desvincular"}
+                            bgcolor={v.rojo}
+                            color="#fff"
+                            width="auto"
+                            disabled={loadingUnlink}
+                          />
+                        </ActionsGroup>
+                      ) : (
+                        <BtnNormal
+                          funcion={handleLinkGoogle}
+                          titulo={loadingLink ? "..." : "Vincular"}
+                          disabled={loadingLink}
+                        />
+                      )}
+                    </div>
                   </div>
-                </div>
-
-                <div className="right">
-                  {isGoogleLinked ? (
-                    <ActionsGroup>
-                      <StatusBadge $active>Conectado</StatusBadge>
-                      <Btnsave
-                        funcion={handleUnlinkGoogle}
-                        titulo={loadingUnlink ? "..." : "Desvincular"}
-                        bgcolor={v.rojo}
-                        color="#fff"
-                        width="auto"
-                        disabled={loadingUnlink}
-                      />
-                    </ActionsGroup>
-                  ) : (
-                    <BtnNormal
-                      funcion={handleLinkGoogle}
-                      titulo={loadingLink ? "..." : "Vincular"}
-                      disabled={loadingLink}
-                    />
-                  )}
-                </div>
-              </div>
-            </LinkedAccounts>
+                </LinkedAccounts>
+              </>
+            )}
           </Card>
         </MainContainer>
       </StyledContentContainer>

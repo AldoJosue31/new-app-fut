@@ -98,7 +98,7 @@ export default function GoleadoresExportModal({
     goalEventsProp: goalEvents,
   });
 
-  const { metaInfo, loading } = useExportTournamentMeta(isOpen, torneoId);
+  const { metaInfo, loading, sponsorData } = useExportTournamentMeta(isOpen, torneoId);
   const resolvedPlayerLimit = clampPlayerLimit(playerLimitMode === CUSTOM_LIMIT_VALUE ? customPlayerLimit : playerLimitMode);
   const hasJornadaSelection = Array.isArray(partidos);
   const sourceRows = hasJornadaSelection ? jornadaScorers : goleadores;
@@ -150,6 +150,8 @@ export default function GoleadoresExportModal({
       isPreviewLoading={loading || (hasJornadaSelection && isLoading)}
       layoutComponent={MemoizedGoleadoresExportLayout}
       leagueColors={metaInfo.leagueColors}
+      sponsorData={sponsorData}
+      sponsorExportType="goleadores"
       layoutProps={{
         goleadores: rows,
         torneo,
@@ -216,15 +218,14 @@ export default function GoleadoresExportModal({
 }
 
 const ScorerControls = styled(ExportDataControl)`
-  flex-wrap: wrap;
-  gap: 8px 16px;
+  gap: 12px;
 
   > div {
     flex: 0 1 auto;
   }
 
   .visualization-options {
-    display: inline-flex;
+    display: flex;
     padding: 3px;
     border: 1px solid ${({ theme }) => theme.tournamentDashboard?.border || theme.bg4};
     border-radius: 12px;
@@ -232,6 +233,8 @@ const ScorerControls = styled(ExportDataControl)`
   }
 
   .visualization-options button {
+    flex: 1 1 0;
+    min-width: 0;
     min-height: 34px;
     padding: 6px 12px;
     border: 1px solid transparent;
@@ -257,26 +260,19 @@ const ScorerControls = styled(ExportDataControl)`
   button:disabled, select:disabled, input:disabled { cursor: not-allowed; opacity: 0.55; }
 
   .player-limit {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
   }
+
+  .player-limit label { grid-column: 1 / -1; }
 
   .player-limit input {
     width: 72px;
   }
 
   @media (max-width: 520px) {
-    gap: 6px 10px;
     .visualization-options button { min-height: 32px; padding: 6px 8px; }
-    .player-limit label {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
     .player-limit input { width: 60px; }
   }
 `;

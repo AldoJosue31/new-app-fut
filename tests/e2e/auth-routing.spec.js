@@ -52,7 +52,6 @@ for (const route of protectedRoutes) {
   test(`anonymous ${route.pathname} redirects before private render`, async ({
     page,
   }) => {
-    const privateShellWasVisible = [];
     const hydrationErrors = [];
 
     page.on("console", (message) => {
@@ -79,16 +78,7 @@ for (const route of protectedRoutes) {
     });
     await expect(page.getByText("Ingresar").first()).toBeVisible();
 
-    if (
-      await page
-        .getByRole("button", { name: /cerrar sesion/i })
-        .isVisible()
-        .catch(() => false)
-    ) {
-      privateShellWasVisible.push("logout");
-    }
-
-    expect(privateShellWasVisible).toEqual([]);
+    await expect(page.locator("#app-sidebar")).toHaveCount(0);
     expect(hydrationErrors).toEqual([]);
 
     await page.reload({ waitUntil: "domcontentloaded" });
