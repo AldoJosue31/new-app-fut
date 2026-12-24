@@ -130,7 +130,7 @@ export function AuthContextProvider({ children }) {
       }
 
       const authorizedRoles = [ROLES.MANAGER, ROLES.ADMIN, ROLES.DELEGATE];
-      if (!authorizedRoles.includes(data.role)) {
+      if (data.is_deleted || !authorizedRoles.includes(data.role)) {
         console.warn(`AuthContext: Rol no autorizado (${data.role}). Cerrando sesión...`);
         localStorage.setItem("auth_error", "unauthorized_role");
         await supabase.auth.signOut({ scope: 'local' });
@@ -303,7 +303,7 @@ export function AuthContextProvider({ children }) {
         "postgres_changes",
         { event: "UPDATE", schema: "public", table: "profiles", filter: `id=eq.${user.id}` },
         async ({ new: updatedProfile }) => {
-          if ([ROLES.MANAGER, ROLES.DELEGATE].includes(updatedProfile?.role) && updatedProfile?.is_suspended) {
+          if (updatedProfile?.is_deleted || ([ROLES.MANAGER, ROLES.DELEGATE].includes(updatedProfile?.role) && updatedProfile?.is_suspended)) {
             await signOutSuspendedAccount('Tu cuenta fue bloqueada mientras estabas conectado. La sesion se cerro para proteger el acceso.');
             return;
           }

@@ -19,6 +19,9 @@ export const createHandler = (dependencies = {}) => {
       const body = await readBody(req);
       const email = String(body.email || "").trim().toLowerCase();
       const password = String(body.password || "");
+      if (password && password.length < 8) {
+        return res.status(400).json({ error: "La contraseña debe tener al menos 8 caracteres." });
+      }
       const fullName = String(body.fullName || "").trim();
       const leagueName = String(body.leagueName || "").trim();
 

@@ -14,7 +14,11 @@ const assertEquals = (
   }
 };
 
-const configuredEnv = () => "test-value";
+const configuredEnv = (name: string) => ({
+  SUPABASE_URL: "https://project.example",
+  SUPABASE_PUBLISHABLE_KEYS: JSON.stringify({ default: "sb_publishable_fixture" }),
+  SUPABASE_SECRET_KEYS: JSON.stringify({ default: "sb_secret_fixture" }),
+}[name]);
 
 type HandlerOptions = NonNullable<Parameters<typeof createHandler>[0]>;
 type Authorizer = NonNullable<HandlerOptions["authorizeTeamManager"]>;
@@ -202,7 +206,7 @@ Deno.test("manage-delegate-account congela validaciones de update", async () => 
         fullName: "Delegado Uno",
         password: "12345",
       },
-      "La nueva contrasena debe tener al menos 6 caracteres.",
+      "La nueva contrasena debe tener al menos 8 caracteres.",
     ],
     [
       {

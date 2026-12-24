@@ -26,7 +26,6 @@ import { type GeminiScan, parseGeminiScan } from "./scanResponse.ts";
 import {
   authorizeRateLimitedRequest,
   corsJsonResponse,
-  isServiceRoleRequest,
   type CorsDecision,
   resolveCors,
 } from "../_shared/edgeSecurity.ts";
@@ -737,14 +736,6 @@ Deno.serve(async (req) => {
       retryable: classified.retryable,
       retryAfterSeconds: classified.retryAfterSeconds,
       requestId,
-      diagnostic: isServiceRoleRequest(req)
-        ? {
-          upstreamStatus: classified.upstreamStatus,
-          upstreamCode: classified.upstreamCode,
-          name: classified.name,
-          message: classified.message,
-        }
-        : undefined,
     }, classified.responseStatus, retryHeaders);
   }
 });

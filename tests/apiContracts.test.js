@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-process.env.SUPABASE_URL ||= "http://127.0.0.1:54321";
-process.env.SUPABASE_SERVICE_ROLE_KEY ||= "test-service-role-key";
-process.env.SUPABASE_ANON_KEY ||= "test-anon-key";
+process.env.NEXT_PUBLIC_SUPABASE_URL ||= "http://127.0.0.1:54321";
+process.env.SUPABASE_SECRET_KEY ||= "sb_secret_fixture";
+process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||= "sb_publishable_fixture";
 
 const [
   { createHandler: createManagerHandler },
@@ -144,7 +144,7 @@ test("los siete endpoints validan sus identificadores y campos obligatorios", as
     ],
     [
       divisionWorkspaceHandler({
-        requireUser: allowUser,
+        requireManager: allowUser,
       }),
       {
         method: "GET",
@@ -186,7 +186,7 @@ test("crear manager normaliza datos y conserva el RPC de activacion", async () =
   const handler = createManagerHandler({
     readJsonBody: async () => ({
       email: "  MANAGER@Example.COM ",
-      password: "secret",
+      password: "secretxy",
       fullName: "  Manager Uno ",
       leagueName: "  Liga Centro ",
     }),
@@ -203,7 +203,7 @@ test("crear manager normaliza datos y conserva el RPC de activacion", async () =
       "createUser",
       {
         email: "manager@example.com",
-        password: "secret",
+        password: "secretxy",
         email_confirm: true,
         user_metadata: { full_name: "Manager Uno" },
       },
@@ -226,7 +226,7 @@ test("crear manager revierte Auth si falla la activacion", async () => {
   const handler = createManagerHandler({
     readJsonBody: async () => ({
       email: "manager@example.com",
-      password: "secret",
+      password: "secretxy",
       fullName: "Manager Uno",
       leagueName: "Liga Centro",
     }),
@@ -1040,7 +1040,7 @@ test("workspace devuelve el contrato agregado con aliases estables", async () =>
     matches: { data: matches, error: null },
   };
   const handler = divisionWorkspaceHandler({
-    requireUser: async () => ({ user: { id: "manager-1" } }),
+    requireManager: async () => ({ user: { id: "manager-1" } }),
     supabaseAdmin: {
       from: (table) => resolvedQuery(tableResults[table]),
     },
@@ -1077,7 +1077,7 @@ test("workspace devuelve el contrato agregado con aliases estables", async () =>
 test("workspace conserva la politica de propietario y oculta otras ligas", async () => {
   const filters = [];
   const handler = divisionWorkspaceHandler({
-    requireUser: async () => ({ user: { id: "manager-owner" } }),
+    requireManager: async () => ({ user: { id: "manager-owner" } }),
     supabaseAdmin: {
       from: () => ({
         select() {
@@ -1110,4 +1110,16 @@ test("workspace conserva la politica de propietario y oculta otras ligas", async
     ["id", 3],
     ["leagues.owner_id", "manager-owner"],
   ]);
+});
+
+test("workspace rechaza al propietario inactivo antes de usar el cliente privilegiado", async () => {
+  let reads = 0;
+  const handler = divisionWorkspaceHandler({
+    requireManager: async () => { throw Object.assign(new Error("Forbidden"), { statusCode: 403 }); },
+    supabaseAdmin: { from: () => { reads++; } },
+  });
+  const res = createResponse();
+  await handler({ method: "GET", query: { divisionId: "3" } }, res);
+  assert.equal(res.statusCode, 403);
+  assert.equal(reads, 0);
 });

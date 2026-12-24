@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ci-anon-key
+  NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_fixture
   NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
 
 jobs:
@@ -51,6 +51,14 @@ jobs:
 
       - name: Run API contracts
         run: npm run test:contract
+
+      - name: Check dependencies and prevent tracked environment files
+        run: |
+          if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -vE '\.env\.example$'; then exit 1; fi
+          npm audit --audit-level=high --ignore-scripts
+          for lock in deno.lock supabase/functions/*/deno.lock; do
+            node_modules/.bin/deno audit --frozen --lock="$lock"
+          done
 
       - name: Build production artifact
         run: npm run build

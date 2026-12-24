@@ -213,7 +213,7 @@ export function RegisterManagerTemplate({
                 placeholder=" " 
                 value={form.password} 
                 onChange={e => setForm({...form, password: e.target.value})} 
-                minLength={6}
+                minLength={8}
              />
              <label className="form__label" htmlFor="manager-register-password">Contraseña</label>
            </InputText2>

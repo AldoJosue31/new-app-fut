@@ -207,9 +207,9 @@ export const createHandler = (dependencies = {}) => {
         });
       }
 
-      if (password && password.length < 6) {
+      if (password && password.length < 8) {
         return response.status(400).json({
-          error: "La nueva contrasena debe tener al menos 6 caracteres.",
+          error: "La nueva contrasena debe tener al menos 8 caracteres.",
         });
       }
 

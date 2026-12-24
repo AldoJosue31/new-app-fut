@@ -7,31 +7,12 @@ if (!imagePath) {
   process.exit(2);
 }
 
-const parseEnvFile = contents => Object.fromEntries(
-  contents.split(/\r?\n/)
-    .filter(line => /^[A-Za-z_][A-Za-z0-9_]*=/.test(line))
-    .map(line => {
-      const separator = line.indexOf("=");
-      return [
-        line.slice(0, separator),
-        line.slice(separator + 1).trim().replace(/^(['"])(.*)\1$/, "$2"),
-      ];
-    }),
-);
-
-const localEnv = {};
-for (const envFile of [".env", ".env.local"]) {
-  const contents = await readFile(envFile, "utf8").catch(error => {
-    if (error.code === "ENOENT") return "";
-    throw error;
-  });
-  Object.assign(localEnv, parseEnvFile(contents));
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const apiKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+const authKey = process.env.EDGE_VERIFY_ACCESS_TOKEN;
+if (!supabaseUrl || !apiKey?.startsWith("sb_publishable_") || !authKey || authKey.split(".").length !== 3) {
+  throw new Error("Se requieren URL, clave publicable y sesión efímera de usuario.");
 }
-const setting = name => process.env[name] || localEnv[name];
-const supabaseUrl = setting("NEXT_PUBLIC_SUPABASE_URL") || setting("VITE_APP_SUPABASE_URL");
-const authKey = setting("CEDULA_VERIFY_ACCESS_TOKEN") || setting("SUPABASE_SERVICE_ROLE_KEY");
-const apiKey = setting("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY") || setting("VITE_APP_SUPABASE_ANON_KEY") || authKey;
-if (!supabaseUrl || !authKey) throw new Error("Faltan URL y SUPABASE_SERVICE_ROLE_KEY o CEDULA_VERIFY_ACCESS_TOKEN para la verificacion autenticada.");
 
 const smokePng = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
@@ -85,8 +66,6 @@ console.log(JSON.stringify({
   status: response.status,
   requestId: response.headers.get("x-request-id") || body?.requestId || clientRequestId,
   code: body?.code || "",
-  error: body?.error || "",
-  diagnostic: body?.diagnostic || null,
   hasScan: Boolean(body?.scan),
   provider: body?.scanMeta?.provider || "",
   cache: response.headers.get("x-scan-cache") || "",

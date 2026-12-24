@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-process.env.SUPABASE_URL ||= "http://127.0.0.1:54321";
-process.env.SUPABASE_SERVICE_ROLE_KEY ||= "test-service-role-key";
-process.env.SUPABASE_ANON_KEY ||= "test-anon-key";
+process.env.NEXT_PUBLIC_SUPABASE_URL ||= "http://127.0.0.1:54321";
+process.env.SUPABASE_SECRET_KEY ||= "sb_secret_test_fixture";
+process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||= "sb_publishable_test_fixture";
 
 const { requireUser } = await import(
   "../../src/server/api/supabaseAdmin.js"

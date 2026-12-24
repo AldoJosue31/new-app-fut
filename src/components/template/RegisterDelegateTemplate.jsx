@@ -251,7 +251,7 @@ export function RegisterDelegateTemplate({
               name="password"
               required
               placeholder=" "
-              minLength={6}
+              minLength={8}
               value={form.password}
               onChange={handleChange}
             />

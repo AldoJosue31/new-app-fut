@@ -117,44 +117,12 @@ Deno.test("el limitador falla si no hay Bearer", async () => {
   assertEquals(decision.status, 401, "la autenticacion debe ser obligatoria");
 });
 
-Deno.test("la service role permite verificaciones sin consumir cuota", async () => {
-  let rpcCalled = false;
-  const decision = await authorizeRateLimitedRequest(
-    request(undefined, "Bearer server-only-key"),
-    {
-      scope: "procesar-cedula",
-      getEnv: env({
-        EDGE_RATE_LIMIT_MODE: "enforce",
-        SUPABASE_SERVICE_ROLE_KEY: "server-only-key",
-      }),
-      fetcher: async () => {
-        rpcCalled = true;
-        return new Response(null, { status: 500 });
-      },
-    },
-  );
-
-  assertEquals(decision.allowed, true, "la service role debe continuar");
-  assertEquals(rpcCalled, false, "no debe consultar el RPC de usuarios");
-});
-
-Deno.test("reconoce la service role JWT ya validada por el gateway", async () => {
-  const payload = btoa(JSON.stringify({ role: "service_role" }))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-  const decision = await authorizeRateLimitedRequest(
-    request(undefined, `Bearer header.${payload}.gateway-signature`),
-    {
-      scope: "procesar-rol-juego",
-      getEnv: env({ EDGE_RATE_LIMIT_MODE: "enforce" }),
-      fetcher: async () => {
-        throw new Error("no debe consultar el RPC");
-      },
-    },
-  );
-
-  assertEquals(decision.allowed, true, "la service role JWT debe continuar");
+Deno.test("ninguna clave administrativa exime del control de usuario", async () => {
+  const decision = await authorizeRateLimitedRequest(request(undefined, "Bearer server-only-key"), {
+    scope: "procesar-cedula",
+    getEnv: env({ SUPABASE_SERVICE_ROLE_KEY: "server-only-key" }),
+  });
+  assertEquals(decision.allowed, false, "sin credenciales nuevas se deniega");
 });
 
 Deno.test("el limitador propaga 429 y Retry-After", async () => {
@@ -162,7 +130,7 @@ Deno.test("el limitador propaga 429 y Retry-After", async () => {
     scope: "procesar-rol-juego",
     getEnv: env({
       SUPABASE_URL: "https://project.supabase.co",
-      SUPABASE_ANON_KEY: "publishable-key",
+      SUPABASE_PUBLISHABLE_KEYS: JSON.stringify({ default: "sb_publishable_fixture" }),
       EDGE_RATE_LIMIT_MODE: "enforce",
     }),
     fetcher: async () =>
@@ -176,15 +144,20 @@ Deno.test("el limitador propaga 429 y Retry-After", async () => {
   assertEquals(decision.headers?.["Retry-After"], "73", "debe indicar espera");
 });
 
-Deno.test("shadow conserva funcionalidad aunque el RPC falle", async () => {
+Deno.test("un fallo de cuota cierra el acceso incluso con configuración antigua", async () => {
   const decision = await authorizeRateLimitedRequest(request(), {
     scope: "procesar-cedula",
     getEnv: env({
       SUPABASE_URL: "https://project.supabase.co",
-      SUPABASE_ANON_KEY: "publishable-key",
+      SUPABASE_PUBLISHABLE_KEYS: JSON.stringify({ default: "sb_publishable_fixture" }),
       EDGE_RATE_LIMIT_MODE: "shadow",
     }),
     fetcher: async () => new Response("failure", { status: 500 }),
   });
-  assertEquals(decision.allowed, true, "shadow no debe interrumpir el escaneo");
+  assertEquals(decision.allowed, false, "no debe saltarse el control de cuota");
+});
+
+Deno.test("el comodín no habilita orígenes sin autorización", () => {
+  const cors = resolveCors(request("https://other.example"), { getEnv: env({ EDGE_ALLOWED_ORIGINS: "*" }) });
+  assertEquals(cors.allowed, false, "no habilitar orígenes arbitrarios");
 });
