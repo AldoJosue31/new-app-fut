@@ -1,3 +1,4 @@
+import { edgeKey } from "../_shared/apiKeys.ts";
 import { createClient } from "@supabase/supabase-js";
 import { corsJsonResponse, resolveCors } from "../_shared/edgeSecurity.ts";
 
@@ -17,17 +18,17 @@ const authorizeTeamManager = async (
   req: Request,
   teamId: number,
   supabaseUrl: string,
-  anonKey: string,
-  serviceRoleKey: string,
+  publishableKey: string,
+  secretKey: string,
 ) => {
   const authorization = req.headers.get("Authorization") || "";
   if (!authorization.startsWith("Bearer ")) fail("No autorizado.", 401);
 
-  const userClient = createClient(supabaseUrl, anonKey, {
+  const userClient = createClient(supabaseUrl, publishableKey, {
     auth: { autoRefreshToken: false, persistSession: false },
     global: { headers: { Authorization: authorization } },
   });
-  const adminClient = createClient(supabaseUrl, serviceRoleKey, {
+  const adminClient = createClient(supabaseUrl, secretKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 
@@ -156,9 +157,9 @@ export const createHandler = (dependencies: HandlerDependencies = {}) => {
 
     try {
       const supabaseUrl = getEnv("SUPABASE_URL");
-      const anonKey = getEnv("SUPABASE_ANON_KEY");
-      const serviceRoleKey = getEnv("SUPABASE_SERVICE_ROLE_KEY");
-      if (!supabaseUrl || !anonKey || !serviceRoleKey) {
+      const publishableKey = edgeKey(getEnv, "PUBLISHABLE");
+      const secretKey = edgeKey(getEnv, "SECRET");
+      if (!supabaseUrl || !publishableKey || !secretKey) {
         return jsonResponse({
           error: "La funcion no esta configurada correctamente.",
         }, 500);
@@ -176,8 +177,8 @@ export const createHandler = (dependencies: HandlerDependencies = {}) => {
           req,
           teamId,
           supabaseUrl,
-          anonKey,
-          serviceRoleKey,
+          publishableKey,
+          secretKey,
         );
 
       const { data: authData, error: authError } = await adminClient.auth.admin
@@ -218,9 +219,9 @@ export const createHandler = (dependencies: HandlerDependencies = {}) => {
       ) {
         return jsonResponse({ error: "Escribe un correo valido." }, 400);
       }
-      if (password && password.length < 6) {
+      if (password && password.length < 8) {
         return jsonResponse({
-          error: "La nueva contrasena debe tener al menos 6 caracteres.",
+          error: "La nueva contrasena debe tener al menos 8 caracteres.",
         }, 400);
       }
 
@@ -368,10 +369,9 @@ export const createHandler = (dependencies: HandlerDependencies = {}) => {
         notificationCreated: true,
       });
     } catch (error) {
-      console.error("manage-delegate-account:", error);
       const candidate = error as Error & { status?: number };
       return jsonResponse(
-        { error: candidate.message || "No se pudo actualizar el delegado." },
+        { error: candidate.status && candidate.status < 500 ? candidate.message : "No se pudo actualizar el delegado." },
         candidate.status || 500,
       );
     }

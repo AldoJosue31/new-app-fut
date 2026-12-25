@@ -27,7 +27,6 @@ import {
   authorizeRateLimitedRequest,
   type CorsDecision,
   corsJsonResponse,
-  isServiceRoleRequest,
   resolveCors,
 } from "../_shared/edgeSecurity.ts";
 
@@ -473,7 +472,7 @@ Deno.serve(async (req) => {
         "procesar-rol-juego: cache no disponible",
         JSON.stringify({
           requestId,
-          error: error instanceof Error ? error.message : String(error),
+          error: error instanceof Error ? error.name : "Error",
         }),
       );
     }
@@ -623,7 +622,7 @@ Deno.serve(async (req) => {
           "procesar-rol-juego: no se guardo en cache",
           JSON.stringify({
             requestId,
-            error: error instanceof Error ? error.message : String(error),
+            error: error instanceof Error ? error.name : "Error",
           }),
         );
       }
@@ -668,7 +667,6 @@ Deno.serve(async (req) => {
         upstreamStatus: classification.upstreamStatus,
         upstreamCode: classification.upstreamCode,
         name: classification.name,
-        message: classification.message,
         responseCode: classification.responseCode,
         attempts: failure.attempts,
       }),
@@ -690,14 +688,6 @@ Deno.serve(async (req) => {
         retryAfterSeconds: failure.retryAfterSeconds,
         requestId,
         attempts: failure.attempts,
-        diagnostic: isServiceRoleRequest(req)
-          ? {
-            upstreamStatus: classification.upstreamStatus,
-            upstreamCode: classification.upstreamCode,
-            name: classification.name,
-            message: classification.message,
-          }
-          : undefined,
       },
       failure.responseStatus,
       responseHeaders,

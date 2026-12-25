@@ -104,7 +104,7 @@ export const useAuthStore = create((set, get) => {
         throw unauthorizedRoleError;
       }
 
-      if ([ROLES.MANAGER, ROLES.DELEGATE].includes(profile.role) && profile.is_suspended) {
+      if (profile.is_deleted || ([ROLES.MANAGER, ROLES.DELEGATE].includes(profile.role) && profile.is_suspended)) {
         const { error: signOutError } = await supabase.auth.signOut({ scope: 'global' });
         if (signOutError) await discardUnauthorizedSession();
         else clearSessionState();

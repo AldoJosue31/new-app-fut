@@ -51,7 +51,7 @@ const fetchTournamentStandings = async (adminClient, tournamentId) => {
 };
 
 export const createHandler = (dependencies = {}) => {
-  const authorizeUser = dependencies.requireUser;
+  const authorizeManager = dependencies.requireManager;
   const respondWithError = dependencies.sendError || sendError;
   const adminClient = dependencies.supabaseAdmin;
 
@@ -61,7 +61,7 @@ export const createHandler = (dependencies = {}) => {
     }
 
     try {
-      const { user } = await authorizeUser(req);
+      const { user } = await authorizeManager(req);
       const divisionId = normalizeNumberParam(req.query.divisionId);
 
       if (!divisionId) {

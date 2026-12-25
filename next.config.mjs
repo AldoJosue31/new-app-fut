@@ -1,26 +1,27 @@
 import path from "node:path";
 
-const supabaseUrl =
-  process.env.NEXT_PUBLIC_SUPABASE_URL ||
-  process.env.VITE_APP_SUPABASE_URL ||
-  "";
-
-const supabasePublishableKey =
-  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-  process.env.VITE_APP_SUPABASE_ANON_KEY ||
-  "";
+const publicKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+if (publicKey && !publicKey.startsWith("sb_publishable_")) {
+  throw new Error("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY must be a publishable key.");
+}
 
 /** @type {import("next").NextConfig} */
 const nextConfig = {
   compiler: {
     styledComponents: true,
   },
-  env: {
-    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: supabasePublishableKey,
-    NEXT_PUBLIC_SUPABASE_URL: supabaseUrl,
-  },
   poweredByHeader: false,
+  async headers() {
+    return [{
+      source: "/:path*",
+      headers: [
+        { key: "X-Content-Type-Options", value: "nosniff" },
+        { key: "X-Frame-Options", value: "DENY" },
+        { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+        { key: "Content-Security-Policy", value: "frame-ancestors 'none'; base-uri 'self'; object-src 'none'" },
+      ],
+    }];
+  },
   reactStrictMode: true,
   turbopack: {
     resolveAlias: {

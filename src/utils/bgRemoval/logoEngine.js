@@ -1,8 +1,8 @@
 export const removeLogoBackground = async (imageFile) => {
     try {
-        const { removeBackground: imglyRemove } = await import("@imgly/background-removal");
+        const { removeImageBackground } = await import("./removeImageBackground.js");
         // 1. Ejecución de la IA
-        const aiBlob = await imglyRemove(imageFile);
+        const aiBlob = await removeImageBackground(imageFile);
 
         const originalUrl = URL.createObjectURL(imageFile);
         const aiUrl = URL.createObjectURL(aiBlob);

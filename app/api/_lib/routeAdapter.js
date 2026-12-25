@@ -103,10 +103,9 @@ const toLegacyRequest = async (
   requestId,
   responseHeaders,
 ) => {
-  const body = await request.text();
-
   return {
-    body,
+    bodyStream: request.body,
+    contentLength: request.headers.get("content-length"),
     headers: Object.fromEntries(request.headers.entries()),
     method: request.method,
     query,
