@@ -110,7 +110,7 @@ jobs:
           PLAYER_PHOTO_MODE: write
           PLAYER_PHOTO_ALLOWED_ORIGINS: http://127.0.0.1:4199
           INTEGRATION_APP_URL: http://127.0.0.1:4199
-          INTEGRATION_REPORT_PATH: test-results/i4c2a-integration-report.json
+          INTEGRATION_REPORT_PATH: /tmp/i4c2a-integration-report.json
         run: |
           set -euo pipefail
           node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 4199 > /tmp/next-write.log 2>&1 &
@@ -131,7 +131,7 @@ jobs:
           PLAYER_PHOTO_MODE: recovery
           PLAYER_PHOTO_ALLOWED_ORIGINS: http://127.0.0.1:4198
           INTEGRATION_APP_URL: http://127.0.0.1:4198
-          INTEGRATION_REPORT_PATH: test-results/i4c2a-integration-report.json
+          INTEGRATION_REPORT_PATH: /tmp/i4c2a-integration-report.json
         run: |
           set -euo pipefail
           node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 4198 > /tmp/next-recovery.log 2>&1 &
@@ -148,7 +148,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: i4c2a-supabase-integration-evidence
-          path: test-results/i4c2a-integration-report.json
+          path: /tmp/i4c2a-integration-report.json
           if-no-files-found: warn
           retention-days: 7
 

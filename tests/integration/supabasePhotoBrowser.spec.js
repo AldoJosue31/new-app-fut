@@ -2,7 +2,7 @@
 // + built Next.js server running in PLAYER_PHOTO_MODE=recovery.
 import { test, expect } from "@playwright/test";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 
 const SUPABASE_URL = process.env.SUPABASE_INTEGRATION_URL;
@@ -103,4 +103,7 @@ test("real Supabase + Next.js recovery build: authenticated render, cross-league
   expect((await fetchStatus(`publication/${assetId}`, "DELETE"))[0]).toBe(204);
   await context.clearCookies();
   expect((await fetchStatus(`published/${assetId}`))[0]).toBe(404);
+
+  report.checks.browserRecoveryVerification = "PASS";
+  writeFileSync(REPORT_PATH, JSON.stringify(report, null, 2), "utf8");
 });
