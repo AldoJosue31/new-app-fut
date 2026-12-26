@@ -105,12 +105,12 @@ test("I4-C2A real Supabase stack: setup, RLS, Storage, GoTrue, Next.js API, rate
     actors.managerA = await createSyntheticUser("mgr-a", "manager");
     actors.managerB = await createSyntheticUser("mgr-b", "manager");
     actors.delegateA1a = await createSyntheticUser("del-a1a", "delegate");
-    actors.delegateA1b = await createSyntheticUser("del-a1b", "delegate");
+    actors.delegateB = await createSyntheticUser("del-b", "delegate");
     actors.delegateA2 = await createSyntheticUser("del-a2", "delegate");
     actors.globalAdmin = await createSyntheticUser("admin", "admin");
     actors.unassigned = await createSyntheticUser("unassigned", "manager");
 
-    // 2 leagues, 2 divisions, 14 teams (teams 1..9 carry originals across 2 leagues; 1..14 carry crops)
+    // 2 leagues, 2 categories, 2 divisions, 14 teams (teams 1..9 carry originals across 2 leagues; 1..14 carry crops)
     assert.ifError((await admin.from("leagues").insert([
       { id: 1, name: "Liga Sintetica A", owner_id: actors.managerA.id },
       { id: 2, name: "Liga Sintetica B", owner_id: actors.managerB.id },
@@ -119,9 +119,13 @@ test("I4-C2A real Supabase stack: setup, RLS, Storage, GoTrue, Next.js API, rate
       { league_id: 1, user_id: actors.managerA.id },
       { league_id: 2, user_id: actors.managerB.id },
     ])).error);
+    assert.ifError((await admin.from("categories").insert([
+      { id: 1, league_id: 1, name: "Categoria A", tier: 1 },
+      { id: 2, league_id: 2, name: "Categoria B", tier: 1 },
+    ])).error);
     assert.ifError((await admin.from("divisions").insert([
-      { id: 1, league_id: 1, name: "Division A" },
-      { id: 2, league_id: 2, name: "Division B" },
+      { id: 1, league_id: 1, category_id: 1, name: "Division A", tier: 1 },
+      { id: 2, league_id: 2, category_id: 2, name: "Division B", tier: 1 },
     ])).error);
 
     const teamRows = [];
@@ -136,9 +140,9 @@ test("I4-C2A real Supabase stack: setup, RLS, Storage, GoTrue, Next.js API, rate
     }
     assert.ifError((await admin.from("teams").insert(teamRows)).error);
     assert.ifError((await admin.from("team_delegates").insert([
-      { team_id: 1, delegate_profile_id: actors.delegateA1a.id },
-      { team_id: 1, delegate_profile_id: actors.delegateA1b.id },
-      { team_id: 3, delegate_profile_id: actors.delegateA2.id },
+      { team_id: 1, delegate_profile_id: actors.delegateA1a.id, assigned_by: actors.managerA.id },
+      { team_id: 2, delegate_profile_id: actors.delegateB.id, assigned_by: actors.managerB.id },
+      { team_id: 3, delegate_profile_id: actors.delegateA2.id, assigned_by: actors.managerA.id },
     ])).error);
     assert.ifError((await admin.from("tournaments").insert([
       { id: 1, division_id: 1, season: "2026", is_public: true, is_goleadores_public: true },
@@ -192,25 +196,44 @@ test("I4-C2A real Supabase stack: setup, RLS, Storage, GoTrue, Next.js API, rate
       assert.ok(rl.error, `${name} must not execute consume_photo_rate_limit`);
     }
 
-    // C1 compatibility: legacy logos/players and logos/teams uploads continue working for authorized manager & delegate.
-    const c1Mgr = await actors.managerA.client.storage.from("logos").upload(
-      "players/1/1/c1-compat/crop.webp", await makeSyntheticImage(2), { contentType: "image/webp", upsert: true },
-    );
-    assert.ifError(c1Mgr.error);
-    const c1Del = await actors.delegateA1a.client.storage.from("logos").upload(
-      "players/1/1/delegate-requests/c1-req/crop.webp", await makeSyntheticImage(3), { contentType: "image/webp", upsert: true },
-    );
-    assert.ifError(c1Del.error);
-    const c1Team = await actors.managerA.client.storage.from("logos").upload(
-      "teams/1/1/logo.webp", await makeSyntheticImage(4), { contentType: "image/webp", upsert: true },
-    );
-    assert.ifError(c1Team.error);
-    // Verify managerB cannot overwrite or delete managerA's existing legacy logos object (while legacy C1 INSERT remains additive).
+    // C1 compatibility: all 5 legitimate C1 logos upload path patterns continue working for authorized managers & delegates.
+    const c1Paths = [
+      ["managerA player", actors.managerA.client, "players/1/1/c1-compat/crop.webp"],
+      ["delegateA1a player req", actors.delegateA1a.client, "players/1/1/delegate-requests/c1-req/crop.webp"],
+      ["managerA team", actors.managerA.client, "teams/1/1/logo.webp"],
+      ["delegateA1a team req", actors.delegateA1a.client, "teams/1/1/delegate-requests/c1-req/crop.webp"],
+      ["managerA league", actors.managerA.client, "leagues/1/c1-logo.webp"],
+    ];
+    for (let idx = 0; idx < c1Paths.length; idx++) {
+      const [label, client, objPath] = c1Paths[idx];
+      const up = await client.storage.from("logos").upload(
+        objPath, await makeSyntheticImage(2 + idx), { contentType: "image/webp", upsert: true },
+      );
+      assert.ifError(up.error, `C1 path must remain writable for ${label}: ${objPath}`);
+    }
+
+    // Hardened logos_insert_scoped (20261223090500): cross-league, cross-team, and flat unscoped INSERTs are now DENIED.
+    for (const [label, client, objPath] of [
+      ["managerB cross-league player INSERT", actors.managerB.client, "players/1/1/cross-league/evil.webp"],
+      ["managerB cross-league team INSERT", actors.managerB.client, "teams/1/1/cross-league-evil.webp"],
+      ["managerB cross-league league INSERT", actors.managerB.client, "leagues/1/cross-league-evil.webp"],
+      ["managerB flat unscoped INSERT", actors.managerB.client, "flat-unscoped-evil.webp"],
+      ["delegateA2 cross-team delegate-requests INSERT", actors.delegateA2.client, "players/1/1/delegate-requests/evil/crop.webp"],
+      ["delegateA1a direct players path INSERT", actors.delegateA1a.client, "players/1/1/9001/crop.webp"],
+    ]) {
+      const badInsert = await client.storage.from("logos").upload(
+        objPath, await makeSyntheticImage(20), { contentType: "image/webp" },
+      );
+      assert.ok(badInsert.error, `${label} must be blocked by logos_insert_scoped`);
+    }
+
+    // Verify managerB still cannot overwrite managerA's existing legacy logos object.
     const c1CrossUpdate = await actors.managerB.client.storage.from("logos").update(
       "players/1/1/c1-compat/crop.webp", await makeSyntheticImage(5), { contentType: "image/webp" },
     );
     assert.ok(c1CrossUpdate.error, "managerB must not overwrite managerA's League 1 logos object");
     evidence.checks.directStorageAndC1Compat = "PASS";
+    evidence.checks.legacyLogosCrossLeagueInsertFixed = "PASS";
   });
 
   await t.test("3. Real Next.js route: Origin hardening, 4 MiB upload, trigger bind, role isolation, publication & revocation", async () => {
@@ -296,7 +319,7 @@ test("I4-C2A real Supabase stack: setup, RLS, Storage, GoTrue, Next.js API, rate
     const directDl = await actors.managerA.client.storage.from("player-photos").download(`originals/${boundAssetId}`);
     assert.ok(directDl.error, "Direct Storage download must fail even for authorized manager");
 
-    // Delegate proposal isolation: delegateA1a proposes, peer delegateA1b gets 404, managerA gets 200.
+    // Delegate proposal isolation + real production submit/review RPC flow (apply_delegate_change -> bind_player_photo):
     const propForm = new FormData();
     propForm.set("crop", new Blob([cropPng], { type: "image/png" }), "crop.png");
     propForm.set("original", new Blob([rawPng], { type: "image/png" }), "orig.png");
@@ -305,14 +328,54 @@ test("I4-C2A real Supabase stack: setup, RLS, Storage, GoTrue, Next.js API, rate
     assert.equal(propUp.status, 201);
     const propUrl = (await propUp.json()).url;
     const propId = propUrl.split("/").at(-1);
-    assert.ifError((await actors.delegateA1a.client.from("delegate_change_requests").insert({
-      league_id: 1, team_id: 1, submitted_by: actors.delegateA1a.id,
-      entity_type: "player", action_type: "update", status: "pending",
-      player_id: 9001, payload: { photo_url: propUrl },
-    })).error);
+    const submitRes = await actors.delegateA1a.client.rpc("submit_delegate_change_request", {
+      p_team_id: 1,
+      p_entity_type: "player",
+      p_action_type: "update",
+      p_player_id: 9001,
+      p_payload: {
+        first_name: "Ana",
+        last_name: "Sintetica",
+        dorsal: 9,
+        photo_url: propUrl,
+        original_photo_url: null,
+      },
+    });
+    assert.ifError(submitRes.error);
+    assert.equal(submitRes.data.success, true);
+    assert.equal(submitRes.data.status, "pending");
     assert.equal((await api(`original/${propId}`, { cookie: actors.delegateA1a.cookie })).status, 200);
     assert.equal((await api(`original/${propId}`, { cookie: actors.managerA.cookie })).status, 200);
-    assert.equal((await api(`original/${propId}`, { cookie: actors.delegateA1b.cookie })).status, 404);
+    assert.equal((await api(`original/${propId}`, { cookie: actors.delegateA2.cookie })).status, 404);
+    assert.equal((await api(`original/${propId}`, { cookie: actors.delegateB.cookie })).status, 404);
+
+    // Manager A approves via real review_delegate_change_request -> triggers bind_player_photo() & retires previous asset.
+    const reviewRes = await actors.managerA.client.rpc("review_delegate_change_request", {
+      p_request_id: submitRes.data.request_id,
+      p_decision: "approve",
+      p_review_notes: "I4-C3A full-replay verification",
+    });
+    assert.ifError(reviewRes.error);
+    assert.equal(reviewRes.data.success, true, JSON.stringify(reviewRes.data));
+    assert.equal(reviewRes.data.status, "applied");
+    boundAssetId = propId;
+
+    // Real production prepare_delegate_storage (dry-run) & division board/team-players RPCs coexist cleanly without leaking originals.
+    const prepRes = await admin.rpc("prepare_delegate_storage", {
+      p_team_id: 1, p_delegate_id: actors.delegateA1a.id, p_apply: false,
+    });
+    assert.ifError(prepRes.error);
+    assert.ok(Array.isArray(prepRes.data.files), JSON.stringify(prepRes.data));
+    const boardRes = await actors.delegateA2.client.rpc("get_division_board", { p_tournament_id: 1 });
+    assert.ifError(boardRes.error);
+    assert.equal(JSON.stringify(boardRes.data).includes("/api/player-photos/original/"), false);
+    const teamPlayersRes = await actors.delegateA2.client.rpc("get_division_team_players", { p_team_id: 1 });
+    assert.ifError(teamPlayersRes.error);
+    assert.equal(teamPlayersRes.data.some((p) => "original_photo_url" in p), false);
+    // Even if delegateA2 learns /api/player-photos/avatar/<boundAssetId> from division board, server-mediated route denies 404.
+    assert.equal((await api(`avatar/${boundAssetId}`, { cookie: actors.delegateA2.cookie })).status, 404);
+    evidence.checks.productionRpcParityAndDelegateApproval = "PASS";
+    evidence.replayedMigrations = Number(process.env.REPLAYED_MIGRATIONS || 0);
 
     // Explicit publication approval & immediate revocation.
     assert.equal((await api(`published/${boundAssetId}`)).status, 404);

@@ -124,3 +124,52 @@ Validated on real Vercel Hobby infrastructure (`iad1`, Fluid Compute) via a temp
 - **5,023,188-byte streaming & integrity**: `GET /original/<id>` streamed exact `5,023,188` bytes with matching SHA-256 (`337c75828bdb7da70a0416c3b6a6b6181cb113c314a3e5e3344284a1716c5970`), `Cache-Control: private, no-store, max-age=0`, `x-vercel-cache: MISS`, `15.9 ms` handler duration, `102.3 MB` RSS, zero runtime errors.
 - **Dual 413 upload boundary**: `4,202,898 B` (`> 4 MiB`, `< 4.5 MB`) returned `413` from `playerPhotos.js` with `private, no-store` headers; `4,700,403 B` (`> 4.5 MB`) returned `413` from Vercel's edge before user code ran.
 - **Image optimizer & revocation**: `/_next/image` returned `404`; post-revocation `GET /published/<id>` immediately returned `404`.
+
+## 7. I4-C3A Production Schema Parity, Migration Safety & Rollout Sequence
+
+### 7.1 Production Read-Only Preflight (`onctxrztfpkijuawqqmo`)
+
+- **Applied migration parity**: Production has **44** applied migrations (`20260705104747_phase_3_delegate_foundation` through `20261220191017_league_sponsors`), matching the 44 pre-I4 repository migrations 1-to-1.
+- **PostgreSQL & quota headroom**:
+  - PostgreSQL `17.6`, database size `22.60 MB` (`4.52%` of `500 MB` Free tier).
+  - Live Storage: `logos` `65.24 MB` (`408` objects, `public: true`, `5 MiB` limit), `match-cedulas` `6.62 MB` (`35` objects, private), `sponsors` `18.56 MB` (`25` objects, private). Total `90.42 MB` (`9.04%` of `1 GB` Free tier; projected migration peak `<= 157.77 MB` / `15.78%`; steady-state post-Phase 5 `<= 104.04 MB` / `10.40%`).
+- **Detected historical pre-20260705 / out-of-band schema drift**:
+  - Core tables (`profiles`, `leagues`, `divisions`, `teams`, `players`, `tournaments`, `jornadas`, `matches`, `match_events`, `categories`, `courts`, `referees`, `manager_invitations`, `account_security_notifications`, `delegate_account_audit_logs`, `admin_users`, `app_config`) and views (`view_goleadores`, `view_clasificacion`, `estadisticas`) predate the first repository migration (`20260705104747`).
+  - Between `20260705104747` and `20260711083141`, 5-arg `create_delegate_invitation`, 3-arg `procesar_invitacion_delegate`, and `unlink_team_delegate(bigint)` were installed out-of-band and then copied into `app_private` by `20260711083141`.
+  - Pre-20260705 triggers on `public.players` (`normalize_player_identity_before_write`, `refresh_landing_metrics_from_players`, `trigger_enforce_player_limit`) have zero conflict with `bind_player_photo` (`AFTER INSERT OR UPDATE OF photo_url, original_photo_url, team_id, is_active OR DELETE`).
+  - `team_delegates` uses `team_id` as `PRIMARY KEY` (1 active delegate per team) with `assigned_by NOT NULL`, and `divisions.category_id` is `NOT NULL` — both corrected in the full-replay integration baseline and suite.
+
+### 7.2 Migration Safety, Locking & Early `logos_insert_scoped` Fix
+
+- **Locking & downtime**:
+  - `20261223090000_private_player_photos.sql` and `20261223090500_scope_logos_insert_policy.sql` both set `set local lock_timeout = '5s';` inside a single `BEGIN ... COMMIT` transaction and use idempotent DDL (`drop policy if exists`, `create table if not exists`, `create unique index if not exists`, `create or replace function`, `drop trigger if exists`).
+  - `CREATE POLICY` on `storage.objects` / `storage.buckets` takes brief metadata-only `ACCESS EXCLUSIVE` locks (ms); `CREATE TRIGGER bind_player_photo` on `public.players` takes a brief `SHARE ROW EXCLUSIVE` lock (allows concurrent `SELECT`s, briefly queues writes). If a long-running query holds a lock > 5s, the transaction aborts cleanly with zero partial state and is safely retryable.
+  - Zero downtime for existing C1 reads and writes; additive-only changes until `linkBatch` or `PLAYER_PHOTO_MODE=write`.
+- **Safe early fix for legacy `logos` cross-league `INSERT` (`20261223090500_scope_logos_insert_policy.sql`)**:
+  - Audit of C1 (`7968e84`) confirmed all 5 client upload paths into `logos` use scoped prefixes (`leagues/<id>`, `teams/<id>/<teamId>`, `teams/<id>/<teamId>/delegate-requests/...`, `players/<id>/<teamId>`, `players/<id>/<teamId>/delegate-requests/...`), all explicitly authorized by `app_private.can_manage_logo_path(name, null)`.
+  - Changing `logos_insert_scoped` to pass `NULL` instead of `owner_id` closes cross-league, cross-team, and flat unscoped `INSERT`s immediately without breaking any C1 upload, while keeping `owner_id` fallback on `SELECT`/`UPDATE`/`DELETE` for pre-existing legacy objects.
+
+### 7.3 Exact Production Rollout Sequence (I4-C3B -> Phase 5)
+
+1. **Pre-flight backup & freeze check**: Verify current C1 and D2 deployment IDs remain untouched; confirm no long-running locks on `public.players` / `storage.objects`.
+2. **Step 1 — Additive Production Migrations (C1 remains live)**:
+   - Apply `20261223090000_private_player_photos.sql` and `20261223090500_scope_logos_insert_policy.sql` to `onctxrztfpkijuawqqmo`.
+   - Verify bucket `player-photos`, restrictive Storage policies, `logos_insert_scoped`, `player_photo_assets`, `bind_player_photo`, `get_public_tournament_bundle`, and `consume_photo_rate_limit`.
+   - User-facing impact: **None** (except anonymous public tournament views immediately stop exposing unapproved legacy player photo URLs in `get_public_tournament_bundle`, per privacy requirement; C1 authenticated reads/uploads keep working).
+3. **Step 2 — Protected Dual-Format Recovery Deployment (before any cutover)**:
+   - Deploy reviewed code from `security/i4b-private-photos` (after PR/merge approval) to a protected preview/staging deployment with `PLAYER_PHOTO_MODE=recovery` and `PLAYER_PHOTO_ALLOWED_ORIGINS=<canonical-origin>`.
+   - Run narrowly scoped hosted Vercel-to-Supabase smoke tests (origin/CSRF, private read denial, `/_next/image` 404, 5 MiB streaming, recovery `503` on upload, revocation `204`) using synthetic-only test records cleaned up immediately afterward.
+   - Promote/retain a verified `PLAYER_PHOTO_MODE=recovery` build as the **dual-format rollback target** (preserving C1 and D2 until this deployment is verified live).
+4. **Step 3 — Offline Inventory, Copy & Verification (zero `players.photo_url` mutation)**:
+   - Run `migrate-player-photos.mjs` `inventory` + `copyBatch` (dry-run then apply) + private encrypted off-Supabase backup + SHA-256 verification of all `262` legacy objects and `134` derivatives; quarantine ambiguous/unlinked objects and classify `197` external URLs without fetching.
+   - User-facing impact: **None** (C1 and D2 remain valid rollbacks throughout Step 3).
+5. **Step 4 — Brief Upload Pause (`PLAYER_PHOTO_MODE=recovery`) & Reference Cutover (`linkBatch`)**:
+   - Serve production in `PLAYER_PHOTO_MODE=recovery` (authenticated reads work for both legacy and migrated `/api/player-photos/avatar/*` URLs; new player photo uploads return `503` temporarily during cutover so no stale concurrent legacy uploads race `linkBatch`; publication revocation stays enabled).
+   - Execute `linkBatch` with verified manifest (`approved: true`) to cut over confirmed `players.photo_url` rows to `/api/player-photos/avatar/<uuid>` and clear `original_photo_url`.
+   - **Rollback boundary**: After the first `linkBatch` update, C1 and D2 are no longer sufficient rollback candidates; the verified `PLAYER_PHOTO_MODE=recovery` deployment is the rollback target.
+6. **Step 5 — Activate Private Writes (`PLAYER_PHOTO_MODE=write`)**:
+   - Switch production env to `PLAYER_PHOTO_MODE=write` + `PLAYER_PHOTO_ALLOWED_ORIGINS=https://futbolapp.vercel.app`.
+   - Verify end-to-end authenticated upload (`<= 4 MiB`), avatar render, admin original stream, PNG/PDF export, explicit publication consent, and revocation.
+   - User-facing impact: Player photo uploads resume via private server-mediated pipeline (`<= 4 MiB` interactive limit).
+7. **Step 6 — Phase 5 Public-Copy Retirement (separately authorized)**:
+   - After soak window and manifest/backup verification, add restrictive policy blocking `logos/players/%` client writes/deletes and retire verified legacy public copies under `logos/players/*` via Storage API while preserving `logos/teams/*` and `logos/leagues/*`.

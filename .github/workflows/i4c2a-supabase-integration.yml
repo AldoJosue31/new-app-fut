@@ -56,24 +56,28 @@ jobs:
           npx supabase init --workdir "$WORKDIR" --force
           sed -i 's/^project_id = .*/project_id = "bracket-unity-i4c2a"/' "$WORKDIR/supabase/config.toml"
 
-          cp tests/integration/ephemeral-base-schema.sql \
-            "$WORKDIR/supabase/migrations/20260101000000_ephemeral_base_schema.sql"
-          cp supabase/migrations/20260711081136_scope_logos_storage_policies.sql \
-            "$WORKDIR/supabase/migrations/"
-          cp supabase/migrations/20260711210720_phase_4_active_access_guards.sql \
-            "$WORKDIR/supabase/migrations/"
-          cp supabase/migrations/20260711211528_add_safe_public_tournament_bundle.sql \
-            "$WORKDIR/supabase/migrations/"
-          cp supabase/migrations/20261223090000_private_player_photos.sql \
-            "$WORKDIR/supabase/migrations/"
+          cp tests/integration/production-replay-base-schema.sql \
+            "$WORKDIR/supabase/migrations/20260101000000_production_replay_base_schema.sql"
+          cp supabase/migrations/*.sql "$WORKDIR/supabase/migrations/"
+
+          MIG_COUNT="$(ls -1 supabase/migrations/*.sql | wc -l | tr -d ' ')"
+          echo "Replaying $MIG_COUNT repository migrations on top of pre-20260705 baseline..."
 
           npx supabase start --workdir "$WORKDIR" \
             --exclude realtime,studio,inbucket,imgproxy,edge-runtime,logflare,vector,supavisor
 
           STATUS_JSON="$(npx supabase status --workdir "$WORKDIR" -o json)"
+          DB_URL="$(node -e 'const s=JSON.parse(process.argv[1]); console.log(s.DB_URL||"");' "$STATUS_JSON")"
           API_URL="$(node -e 'const s=JSON.parse(process.argv[1]); console.log(s.API_URL||"");' "$STATUS_JSON")"
           PUB_KEY="$(node -e 'const s=JSON.parse(process.argv[1]); console.log(s.PUBLISHABLE_KEY||"");' "$STATUS_JSON")"
           SEC_KEY="$(node -e 'const s=JSON.parse(process.argv[1]); console.log(s.SECRET_KEY||"");' "$STATUS_JSON")"
+
+          # Verify idempotent re-execution of both I4 migrations against the full replayed schema.
+          docker exec -i supabase_db_bracket-unity-i4c2a psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            < supabase/migrations/20261223090000_private_player_photos.sql
+          docker exec -i supabase_db_bracket-unity-i4c2a psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            < supabase/migrations/20261223090500_scope_logos_insert_policy.sql
+          echo "REPLAYED_MIGRATIONS=$MIG_COUNT" >> "$GITHUB_ENV"
 
           if [[ "$API_URL" != http://127.0.0.1:* && "$API_URL" != http://localhost:* ]]; then
             echo "Refusing non-loopback Supabase URL: $API_URL" >&2

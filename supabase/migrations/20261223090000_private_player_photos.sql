@@ -1,5 +1,7 @@
 -- Additive only. Do not retire logos/players until every writer has changed.
 begin;
+set local lock_timeout = '5s';
+
 insert into storage.buckets(id, name, public, file_size_limit, allowed_mime_types)
 values ('player-photos','player-photos',false,8388608,array['image/webp','image/png','image/jpeg'])
 on conflict (id) do update
@@ -7,16 +9,18 @@ set public = false,
     file_size_limit = 8388608,
     allowed_mime_types = array['image/webp','image/png','image/jpeg'];
 
+drop policy if exists player_photos_server_only on storage.objects;
 create policy player_photos_server_only on storage.objects as restrictive
 for all to anon, authenticated
 using (bucket_id <> 'player-photos') with check (bucket_id <> 'player-photos');
 
+drop policy if exists player_photos_bucket_server_only on storage.buckets;
 create policy player_photos_bucket_server_only on storage.buckets as restrictive
 for all to anon, authenticated
 using (id <> 'player-photos') with check (id <> 'player-photos');
 
 -- No PostgREST access from either browser role, even if default grants change.
-create table public.player_photo_assets (
+create table if not exists public.player_photo_assets (
   id uuid primary key,
   team_id bigint not null,
   league_id bigint not null,
@@ -37,14 +41,14 @@ create table public.player_photo_assets (
   check (published_for is null or
     (state='bound' and approved_by is not null and approved_at is not null))
 );
-create unique index player_photo_one_current on public.player_photo_assets(player_id)
+create unique index if not exists player_photo_one_current on public.player_photo_assets(player_id)
 where state='bound';
 alter table public.player_photo_assets enable row level security;
 revoke all on public.player_photo_assets from public,anon,authenticated;
 grant select,insert on public.player_photo_assets to service_role;
 grant update (published_for,approved_by,approved_at) on public.player_photo_assets to service_role;
 
-create function app_private.can_access_player_photos(p_team_id bigint, p_manage boolean)
+create or replace function app_private.can_access_player_photos(p_team_id bigint, p_manage boolean)
 returns boolean language sql stable security definer set search_path = '' as $$
   select auth.uid() is not null and app_private.is_active_user() and exists (
     select 1 from public.teams t join public.divisions d on d.id=t.division_id
@@ -55,7 +59,7 @@ $$;
 revoke all on function app_private.can_access_player_photos(bigint,boolean) from public,anon;
 grant execute on function app_private.can_access_player_photos(bigint,boolean) to authenticated;
 
-create function public.can_access_player_photos(p_team_id bigint, p_manage boolean)
+create or replace function public.can_access_player_photos(p_team_id bigint, p_manage boolean)
 returns boolean language sql stable security invoker set search_path = '' as $$
   select app_private.can_access_player_photos(p_team_id, p_manage);
 $$;
@@ -64,7 +68,7 @@ grant execute on function public.can_access_player_photos(bigint,boolean) to aut
 
 -- Bind one upload once, in the same transaction as the player's write.
 -- An unchanged legacy reference does not require an asset.
-create function app_private.bind_player_photo() returns trigger
+create or replace function app_private.bind_player_photo() returns trigger
 language plpgsql security definer set search_path='' as $$
 declare
   prefix constant text := '/api/player-photos/avatar/';
@@ -127,6 +131,7 @@ begin
 end;
 $$;
 revoke all on function app_private.bind_player_photo() from public,anon,authenticated;
+drop trigger if exists bind_player_photo on public.players;
 create trigger bind_player_photo after insert or update of photo_url,original_photo_url,team_id,is_active or delete
 on public.players for each row execute function app_private.bind_player_photo();
 
