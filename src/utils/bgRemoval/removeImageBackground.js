@@ -1,92 +1,25 @@
 import {
+  BackgroundRemovalCancelledError,
   MODEL_CONFIG,
-  MODEL_SOURCES,
   applyAlphaMaskToRgba,
-  loadVerifiedModelFromSources,
-  maskFloatToAlphaBytes,
-  rgbaToModelTensorData,
+  createWorkerInferenceClient,
   validateImageBlob,
   validateImageDimensions,
-  verifyBufferSha256,
 } from "./onnxMatting.js";
 
-// Zero-Zod client-side ONNX matting engine. Only accepts an image Blob;
-// never passes user-controlled configuration into a schema parser or external API.
-let sessionPromise = null;
-
-async function readCachedModelBuffer(source) {
-  if (typeof caches === "undefined") return null;
-  try {
-    const cache = await caches.open(MODEL_CONFIG.cacheName);
-    const hit = await cache.match(source.url);
-    if (!hit) return null;
-    const buffer = await hit.arrayBuffer();
-    try {
-      await verifyBufferSha256(buffer, source.sha256);
-      return buffer;
-    } catch {
-      await cache.delete(source.url).catch(() => {});
-      return null;
+// Zero-Zod client-side ONNX matting orchestrator. Only accepts an image Blob
+// plus optional local { signal, onProgress } controls; never passes user-controlled
+// configuration into a schema parser or external API.
+const workerClient = createWorkerInferenceClient({
+  createWorker() {
+    if (typeof Worker === "undefined") {
+      throw new Error("Tu navegador no admite procesamiento en segundo plano (Web Worker).");
     }
-  } catch {
-    return null;
-  }
-}
-
-async function writeCachedModelBuffer(source, buffer) {
-  if (typeof caches === "undefined") return;
-  try {
-    const cache = await caches.open(MODEL_CONFIG.cacheName);
-    await cache.put(
-      source.url,
-      new Response(buffer.slice(0), {
-        headers: { "Content-Type": "application/octet-stream" },
-      }),
-    );
-  } catch {
-    // Ignore storage quota or private-mode cache errors.
-  }
-}
-
-async function loadVerifiedModelBuffer() {
-  return loadVerifiedModelFromSources({
-    sources: MODEL_SOURCES,
-    readCache: readCachedModelBuffer,
-    writeCache: writeCachedModelBuffer,
-  });
-}
-
-async function loadOrtRuntime() {
-  const mod = await import("onnxruntime-web/wasm");
-  const ort = mod?.InferenceSession ? mod : mod?.default;
-  if (!ort?.InferenceSession || !ort?.Tensor || !ort?.env?.wasm) {
-    throw new Error("No se pudo inicializar ONNX Runtime Web.");
-  }
-  ort.env.wasm.wasmPaths = MODEL_CONFIG.wasmBasePath;
-  ort.env.wasm.numThreads = 1;
-  ort.env.wasm.proxy = false;
-  return ort;
-}
-
-async function getSessionContext() {
-  if (!sessionPromise) {
-    sessionPromise = (async () => {
-      const [ort, modelBuffer] = await Promise.all([
-        loadOrtRuntime(),
-        loadVerifiedModelBuffer(),
-      ]);
-      const session = await ort.InferenceSession.create(new Uint8Array(modelBuffer), {
-        executionProviders: ["wasm"],
-        graphOptimizationLevel: "all",
-      });
-      return { ort, session };
-    })().catch((error) => {
-      sessionPromise = null;
-      throw error;
+    return new Worker(new URL("./bgRemovalWorker.js", import.meta.url), {
+      type: "module",
     });
-  }
-  return sessionPromise;
-}
+  },
+});
 
 async function decodeImageBlob(blob) {
   if (typeof createImageBitmap === "function") {
@@ -143,27 +76,41 @@ function canvasToPngBlob(canvas) {
   });
 }
 
-export async function removeImageBackground(image) {
+export async function removeImageBackground(image, options = {}) {
   validateImageBlob(image);
+
+  const signal = options?.signal;
+  const onProgress = typeof options?.onProgress === "function" ? options.onProgress : undefined;
+
+  if (signal?.aborted) {
+    throw new BackgroundRemovalCancelledError();
+  }
 
   const decoded = await decodeImageBlob(image);
   try {
     validateImageDimensions(decoded.width, decoded.height);
+    if (signal?.aborted) {
+      throw new BackgroundRemovalCancelledError();
+    }
 
-    const { ort, session } = await getSessionContext();
     const res = MODEL_CONFIG.resolution;
-
     const { ctx: modelCtx } = createCanvas(res, res);
     modelCtx.drawImage(decoded.source, 0, 0, res, res);
     const modelImageData = modelCtx.getImageData(0, 0, res, res);
-    const tensorData = rgbaToModelTensorData(modelImageData.data, res, res);
 
-    const inputName = session.inputNames[0];
-    const outputName = session.outputNames[0];
-    const inputTensor = new ort.Tensor("float32", tensorData, [1, 3, res, res]);
-    const outputs = await session.run({ [inputName]: inputTensor });
-    const outputTensor = outputs[outputName];
-    const alphaBytes = maskFloatToAlphaBytes(outputTensor.data);
+    const alphaBytes = await workerClient.run({
+      rgbaBuffer: modelImageData.data.buffer,
+      width: res,
+      height: res,
+      signal,
+      onProgress,
+    });
+
+    if (signal?.aborted) {
+      throw new BackgroundRemovalCancelledError();
+    }
+
+    onProgress?.("finalizing");
 
     // Paint the 1024x1024 alpha mask into a canvas so drawImage rescales it bilinearly.
     const { canvas: maskCanvas, ctx: maskCtx } = createCanvas(res, res);
@@ -195,4 +142,8 @@ export async function removeImageBackground(image) {
   } finally {
     decoded.cleanup();
   }
+}
+
+export function terminateBackgroundRemovalWorker() {
+  workerClient.terminate();
 }

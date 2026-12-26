@@ -1,11 +1,11 @@
 import "client-only";
 
-export const removeBackground = async (imageFile, type = 'person') => {
+export const removeBackground = async (imageFile, type = 'person', options = {}) => {
   if (type === 'logo') {
     const { removeLogoBackground } = await import("./logoEngine");
-    return removeLogoBackground(imageFile);
+    return removeLogoBackground(imageFile, options);
   }
 
   const { removePersonBackground } = await import("./personEngine");
-  return removePersonBackground(imageFile);
+  return removePersonBackground(imageFile, options);
 };
