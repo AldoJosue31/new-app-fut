@@ -44,7 +44,7 @@ create table if not exists public.player_photo_assets (
 create unique index if not exists player_photo_one_current on public.player_photo_assets(player_id)
 where state='bound';
 alter table public.player_photo_assets enable row level security;
-revoke all on public.player_photo_assets from public,anon,authenticated;
+revoke all on public.player_photo_assets from public,anon,authenticated,service_role;
 grant select,insert on public.player_photo_assets to service_role;
 grant update (published_for,approved_by,approved_at) on public.player_photo_assets to service_role;
 

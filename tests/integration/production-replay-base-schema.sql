@@ -352,6 +352,14 @@ insert into storage.buckets (id, name, public)
 values ('logos', 'logos', true)
 on conflict (id) do nothing;
 
+-- Match Supabase's default privileges on public schema tables/sequences before 20260731233143 tightens anon/authenticated.
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+alter default privileges in schema public grant all on tables to service_role;
+alter default privileges in schema public grant all on sequences to service_role;
+
 drop policy if exists "Permitir subida a usuarios autenticados 1peuqw_0" on storage.objects;
 create policy "Permitir subida a usuarios autenticados 1peuqw_0"
   on storage.objects for insert to public
