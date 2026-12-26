@@ -98,6 +98,7 @@ export async function copyBatch(manifest, store, { apply = false, batch = 25, ma
       const nextPreviewSha = digest(preview);
       if (item.previewSha && item.previewSha !== nextPreviewSha) throw Error("integrity");
       item.previewSha = nextPreviewSha;
+      item.previewSize = preview.length;
     }
     await store.checkpoint(manifest);
     await persist(store, item.destination, bytes, sha);

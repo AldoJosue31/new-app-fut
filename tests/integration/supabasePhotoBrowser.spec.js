@@ -98,6 +98,8 @@ test("real Supabase + Next.js recovery build: authenticated render, cross-league
   expect(dims).toEqual([12, 12]);
   expect((await fetchStatus(`original/${assetId}`))[0]).toBe(200);
 
+  expect((await fetchStatus(`avatar/${report.migratedTarget}`))[0]).toBe(200);
+  expect((await fetchStatus(`original/${report.migratedTarget}`))[0]).toBe(200);
   // Manager B (League 2 real GoTrue JWT cookie) is denied League 1 photo (404).
   await context.clearCookies();
   await context.addCookies([mgrB]);

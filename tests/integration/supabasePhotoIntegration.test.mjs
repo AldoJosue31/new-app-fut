@@ -2,6 +2,7 @@
 // (PostgreSQL 17, GoTrue Auth, PostgREST, Storage API) and built Next.js server.
 // Uses synthetic data only. Requires SUPABASE_INTEGRATION_* env vars.
 import test from "node:test";
+import { rehearsal, syncMetadata, exercise, finish } from "./cutover.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -113,6 +114,7 @@ let boundAssetId = null;
 
 test("I4-C2A real Supabase stack: setup, RLS, Storage, GoTrue, Next.js API, rate limits & 262-object migration", async (t) => {
   await t.test("1. Seed two leagues, 14 teams, 7 real GoTrue users & verify private bucket metadata", async () => {
+    rehearsal();
     actors.managerA = await createSyntheticUser("mgr-a", "manager");
     actors.managerB = await createSyntheticUser("mgr-b", "manager");
     actors.delegateA1a = await createSyntheticUser("del-a1a", "delegate");
@@ -492,6 +494,7 @@ test("I4-C2A real Supabase stack: setup, RLS, Storage, GoTrue, Next.js API, rate
     const rowsForInventory = [...playerRows, ...externalRows].map(r => ({
       id: r.id, team_id: r.team_id, league_id: r.league_id, photo_url: r.photo_url, original_photo_url: r.original_photo_url,
     }));
+    syncMetadata(rowsForInventory,objects);
     const liveObjects = new Map(objects.map(o => [o.key, o]));
 
     const realStore = {
@@ -515,20 +518,6 @@ test("I4-C2A real Supabase stack: setup, RLS, Storage, GoTrue, Next.js API, rate
       async checkpoint(m) {
         await saveManifest(manifestPath, m);
       },
-      async commitPrivate(expected, _sources, asset, changes) {
-        const { data: current, error: qErr } = await admin.from("players")
-          .select("id, team_id, photo_url, original_photo_url").eq("id", expected.id).single();
-        if (qErr || !current) return false;
-        if (current.photo_url === changes.photo_url) return true;
-        if (current.team_id !== expected.team_id || current.photo_url !== expected.photo_url ||
-            current.original_photo_url !== expected.original_photo_url) return false;
-        const { error: insErr } = await admin.from("player_photo_assets").insert(asset);
-        if (insErr) throw insErr;
-        const { error: updErr } = await admin.from("players")
-          .update(changes).eq("id", expected.id).eq("team_id", expected.team_id).eq("photo_url", expected.photo_url);
-        if (updErr) throw updErr;
-        return true;
-      },
     };
 
     let manifest = inventory({ rows: rowsForInventory, objects, origin: SUPABASE_URL });
@@ -547,11 +536,15 @@ test("I4-C2A real Supabase stack: setup, RLS, Storage, GoTrue, Next.js API, rate
     assert.equal(manifest.records.every(r => r.state === "verified"), true);
 
     // Batched real PostgreSQL cutover via linkBatch -> bind_player_photo() as service_role.
-    while (await linkBatch(manifest, realStore, { approved: true, batch: 45 }) > 0) {
+    const binding = await exercise({manifest,store:realStore,origin:SUPABASE_URL,admin,actors,sample:await makeSyntheticImage(33)});
+    while (await linkBatch(manifest, binding, { approved: true, batch: 45 }) > 0) {
       manifest = await loadManifest(manifestPath);
     }
     assert.equal(manifest.groups.every(g => g.state === "linked"), true);
 
+    finish();
+    evidence.checks.transactionalPauseReplay = "PASS";
+    evidence.migratedTarget = manifest.groups[0].id;
     // Verify 134 linked rows & 197 untouched external rows in real PostgreSQL.
     const { data: migratedRows, error: migErr } = await admin.from("players")
       .select("id, photo_url, original_photo_url").gte("id", 1000).lt("id", 1134);

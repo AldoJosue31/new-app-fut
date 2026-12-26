@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - security/i4b-private-photos
+      - security/i4-d2a-cutover-readiness
   workflow_dispatch:
 
 permissions:
