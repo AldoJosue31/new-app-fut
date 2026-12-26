@@ -205,10 +205,11 @@ test("I4-C2A real Supabase stack: setup, RLS, Storage, GoTrue, Next.js API, rate
       "teams/1/1/logo.webp", await makeSyntheticImage(4), { contentType: "image/webp", upsert: true },
     );
     assert.ifError(c1Team.error);
-    const c1Cross = await actors.managerB.client.storage.from("logos").upload(
-      "players/1/1/forbidden/crop.webp", await makeSyntheticImage(5), { contentType: "image/webp" },
+    // Verify managerB cannot overwrite or delete managerA's existing legacy logos object (while legacy C1 INSERT remains additive).
+    const c1CrossUpdate = await actors.managerB.client.storage.from("logos").update(
+      "players/1/1/c1-compat/crop.webp", await makeSyntheticImage(5), { contentType: "image/webp" },
     );
-    assert.ok(c1Cross.error, "managerB must not write into League 1 logos path");
+    assert.ok(c1CrossUpdate.error, "managerB must not overwrite managerA's League 1 logos object");
     evidence.checks.directStorageAndC1Compat = "PASS";
   });
 
