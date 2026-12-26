@@ -114,6 +114,14 @@ begin
     raise exception 'anon can save match results atomically';
   end if;
 
+  if has_function_privilege(
+    'service_role',
+    'public.save_match_result_atomic(bigint, bigint, jsonb, jsonb)',
+    'EXECUTE'
+  ) then
+    raise exception 'service_role has unnecessary EXECUTE on public.save_match_result_atomic';
+  end if;
+
   if not has_function_privilege(
     'authenticated',
     'public.save_match_result_atomic(bigint, bigint, jsonb, jsonb)',
@@ -128,6 +136,14 @@ begin
     'EXECUTE'
   ) then
     raise exception 'anon can clear tournament results atomically';
+  end if;
+
+  if has_function_privilege(
+    'service_role',
+    'public.clear_tournament_results_atomic(bigint)',
+    'EXECUTE'
+  ) then
+    raise exception 'service_role has unnecessary EXECUTE on public.clear_tournament_results_atomic';
   end if;
 
   if not has_function_privilege(
@@ -146,21 +162,43 @@ begin
     and p.oid =
       'public.save_match_result_atomic(bigint, bigint, jsonb, jsonb)'::regprocedure;
 
-  if v_is_security_definer is distinct from true then
-    raise exception 'save_match_result_atomic must run as SECURITY DEFINER after direct result DML is revoked';
+  if v_is_security_definer is distinct from false then
+    raise exception 'public.save_match_result_atomic must be a SECURITY INVOKER wrapper';
   end if;
 
   if not coalesce('search_path=""' = any(v_function_config), false) then
-    raise exception 'save_match_result_atomic must pin an empty search_path';
+    raise exception 'public.save_match_result_atomic must pin an empty search_path';
+  end if;
+
+  if position('result_approval.save_match_result_atomic_gated(' in lower(v_function_definition)) = 0 then
+    raise exception 'public.save_match_result_atomic must delegate to result_approval.save_match_result_atomic_gated';
+  end if;
+
+  select p.prosecdef, p.proconfig, pg_get_functiondef(p.oid)
+  into strict v_is_security_definer, v_function_config, v_function_definition
+  from pg_proc p
+  where p.oid = 'result_approval.save_match_result_atomic_gated(bigint,bigint,jsonb,jsonb)'::regprocedure;
+
+  if v_is_security_definer is distinct from true
+     or not coalesce('search_path=""' = any(v_function_config), false) then
+    raise exception 'Invalid gated function configuration for save_match_result_atomic_gated';
   end if;
 
   if position('result_approval.save_match_result_atomic(' in lower(v_function_definition)) = 0
      or position('app_private.is_active_user' in lower(v_function_definition)) = 0
+     or position('public.league_admins' in lower(v_function_definition)) = 0
      or position('result_approval.is_enabled' in lower(v_function_definition)) = 0
      or position('result_approval_required' in lower(v_function_definition)) = 0
-     or has_function_privilege('authenticated', 'result_approval.save_match_result_atomic(bigint,bigint,jsonb,jsonb)', 'EXECUTE')
-     or has_function_privilege('anon', 'result_approval.save_match_result_atomic(bigint,bigint,jsonb,jsonb)', 'EXECUTE') then
-    raise exception 'Invalid public approval boundary for save_match_result_atomic';
+     or not has_function_privilege('authenticated', 'result_approval.save_match_result_atomic_gated(bigint,bigint,jsonb,jsonb)', 'EXECUTE')
+     or has_function_privilege('anon', 'result_approval.save_match_result_atomic_gated(bigint,bigint,jsonb,jsonb)', 'EXECUTE')
+     or has_function_privilege('service_role', 'result_approval.save_match_result_atomic_gated(bigint,bigint,jsonb,jsonb)', 'EXECUTE') then
+    raise exception 'Invalid gated approval boundary for save_match_result_atomic_gated';
+  end if;
+
+  if has_function_privilege('authenticated', 'result_approval.save_match_result_atomic(bigint,bigint,jsonb,jsonb)', 'EXECUTE')
+     or has_function_privilege('anon', 'result_approval.save_match_result_atomic(bigint,bigint,jsonb,jsonb)', 'EXECUTE')
+     or has_function_privilege('service_role', 'result_approval.save_match_result_atomic(bigint,bigint,jsonb,jsonb)', 'EXECUTE') then
+    raise exception 'Raw result_approval.save_match_result_atomic must not be executable by API roles';
   end if;
 
   select p.prosecdef, p.proconfig, pg_get_functiondef(p.oid)
@@ -202,21 +240,43 @@ begin
   where n.nspname = 'public'
     and p.oid = 'public.clear_tournament_results_atomic(bigint)'::regprocedure;
 
-  if v_is_security_definer is distinct from true then
-    raise exception 'clear_tournament_results_atomic must run as SECURITY DEFINER after direct result DML is revoked';
+  if v_is_security_definer is distinct from false then
+    raise exception 'public.clear_tournament_results_atomic must be a SECURITY INVOKER wrapper';
   end if;
 
   if not coalesce('search_path=""' = any(v_function_config), false) then
-    raise exception 'clear_tournament_results_atomic must pin an empty search_path';
+    raise exception 'public.clear_tournament_results_atomic must pin an empty search_path';
+  end if;
+
+  if position('result_approval.clear_tournament_results_atomic_gated(' in lower(v_function_definition)) = 0 then
+    raise exception 'public.clear_tournament_results_atomic must delegate to result_approval.clear_tournament_results_atomic_gated';
+  end if;
+
+  select p.prosecdef, p.proconfig, pg_get_functiondef(p.oid)
+  into strict v_is_security_definer, v_function_config, v_function_definition
+  from pg_proc p
+  where p.oid = 'result_approval.clear_tournament_results_atomic_gated(bigint)'::regprocedure;
+
+  if v_is_security_definer is distinct from true
+     or not coalesce('search_path=""' = any(v_function_config), false) then
+    raise exception 'Invalid gated function configuration for clear_tournament_results_atomic_gated';
   end if;
 
   if position('result_approval.clear_tournament_results_atomic(' in lower(v_function_definition)) = 0
      or position('app_private.is_active_user' in lower(v_function_definition)) = 0
+     or position('public.league_admins' in lower(v_function_definition)) = 0
      or position('result_approval.is_enabled' in lower(v_function_definition)) = 0
      or position('result_approval_required' in lower(v_function_definition)) = 0
-     or has_function_privilege('authenticated', 'result_approval.clear_tournament_results_atomic(bigint)', 'EXECUTE')
-     or has_function_privilege('anon', 'result_approval.clear_tournament_results_atomic(bigint)', 'EXECUTE') then
-    raise exception 'Invalid public approval boundary for clear_tournament_results_atomic';
+     or not has_function_privilege('authenticated', 'result_approval.clear_tournament_results_atomic_gated(bigint)', 'EXECUTE')
+     or has_function_privilege('anon', 'result_approval.clear_tournament_results_atomic_gated(bigint)', 'EXECUTE')
+     or has_function_privilege('service_role', 'result_approval.clear_tournament_results_atomic_gated(bigint)', 'EXECUTE') then
+    raise exception 'Invalid gated approval boundary for clear_tournament_results_atomic_gated';
+  end if;
+
+  if has_function_privilege('authenticated', 'result_approval.clear_tournament_results_atomic(bigint)', 'EXECUTE')
+     or has_function_privilege('anon', 'result_approval.clear_tournament_results_atomic(bigint)', 'EXECUTE')
+     or has_function_privilege('service_role', 'result_approval.clear_tournament_results_atomic(bigint)', 'EXECUTE') then
+    raise exception 'Raw result_approval.clear_tournament_results_atomic must not be executable by API roles';
   end if;
 
   select p.prosecdef, p.proconfig, pg_get_functiondef(p.oid)

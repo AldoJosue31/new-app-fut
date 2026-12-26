@@ -21,7 +21,7 @@ test("PostgreSQL aislado con las migraciones de seguridad y dos ligas", async (t
   const limiter = migration("20260731233143");
   await db.exec("begin;\n" + limiter.slice(limiter.indexOf("create table if not exists app_private.edge_rate_limit_windows")));
   for (const version of ["20260801040740", "20260919205300", "20260927212647",
-    "20261213004000", "20261215234233", "20261223090000"]) {
+    "20261213004000", "20261215234233", "20261223090000", "20261226120000"]) {
     await db.exec(migration(version));
   }
   for (const file of ["security_access_matrix", "match_cedula_storage", "league_structure_deletes"]) {
