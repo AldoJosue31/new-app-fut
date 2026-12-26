@@ -3,11 +3,14 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import {
+  BackgroundRemovalCancelledError,
   FALLBACK_MODEL_CONFIG,
   MODEL_CONFIG,
   MODEL_SOURCES,
   ModelIntegrityError,
   applyAlphaMaskToRgba,
+  createWorkerInferenceClient,
+  isBackgroundRemovalCancelledError,
   loadVerifiedModelFromSources,
   maskFloatToAlphaBytes,
   rgbaToModelTensorData,
@@ -116,9 +119,137 @@ test("MODEL_SOURCES pins Apache-2.0 primary and MIT fallback with commit SHAs an
   }
 
   const implSource = readFileSync("src/utils/bgRemoval/removeImageBackground.js", "utf8");
-  assert.ok(implSource.includes('import("onnxruntime-web/wasm")'));
+  const workerSource = readFileSync("src/utils/bgRemoval/bgRemovalWorker.js", "utf8");
+  assert.ok(implSource.includes('new Worker(new URL("./bgRemovalWorker.js", import.meta.url)'));
+  assert.ok(workerSource.includes('import("onnxruntime-web/wasm")'));
   assert.equal(existsSync("public/ort/ort-wasm-simd-threaded.wasm"), true);
   assert.equal(existsSync("public/ort/ort-wasm-simd-threaded.mjs"), true);
+});
+
+test("createWorkerInferenceClient reuses warm worker, reports progress, cancels cleanly, and recovers", async () => {
+  const workers = [];
+  let behavior = "ok";
+
+  const makeMockWorker = () => {
+    const w = {
+      terminated: false,
+      onmessage: null,
+      onerror: null,
+      onmessageerror: null,
+      postMessage(msg) {
+        const currentBehavior = behavior;
+        if (currentBehavior === "hang") {
+          queueMicrotask(() => {
+            if (!w.terminated) w.onmessage?.({ data: { type: "progress", requestId: msg.requestId, stage: "inferring" } });
+          });
+          return;
+        }
+        if (currentBehavior === "crash") {
+          queueMicrotask(() => {
+            if (!w.terminated) w.onerror?.({ message: "simulated worker crash" });
+          });
+          return;
+        }
+        if (currentBehavior === "integrity") {
+          queueMicrotask(() => {
+            if (!w.terminated) {
+              w.onmessage?.({
+                data: {
+                  type: "error",
+                  requestId: msg.requestId,
+                  code: "MODEL_INTEGRITY_ERROR",
+                  message: "La verificación de integridad SHA-256 del modelo falló.",
+                },
+              });
+            }
+          });
+          return;
+        }
+        queueMicrotask(() => {
+          if (w.terminated) return;
+          w.onmessage?.({ data: { type: "progress", requestId: msg.requestId, stage: "inferring" } });
+          const alpha = new Uint8ClampedArray([12, 240]);
+          w.onmessage?.({ data: { type: "result", requestId: msg.requestId, alphaBuffer: alpha.buffer } });
+        });
+      },
+      terminate() {
+        w.terminated = true;
+      },
+    };
+    workers.push(w);
+    return w;
+  };
+
+  const client = createWorkerInferenceClient({ createWorker: makeMockWorker });
+
+  // 1. Pre-aborted signal never spawns a worker.
+  const preAborted = new AbortController();
+  preAborted.abort();
+  await assert.rejects(
+    () => client.run({ rgbaBuffer: new ArrayBuffer(8), width: 1, height: 1, signal: preAborted.signal }),
+    (err) => err instanceof BackgroundRemovalCancelledError && isBackgroundRemovalCancelledError(err),
+  );
+  assert.equal(workers.length, 0);
+
+  // 2. Two normal calls reuse the same warm worker and emit progress.
+  const stages = [];
+  const res1 = await client.run({
+    rgbaBuffer: new ArrayBuffer(8),
+    width: 1,
+    height: 1,
+    onProgress: (s) => stages.push(s),
+  });
+  const res2 = await client.run({ rgbaBuffer: new ArrayBuffer(8), width: 1, height: 1 });
+  assert.deepEqual([...res1], [12, 240]);
+  assert.deepEqual([...res2], [12, 240]);
+  assert.deepEqual(stages, ["inferring"]);
+  assert.equal(workers.length, 1);
+
+  // 3. Integrity error preserves ModelIntegrityError without terminating healthy worker, and recovers.
+  behavior = "integrity";
+  await assert.rejects(
+    () => client.run({ rgbaBuffer: new ArrayBuffer(8), width: 1, height: 1 }),
+    (err) => err instanceof ModelIntegrityError && err.code === "MODEL_INTEGRITY_ERROR",
+  );
+  assert.equal(workers[0].terminated, false);
+
+  // 4. Mid-flight abort terminates worker immediately; next run spawns fresh worker and succeeds.
+  behavior = "hang";
+  const midAbort = new AbortController();
+  const inflight = client.run({
+    rgbaBuffer: new ArrayBuffer(8),
+    width: 1,
+    height: 1,
+    signal: midAbort.signal,
+    onProgress: (stage) => {
+      if (stage === "inferring") midAbort.abort();
+    },
+  });
+  await assert.rejects(
+    () => inflight,
+    (err) => err instanceof BackgroundRemovalCancelledError && err.name === "AbortError",
+  );
+  assert.equal(workers[0].terminated, true);
+
+  behavior = "ok";
+  const res3 = await client.run({ rgbaBuffer: new ArrayBuffer(8), width: 1, height: 1 });
+  assert.deepEqual([...res3], [12, 240]);
+  assert.equal(workers.length, 2);
+  assert.equal(workers[1].terminated, false);
+
+  // 5. Worker crash terminates and recovers on next call.
+  behavior = "crash";
+  await assert.rejects(
+    () => client.run({ rgbaBuffer: new ArrayBuffer(8), width: 1, height: 1 }),
+    /simulated worker crash/,
+  );
+  assert.equal(workers[1].terminated, true);
+
+  behavior = "ok";
+  const res4 = await client.run({ rgbaBuffer: new ArrayBuffer(8), width: 1, height: 1 });
+  assert.deepEqual([...res4], [12, 240]);
+  assert.equal(workers.length, 3);
+  assert.equal(workers[2].terminated, false);
 });
 
 test("loadVerifiedModelFromSources falls back on HTTP failure but fails closed on SHA-256 mismatch", async () => {

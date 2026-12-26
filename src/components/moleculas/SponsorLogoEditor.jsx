@@ -2,6 +2,15 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { RiCloseLine, RiCropLine, RiEraserLine, RiGridLine, RiRestartLine } from 'react-icons/ri';
 import { compressImage, removeBackground } from '../../utils/imageProcessor';
+import { isBackgroundRemovalCancelledError } from '../../utils/bgRemoval/onnxMatting.js';
+
+const BG_STAGE_LABELS = {
+  'loading-model': 'Descargando modelo…',
+  'verifying-model': 'Verificando integridad…',
+  initializing: 'Inicializando motor…',
+  inferring: 'Quitando fondo…',
+  finalizing: 'Aplicando transparencia…',
+};
 import { drawLogoBorder, fillClosedTransparentAreas } from '../../utils/logoCanvas';
 import { DEFAULT_LOGO_EDITS, normalizeLogoEdits } from '../../utils/sponsorSettings';
 import { SPONSOR_MAX_FILE_SIZE, validateSponsorFile } from '../../services/sponsors';
@@ -111,7 +120,10 @@ export default function SponsorLogoEditor({ original, cutout: initialCutout, ini
   const [toolSection, setToolSection] = useState('frame');
   const [compare, setCompare] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [isRemovingBg, setIsRemovingBg] = useState(false);
+  const [bgStage, setBgStage] = useState('');
   const [error, setError] = useState('');
+  const bgAbortRef = useRef(null);
   const [showGrid, setShowGrid] = useState(true);
   const [centerGuides, setCenterGuides] = useState({ x: false, y: false });
   const [artboardSize, setArtboardSize] = useState({ width: 320, height: 240 });
@@ -197,19 +209,52 @@ export default function SponsorLogoEditor({ original, cutout: initialCutout, ini
     return () => element.removeEventListener('wheel', wheel);
   }, [busy, compare]);
 
+  useEffect(() => () => {
+    const controller = bgAbortRef.current;
+    bgAbortRef.current = null;
+    controller?.abort();
+  }, []);
+
+  const cancelBackground = () => {
+    const controller = bgAbortRef.current;
+    bgAbortRef.current = null;
+    controller?.abort();
+    setIsRemovingBg(false);
+    setBgStage('');
+    setBusy(false);
+  };
+
   const toggleBackground = async () => {
     if (settings.removeBg) { edit({ removeBg: false }); return; }
     if (cutout) { edit({ removeBg: true }); return; }
-    setBusy(true); setError('');
+    const controller = new AbortController();
+    bgAbortRef.current?.abort();
+    bgAbortRef.current = controller;
+    setBusy(true); setIsRemovingBg(true); setBgStage('initializing'); setError('');
     try {
-      const result = await removeBackground(original, 'logo');
+      const result = await removeBackground(original, 'logo', {
+        signal: controller.signal,
+        onProgress: (stage) => {
+          if (bgAbortRef.current === controller) setBgStage(stage);
+        },
+      });
       URL.revokeObjectURL(result.preview);
+      if (bgAbortRef.current !== controller || controller.signal.aborted) return;
       const cutoutFile = result.file.size > SPONSOR_MAX_FILE_SIZE ? await compressImage(result.file, 1600, 0.92) : result.file;
       validateSponsorFile(cutoutFile);
+      if (bgAbortRef.current !== controller || controller.signal.aborted) return;
       setCutout(cutoutFile); edit({ removeBg: true });
     } catch (failure) {
+      if (isBackgroundRemovalCancelledError(failure) || bgAbortRef.current !== controller) return;
       setError(failure.message || 'No se pudo eliminar el fondo.');
-    } finally { setBusy(false); }
+    } finally {
+      if (bgAbortRef.current === controller) {
+        bgAbortRef.current = null;
+        setIsRemovingBg(false);
+        setBgStage('');
+        setBusy(false);
+      }
+    }
   };
 
   const confirm = async () => {
@@ -319,7 +364,12 @@ export default function SponsorLogoEditor({ original, cutout: initialCutout, ini
               </div>}
             </div>
             {compare && <img src={originalUrl} alt="Imagen original" />}
-            {busy && <div className="processing" role="status">Procesando imagen…</div>}
+            {busy && (
+              <div className="processing" role="status" aria-live="polite">
+                <span>{isRemovingBg ? (BG_STAGE_LABELS[bgStage] || 'Procesando imagen…') : 'Procesando imagen…'}</span>
+                {isRemovingBg && <button type="button" onClick={cancelBackground}>Cancelar</button>}
+              </div>
+            )}
           </div>
           <div className="image-actions"><button type="button" aria-pressed={compare} onClick={() => { clearCenterGuide('x'); clearCenterGuide('y'); setCompare((value) => !value); }}>{compare ? 'Ver resultado' : 'Ver original'}</button><button type="button" disabled={busy || compare || !image} onClick={centerLogo}><RiCropLine /> Centrar</button><button type="button" disabled={busy} onClick={() => { clearCenterGuide('x'); clearCenterGuide('y'); setSettings({ ...DEFAULT_LOGO_EDITS }); setCompare(false); }}><RiRestartLine /> Restablecer</button><button type="button" className="grid-toggle" aria-label="Cuadrícula" title={showGrid ? 'Ocultar cuadrícula' : 'Mostrar cuadrícula'} aria-pressed={showGrid} disabled={compare} onClick={() => setShowGrid((visible) => !visible)}><RiGridLine aria-hidden="true" /></button></div>
           <small className="drag-hint">Arrastra el logo. Las guías ayudan a centrarlo.</small>
@@ -393,7 +443,7 @@ const EditorDialog = styled.dialog`
   .center-guide.horizontal { left:0; right:0; top:50%; height:2px; transform:translateY(-50%); }
   .artboard img { position:absolute; inset:0; margin:auto; max-width:90%; max-height:90%; object-fit:contain; }
   .image-actions .grid-toggle { flex:none; width:40px; padding:6px; font-size:1.06rem; }
-  .processing { position:absolute; inset:0; display:grid; place-items:center; background:#0710189e; color:#fff; font-weight:700; }
+  .processing { position:absolute; inset:0; display:flex; flex-direction:column; gap:10px; align-items:center; justify-content:center; background:#0710189e; color:#fff; font-weight:700; }
   .controls { display:flex; flex-direction:column; gap:10px; min-width:0; min-height:0; max-height:100%; align-self:stretch; } .controls label { font-weight:600; font-size:.85rem; } select { width:100%; min-height:40px; margin-top:5px; background:${({ theme }) => theme.bgtotal}; color:inherit; border:1px solid ${({ theme }) => theme.color2}; border-radius:8px; padding:6px 8px; }
   .tool-tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; padding:3px; background:${({ theme }) => theme.bgtotal}; border-radius:10px; flex:none; }
   .tool-tabs button { min-width:0; border-color:transparent; background:transparent; padding:6px; }

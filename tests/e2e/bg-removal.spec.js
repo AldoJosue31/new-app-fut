@@ -121,6 +121,11 @@ function startHarnessServer() {
           .replace('import "client-only";', "")
           .replace("./logoEngine", "./logoEngine.js")
           .replace("./personEngine", "./personEngine.js");
+      } else if (name === "bgRemovalWorker.js") {
+        code = code.replace(
+          'import("onnxruntime-web/wasm")',
+          'import("/ort-lib/ort.wasm.bundle.min.mjs")',
+        );
       }
       res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8" });
       res.end(code);
@@ -218,9 +223,23 @@ test("removes background from PNG, JPEG, WebP portraits and PNG logo with no ima
       const bytes = new Uint8Array(raw.length);
       for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
       const file = new File([bytes], input.name, { type: input.mime });
+      const stages = [];
+      let lastTick = performance.now();
+      let maxEventLoopGapMs = 0;
+      let timerTicks = 0;
+      const timerId = setInterval(() => {
+        const now = performance.now();
+        const gap = now - lastTick;
+        if (gap > maxEventLoopGapMs) maxEventLoopGapMs = gap;
+        lastTick = now;
+        timerTicks += 1;
+      }, 50);
       const t0 = performance.now();
-      const out = await removeBackground(file, input.type);
+      const out = await removeBackground(file, input.type, {
+        onProgress: (stage) => stages.push(stage),
+      });
       const elapsedMs = Math.round(performance.now() - t0);
+      clearInterval(timerId);
       const buf = new Uint8Array(await out.file.arrayBuffer());
       let b64 = "";
       for (let i = 0; i < buf.length; i += 1) b64 += String.fromCharCode(buf[i]);
@@ -231,6 +250,9 @@ test("removes background from PNG, JPEG, WebP portraits and PNG logo with no ima
         size: out.file.size,
         isBlobPreview,
         elapsedMs,
+        maxEventLoopGapMs: Math.round(maxEventLoopGapMs),
+        timerTicks,
+        stages,
         outB64: btoa(b64),
       };
     }, item);
@@ -238,10 +260,12 @@ test("removes background from PNG, JPEG, WebP portraits and PNG logo with no ima
     expect(result.mime).toBe("image/png");
     expect(result.size).toBeGreaterThan(100);
     expect(result.isBlobPreview).toBe(true);
+    expect(result.maxEventLoopGapMs).toBeLessThan(2000);
+    expect(result.stages).toContain("inferring");
 
     const stats = await analyzePngBuffer(Buffer.from(result.outB64, "base64"));
     console.log(
-      `[bg-removal:${browserName}] ${item.name}: ${result.elapsedMs}ms cornerAlpha=${stats.cornerMeanAlpha.toFixed(1)} centerAlpha=${stats.centerMeanAlpha.toFixed(1)}`,
+      `[bg-removal:${browserName}] ${item.name}: ${result.elapsedMs}ms maxGap=${result.maxEventLoopGapMs}ms ticks=${result.timerTicks} cornerAlpha=${stats.cornerMeanAlpha.toFixed(1)} centerAlpha=${stats.centerMeanAlpha.toFixed(1)}`,
     );
     expect(stats.cornerMeanAlpha).toBeLessThan(40);
     expect(stats.centerMeanAlpha).toBeGreaterThan(200);
@@ -254,9 +278,20 @@ test("removes background from PNG, JPEG, WebP portraits and PNG logo with no ima
   expect(externalRequests[0].blocked).toBeUndefined();
 });
 
-test("rejects malformed inputs and tampered model bytes cleanly", async ({ page }) => {
+test("rejects malformed inputs and tampered model bytes cleanly, then recovers", async ({ page, browserName }) => {
+  test.setTimeout(browserName === "firefox" ? 300_000 : 120_000);
   let fallbackRequests = 0;
+  let serveValid = false;
   await page.route(MODEL_CONFIG.url, async (route) => {
+    if (serveValid) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/octet-stream",
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body: modelBuffer,
+      });
+      return;
+    }
     const tampered = Buffer.from(modelBuffer);
     tampered[tampered.length - 1] ^= 0xff;
     await route.fulfill({
@@ -312,4 +347,107 @@ test("rejects malformed inputs and tampered model bytes cleanly", async ({ page 
   expect(checks.corruptPng).not.toBe("resolved");
   expect(checks.tamperedModel).toContain("SHA-256");
   expect(fallbackRequests).toBe(0);
+
+  serveValid = true;
+  const recovered = await page.evaluate(async (portraitB64) => {
+    const { removeImageBackground } = await import("/bg/removeImageBackground.js");
+    const raw = atob(portraitB64);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+    const out = await removeImageBackground(new Blob([bytes], { type: "image/png" }));
+    return { type: out.type, size: out.size };
+  }, fixtures.pngPortrait);
+
+  expect(recovered.type).toBe("image/png");
+  expect(recovered.size).toBeGreaterThan(100);
+});
+
+test("cancels in-flight inference immediately via worker termination and recovers cleanly", async ({ page, browserName }) => {
+  test.setTimeout(browserName === "firefox" ? 300_000 : 120_000);
+  await page.route(MODEL_CONFIG.url, async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/octet-stream",
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: modelBuffer,
+    });
+  });
+
+  await page.goto(baseUrl);
+
+  const outcome = await page.evaluate(async ({ portraitB64, logoB64 }) => {
+    const { removeBackground } = await import("/bg/index.js");
+    const toBytes = (b64) => {
+      const raw = atob(b64);
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+      return bytes;
+    };
+
+    const controller = new AbortController();
+    let abortAt = 0;
+    const stages = [];
+    const fallbackTimer = setTimeout(() => {
+      if (!controller.signal.aborted) {
+        abortAt = performance.now();
+        controller.abort();
+      }
+    }, 15000);
+
+    let cancelError = null;
+    try {
+      await removeBackground(new File([toBytes(portraitB64)], "portrait.png", { type: "image/png" }), "person", {
+        signal: controller.signal,
+        onProgress: (stage) => {
+          stages.push(stage);
+          if (stage === "inferring" && !controller.signal.aborted) {
+            clearTimeout(fallbackTimer);
+            setTimeout(() => {
+              if (!controller.signal.aborted) {
+                abortAt = performance.now();
+                controller.abort();
+              }
+            }, 50);
+          }
+        },
+      });
+    } catch (err) {
+      cancelError = { name: err.name, code: err.code || null, message: err.message || String(err) };
+    } finally {
+      clearTimeout(fallbackTimer);
+    }
+    const cancelLatencyMs = Math.round(Math.max(0, performance.now() - abortAt));
+
+    const t0 = performance.now();
+    const out = await removeBackground(new File([toBytes(logoB64)], "logo.png", { type: "image/png" }), "logo");
+    const recoverElapsedMs = Math.round(performance.now() - t0);
+    const buf = new Uint8Array(await out.file.arrayBuffer());
+    let outB64 = "";
+    for (let i = 0; i < buf.length; i += 1) outB64 += String.fromCharCode(buf[i]);
+    URL.revokeObjectURL(out.preview);
+
+    return {
+      cancelError,
+      cancelLatencyMs,
+      stages,
+      recoverElapsedMs,
+      recoverType: out.file.type,
+      recoverSize: out.file.size,
+      outB64: btoa(outB64),
+    };
+  }, { portraitB64: fixtures.pngPortrait, logoB64: fixtures.pngLogo });
+
+  expect(outcome.cancelError).not.toBeNull();
+  expect(outcome.cancelError.code).toBe("BG_REMOVAL_CANCELLED");
+  expect(outcome.cancelError.name).toBe("AbortError");
+  expect(outcome.cancelLatencyMs).toBeLessThan(1000);
+  expect(outcome.recoverType).toBe("image/png");
+  expect(outcome.recoverSize).toBeGreaterThan(100);
+
+  const stats = await analyzePngBuffer(Buffer.from(outcome.outB64, "base64"));
+  console.log(
+    `[bg-removal:${browserName}] cancel+recover: cancelLatency=${outcome.cancelLatencyMs}ms stages=${outcome.stages.join(",")} recover=${outcome.recoverElapsedMs}ms cornerAlpha=${stats.cornerMeanAlpha.toFixed(1)} centerAlpha=${stats.centerMeanAlpha.toFixed(1)}`,
+  );
+  expect(stats.cornerMeanAlpha).toBeLessThan(40);
+  expect(stats.centerMeanAlpha).toBeGreaterThan(200);
 });

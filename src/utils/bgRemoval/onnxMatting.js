@@ -33,6 +33,148 @@ export class ModelIntegrityError extends Error {
   }
 }
 
+export class BackgroundRemovalCancelledError extends Error {
+  constructor(message = "El recorte de fondo fue cancelado.") {
+    super(message);
+    this.name = "AbortError";
+    this.code = "BG_REMOVAL_CANCELLED";
+  }
+}
+
+export function isBackgroundRemovalCancelledError(error) {
+  return Boolean(
+    error
+    && (error.code === "BG_REMOVAL_CANCELLED" || error.name === "AbortError"),
+  );
+}
+
+export function createWorkerInferenceClient({ createWorker }) {
+  let worker = null;
+  let activeJob = null;
+  let nextId = 1;
+
+  const cleanupJob = (job) => {
+    if (!job) return;
+    if (job.signal && job.onAbort) {
+      job.signal.removeEventListener("abort", job.onAbort);
+    }
+    if (activeJob === job) {
+      activeJob = null;
+    }
+  };
+
+  const terminateWorker = () => {
+    const current = worker;
+    worker = null;
+    if (current) {
+      current.onmessage = null;
+      current.onerror = null;
+      current.onmessageerror = null;
+      current.terminate();
+    }
+  };
+
+  const rejectActiveAndTerminate = (error) => {
+    const job = activeJob;
+    cleanupJob(job);
+    terminateWorker();
+    job?.reject(error);
+  };
+
+  const ensureWorker = () => {
+    if (worker) return worker;
+    const instance = createWorker();
+    instance.onmessage = (event) => {
+      const data = event?.data;
+      const job = activeJob;
+      if (!job || !data || data.requestId !== job.id) return;
+
+      if (data.type === "progress") {
+        job.onProgress?.(data.stage);
+        return;
+      }
+
+      if (data.type === "result") {
+        cleanupJob(job);
+        job.resolve(new Uint8ClampedArray(data.alphaBuffer));
+        return;
+      }
+
+      if (data.type === "error") {
+        cleanupJob(job);
+        const err = data.code === "MODEL_INTEGRITY_ERROR"
+          ? new ModelIntegrityError(data.message || "La verificación de integridad SHA-256 del modelo falló.")
+          : new Error(data.message || "Error al procesar el recorte.");
+        job.reject(err);
+      }
+    };
+    instance.onerror = (event) => {
+      const message = event?.message || "El trabajador de recorte falló inesperadamente.";
+      rejectActiveAndTerminate(new Error(message));
+    };
+    instance.onmessageerror = () => {
+      rejectActiveAndTerminate(new Error("No se pudo leer el resultado del trabajador de recorte."));
+    };
+    worker = instance;
+    return instance;
+  };
+
+  return {
+    run({ rgbaBuffer, width, height, signal, onProgress }) {
+      if (signal?.aborted) {
+        return Promise.reject(new BackgroundRemovalCancelledError());
+      }
+
+      if (activeJob) {
+        rejectActiveAndTerminate(new BackgroundRemovalCancelledError());
+      }
+
+      let instance;
+      try {
+        instance = ensureWorker();
+      } catch (error) {
+        return Promise.reject(error);
+      }
+
+      const requestId = nextId;
+      nextId += 1;
+
+      return new Promise((resolve, reject) => {
+        const job = {
+          id: requestId,
+          signal: signal || null,
+          onProgress: onProgress || null,
+          onAbort: null,
+          resolve,
+          reject,
+        };
+
+        if (signal) {
+          job.onAbort = () => {
+            if (activeJob !== job) return;
+            rejectActiveAndTerminate(new BackgroundRemovalCancelledError());
+          };
+          signal.addEventListener("abort", job.onAbort, { once: true });
+        }
+
+        activeJob = job;
+
+        try {
+          instance.postMessage(
+            { type: "infer", requestId, rgbaBuffer, width, height },
+            [rgbaBuffer],
+          );
+        } catch (error) {
+          rejectActiveAndTerminate(error);
+        }
+      });
+    },
+    terminate() {
+      rejectActiveAndTerminate(new BackgroundRemovalCancelledError());
+    },
+  };
+}
+
 export function validateImageBlob(image) {
   if (
     !(image instanceof Blob)
@@ -166,6 +308,7 @@ export async function loadVerifiedModelFromSources({
   writeCache,
   fetchImpl = fetch,
   verifyImpl = verifyBufferSha256,
+  onProgress,
 } = {}) {
   let lastError = null;
   for (const source of sources) {
@@ -174,6 +317,7 @@ export async function loadVerifiedModelFromSources({
       if (cached) return cached;
     }
 
+    onProgress?.("loading-model");
     let response;
     try {
       response = await fetchImpl(source.url, {
@@ -191,6 +335,7 @@ export async function loadVerifiedModelFromSources({
     }
 
     const buffer = await response.arrayBuffer();
+    onProgress?.("verifying-model");
     // Never catch ModelIntegrityError or fall back on SHA-256 failure.
     await verifyImpl(buffer, source.sha256);
 

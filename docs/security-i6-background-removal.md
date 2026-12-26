@@ -103,3 +103,22 @@
 - [ ] Confirm `postinstall` / `prebuild` stages `public/ort/ort-wasm-simd-threaded.{wasm,mjs}` cleanly in Vercel build environment (and check CSP headers if production adds `connect-src` restricting `huggingface.co`).
 - [ ] Merge PR only after checks pass; manually smoke-test portrait/logo background removal on preview/production before promoting.
 - [ ] Preserve active I4 writer/recovery protections and verify zero Supabase/Storage modifications.
+
+## 9. I6-B Final Quality Gate — Dedicated Web Worker & Cancellation
+
+To eliminate the main-thread UI freeze measured in Firefox (`121,669 ms` event-loop stall during single-threaded WASM inference), ONNX inference was moved into a dedicated ES module Web Worker (`src/utils/bgRemoval/bgRemovalWorker.js`) with zero COOP/COEP changes, identical pinned models/SHA-256 verification, CacheStorage reuse, and immediate cancellation via `worker.terminate()`.
+
+### Before vs After Main-Thread Responsiveness (`tests/e2e/bg-removal.spec.js`, 9/9 PASS)
+
+| Browser | Metric | Before (Main Thread) | After (Web Worker) |
+| --- | --- | --- | --- |
+| Firefox | `portrait.png` max event-loop gap | **`121,669 ms`** (`27` ticks) | **`67 ms`** (`2,386` ticks, `-99.94%`) |
+| Firefox | All 4 formats max gap | ~`122,000 ms` | **`60–148 ms`** |
+| Firefox | Cancel latency (`worker.terminate()`) | Not supported | **`1 ms`** (clean recovery: `126,229 ms`) |
+| Chromium | All 4 formats max gap | ~`8,600–10,600 ms` | **`64–105 ms`** (`188–235` ticks) |
+| Chromium | Cancel latency (`worker.terminate()`) | Not supported | **`2 ms`** (clean recovery: `10,374 ms`) |
+| WebKit | All 4 formats max gap | ~`14,100–16,700 ms` | **`64–390 ms`** (`222–260` ticks) |
+| WebKit | Cancel latency (`worker.terminate()`) | Not supported | **`1 ms`** (clean recovery: `16,000 ms`) |
+
+- **UI integration:** `PhotoUploader.jsx` and `SponsorLogoEditor.jsx` display live stage progress (`loading-model`, `verifying-model`, `initializing`, `inferring`, `finalizing`), expose a cancel button backed by `AbortController`, abort on modal close/unmount, guard stale state updates, and suppress error toasts on intentional cancellation.
+- **Additional checks:** `npm run lint` (0 warnings), `test:unit` (449/449), `test:next-api` (49/49), `test:edge` (115/115), `test:contract` (21 + 49 + 6), OCR unit tests (11/11), `npm run build` (0 embedded Zod 3.x / `@imgly` hits), and `tests/photos.browser.spec.js` (2/2).

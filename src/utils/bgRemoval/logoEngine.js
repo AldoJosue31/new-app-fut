@@ -1,16 +1,31 @@
-export const removeLogoBackground = async (imageFile) => {
+import {
+    BackgroundRemovalCancelledError,
+    isBackgroundRemovalCancelledError,
+} from "./onnxMatting.js";
+
+export const removeLogoBackground = async (imageFile, options = {}) => {
+    let originalUrl = null;
+    let aiUrl = null;
     try {
         const { removeImageBackground } = await import("./removeImageBackground.js");
-        // 1. Ejecución de la IA
-        const aiBlob = await removeImageBackground(imageFile);
+        // 1. Ejecución de la IA en Web Worker
+        const aiBlob = await removeImageBackground(imageFile, options);
 
-        const originalUrl = URL.createObjectURL(imageFile);
-        const aiUrl = URL.createObjectURL(aiBlob);
+        if (options?.signal?.aborted) {
+            throw new BackgroundRemovalCancelledError();
+        }
+
+        originalUrl = URL.createObjectURL(imageFile);
+        aiUrl = URL.createObjectURL(aiBlob);
 
         const [originalImg, aiImg] = await Promise.all([
             loadImage(originalUrl),
             loadImage(aiUrl)
         ]);
+
+        if (options?.signal?.aborted) {
+            throw new BackgroundRemovalCancelledError();
+        }
 
         const width = originalImg.width;
         const height = originalImg.height;
@@ -124,6 +139,11 @@ export const removeLogoBackground = async (imageFile) => {
         });
 
     } catch (error) {
+        if (originalUrl) URL.revokeObjectURL(originalUrl);
+        if (aiUrl) URL.revokeObjectURL(aiUrl);
+        if (isBackgroundRemovalCancelledError(error)) {
+            throw error;
+        }
         throw new Error("Error en el motor de logos: " + error.message);
     }
 };
