@@ -1,7 +1,7 @@
 export const removePersonBackground = async (imageFile) => {
     try {
         const { removeImageBackground } = await import("./removeImageBackground.js");
-        // Al NO pasarle configuración, la librería usa su propio CDN oficial automáticamente
+        // Motor ONNX local sin Zod ni envío de imágenes a terceros
         const blob = await removeImageBackground(imageFile);
         
         return {
