@@ -82,3 +82,45 @@ Using I4-A census byte totals (`1 GB` Free storage, `5 GB` uncached egress, `5 G
    - **Before any `players.photo_url` cutover (`linkBatch`) or private write (`PLAYER_PHOTO_MODE=write`)**: C1 and D2 remain valid rollback candidates; any copied private objects can be left inert without touching `players`.
    - **After the first `players.photo_url` cutover to `/api/player-photos/avatar/<uuid>`**: C1 and D2 do **not** have `/api/player-photos/[...path]` and cannot render migrated avatars or originals. A dual-format recovery deployment (serving this handler in `PLAYER_PHOTO_MODE=recovery`) MUST be built and verified **before** running `linkBatch` or enabling `PLAYER_PHOTO_MODE=write`.
    - **No public re-exposure on recovery**: `bind_player_photo()` rejects downgrading migrated players back to legacy public URLs (`private downgrade`), and `recoverPrivate()` restores missing private objects only from a verified private backup checked against manifest SHA-256 hashes — never re-enabling legacy public originals.
+
+## 6. I4-C2B Security Review, Schema Parity & Vercel Runtime Verification
+
+### 6.1 `app_private.can_access_player_photos` (`SECURITY DEFINER`) Review
+
+Audited in `supabase/migrations/20261223090000_private_player_photos.sql`:
+
+- **Function ownership**: Created by the migration owner (`postgres` in Supabase) inside the non-exposed `app_private` schema (`app_private` is outside `pgrst.db_schemas`).
+- **Explicit privileges**: `REVOKE ALL ON FUNCTION app_private.can_access_player_photos(bigint, boolean) FROM public, anon; GRANT EXECUTE ON FUNCTION app_private.can_access_player_photos(bigint, boolean) TO authenticated;`. Wrapped by `public.can_access_player_photos(bigint, boolean)` which is `SECURITY INVOKER` (`REVOKE ALL FROM public, anon; GRANT EXECUTE TO authenticated`).
+- **Search path & qualified references**: Declared `STABLE SECURITY DEFINER SET search_path = ''`; every table and helper call is fully schema-qualified (`auth.uid()`, `public.profiles`, `public.teams`, `public.divisions`, `public.leagues`, `public.league_delegates`).
+- **Caller identity & authorization**: Always reads caller identity from `auth.uid()` (never a user-supplied UUID). Rejects `NULL` `auth.uid()`, missing profiles, or profiles with `active IS DISTINCT FROM true` (`deleted`/`suspended` profiles return `false`). Treats `p_manage IS FALSE` strictly so `NULL` fails closed to manage-only checks (`p_manage = true` requires active league admin/owner/global admin; `p_manage = false` also allows active `league_delegates` bound to `p_team_id` in the same `league_id`).
+- **Direct RPC & oracle analysis**: Direct `anon` calls fail with permission denied (`42501`). Authenticated calls via `public.can_access_player_photos` return `boolean` (`false` for nonexistent teams, cross-team, cross-league, and inactive profiles) without leaking team existence or raising table-level RLS recursion (`42P17`).
+- **Residual note**: `public.can_access_player_photos` is intentionally callable by authenticated clients via PostgREST as a boolean capability check (`false` for unauthorized/nonexistent IDs); it returns no row data and cannot escalate privileges or mutate state (`STABLE`).
+
+### 6.2 Legacy `logos` Cross-League `INSERT` Weakness & Phase 5 Remediation Plan
+
+Confirmed during I4-C2A real Storage integration (CI run `51885778052`):
+
+- **Root cause**: Legacy helper `public.can_manage_logo_path(p_object_name, p_owner_id)` (pre-existing in C1) evaluates `p_owner_id = v_uid::text` before enforcing league/team path ownership. On `storage.objects` `INSERT`, Supabase Storage assigns `NEW.owner_id = auth.uid()::text`, allowing an authenticated user from League B to `INSERT` a new object under `logos/players/<leagueA>/...` (cross-tenant `UPDATE`/`DELETE` against another owner's object remains blocked because `owner_id` differs).
+- **Why not changed in the additive I4-B SQL migration**: The additive migration must preserve 100% compatibility with active C1 clients writing legacy `logos/players/*` paths until the private writer is deployed and cutover completes.
+- **Phase 5 Remediation Plan (post-cutover / public-copy retirement)**:
+  1. Remove the `p_owner_id = v_uid::text` short-circuit from `logos` `INSERT` policies so all `logos` writes require explicit league/team membership matching the object path prefix (`leagues/<leagueId>/...`, `teams/<teamId>/...`, etc.).
+  2. Add an explicit restrictive policy blocking all `anon`/`authenticated` `INSERT`/`UPDATE`/`DELETE` on `logos/players/%` once `PLAYER_PHOTO_MODE=write` is active and C1 clients are retired.
+  3. Retire legacy public copies under `logos/players/*` via Storage API only after manifest verification and dual-format recovery validation.
+
+### 6.3 Ephemeral Bootstrap Schema vs. Repository Production Migrations
+
+`tests/integration/ephemeral-base-schema.sql` reproduces the tables, RLS policies, and helper functions required for player-photo and legacy `logos` integration tests on disposable Supabase CLI runners, with the following documented differences from the full repository production migration chain (`45` historical migrations):
+
+- **Omitted unrelated tables/schemas**: `account_security_notifications`, `delegate_account_audit_logs`, `shared_role_scan_drafts`, `league_sponsors`, `league_sponsor_export_settings`, `result_approval` schema, and historical delegate workflow RPCs (`apply_delegate_change`, `review_delegate_change_request`, `prepare_delegate_storage`).
+- **Consolidated baseline grants**: Uses the post-`20260731233143` hardened grants (`anon` revoked from private tables, `authenticated` scoped by RLS) and synthetic minimal definitions for `profiles`, `leagues`, `divisions`, `teams`, `players`, `tournaments`, `league_delegates`, `delegate_change_requests`, `match_events`, and `logos` Storage policies.
+- **Implication for I4-C3**: Before production rollout, the full ordered production migration history (or a schema-only snapshot from production without data/PII) must be replay-tested against `20261223090000_private_player_photos.sql` so no pre-existing trigger, grant, or view dependency conflicts occur.
+
+### 6.4 Isolated Vercel Runtime Verification (I4-C2B)
+
+Validated on real Vercel Hobby infrastructure (`iad1`, Fluid Compute) via a temporary isolated project (`bracket-unity-i4c2b-probe`, subsequently deleted) running SHA-256-verified verbatim copies of `playerPhotos.js`, `photoBytes.js`, `publicPhotoBundle.js`, and `next.config.mjs` (`images: { unoptimized: true }`) with synthetic dependency-injected fixtures (zero production secrets or Supabase endpoints):
+
+- **Deployment Protection**: Unauthenticated requests returned `302` to `vercel.com/sso-api` without reaching the handler.
+- **Origin / CSRF (`VERCEL=1` + `PLAYER_PHOTO_ALLOWED_ORIGINS`)**: Spoofed `Origin` + `X-Forwarded-Host` and `Sec-Fetch-Site: cross-site` returned `403`; canonical same-origin `DELETE /publication/<id>` returned `204`.
+- **5,023,188-byte streaming & integrity**: `GET /original/<id>` streamed exact `5,023,188` bytes with matching SHA-256 (`337c75828bdb7da70a0416c3b6a6b6181cb113c314a3e5e3344284a1716c5970`), `Cache-Control: private, no-store, max-age=0`, `x-vercel-cache: MISS`, `15.9 ms` handler duration, `102.3 MB` RSS, zero runtime errors.
+- **Dual 413 upload boundary**: `4,202,898 B` (`> 4 MiB`, `< 4.5 MB`) returned `413` from `playerPhotos.js` with `private, no-store` headers; `4,700,403 B` (`> 4.5 MB`) returned `413` from Vercel's edge before user code ran.
+- **Image optimizer & revocation**: `/_next/image` returned `404`; post-revocation `GET /published/<id>` immediately returned `404`.

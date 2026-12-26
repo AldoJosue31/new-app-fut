@@ -2,12 +2,13 @@ import { test, expect } from "@playwright/test";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import sharp from "sharp";
 
 const id = "01234567-0000-4000-8000-000000000000";
 const managerUser = "00000000-0000-4000-8000-000000000001";
 const otherTeamUser = "00000000-0000-4000-8000-000000000099";
-let server, approved, downloads, rateLimitBlocked;
+let server, approved, downloads, originalDownloads, avatarDownloads, rateLimitBlocked;
 
 function parseAuthToken(header) {
   const match = /^Bearer\s+(.+)$/i.exec(header || "");
@@ -21,7 +22,11 @@ function makeSessionCookieValue(token) {
     token_type: "bearer",
     expires_in: 3600,
     expires_at: Math.floor(Date.now() / 1000) + 3600,
-    user: { id: token === "mgr-token" ? managerUser : otherTeamUser },
+    user: {
+      id: token === "mgr-token" ? managerUser : otherTeamUser,
+      email: token === "mgr-token" ? "mgr@synthetic.invalid" : "other@synthetic.invalid",
+      role: "authenticated",
+    },
   })).toString("base64url");
 }
 
@@ -37,6 +42,7 @@ test.beforeAll(async () => {
     const bodyText = Buffer.concat(chunks).toString("utf8");
     const token = parseAuthToken(req.headers.authorization);
     const rows = {
+      profiles:{id:token === "mgr-token" ? managerUser : otherTeamUser,role:"manager",active:true,full_name:"Manager Sintetico"},
       player_photo_assets:{id,team_id:17,league_id:1,player_id:42,state:"bound",crop_sha:hash,
         original_sha:origHash,original_mime:"image/png",
         approved_by:approved ? "fixture" : null,published_for:approved ? 3 : null},
@@ -46,7 +52,11 @@ test.beforeAll(async () => {
     if (req.method==="GET" && path==="/auth/v1/user") {
       if (token === "mgr-token" || token === "other-token") {
         res.writeHead(200,{"Content-Type":"application/json"});
-        res.end(JSON.stringify({ id: token === "mgr-token" ? managerUser : otherTeamUser, role: "authenticated" }));
+        res.end(JSON.stringify({
+          id: token === "mgr-token" ? managerUser : otherTeamUser,
+          email: token === "mgr-token" ? "mgr@synthetic.invalid" : "other@synthetic.invalid",
+          role: "authenticated",
+        }));
       } else {
         res.writeHead(401,{"Content-Type":"application/json"});
         res.end(JSON.stringify({ message: "unauthorized" }));
@@ -83,14 +93,17 @@ test.beforeAll(async () => {
       }));
     } else if (req.method==="GET" && path.startsWith("/rest/v1/")) {
       const row=rows[path.split("/").at(-1)];
+      const single = String(req.headers.accept || "").includes("application/vnd.pgrst.object+json");
       res.writeHead(200,{"Content-Type":"application/json"});
-      res.end(JSON.stringify(row ? [row] : []));
+      res.end(JSON.stringify(single ? (row || null) : (row ? [row] : [])));
     } else if (req.method==="GET" && path==="/storage/v1/object/player-photos/derivatives/"+id) {
       downloads++;
+      avatarDownloads++;
       res.writeHead(200,{"Content-Type":"image/webp"});
       res.end(bytes);
     } else if (req.method==="GET" && path==="/storage/v1/object/player-photos/originals/"+id) {
       downloads++;
+      originalDownloads++;
       res.writeHead(200,{"Content-Type":"image/png"});
       res.end(origBytes);
     } else {res.writeHead(403);res.end();}
@@ -104,6 +117,8 @@ test("built route denies original and uploads, enforces rate limits/CSRF, serves
   await page.route("**/*",r=>new URL(r.request().url()).origin==="http://127.0.0.1:4197" ? r.continue() : r.abort());
   approved=false;
   downloads=0;
+  originalDownloads=0;
+  avatarDownloads=0;
   rateLimitBlocked=false;
   await page.goto("/login");
   const read=async (action,method="GET")=>page.evaluate(async ({action,method})=>{
@@ -187,4 +202,172 @@ test("built route denies original and uploads, enforces rate limits/CSRF, serves
   expect(html).not.toContain("legacy-bucket.invalid");
   expect(html).not.toContain("/api/player-photos/avatar/");
   expect(html).toContain("/api/player-photos/published/"+id);
+});
+
+test("real Goleadores PNG and Tournament Summary PDF exports render mediated avatar, block original URLs, and produce valid downloads", async ({ page, context }) => {
+  approved = false;
+  downloads = 0;
+  originalDownloads = 0;
+  avatarDownloads = 0;
+  rateLimitBlocked = false;
+
+  const division = { id: 94, name: "Primera Sintetica", league_id: 1 };
+  const league = { id: 1, name: "Liga Sintetica", owner_id: managerUser, logo_url: null, original_logo_url: null };
+  const teams = [
+    { id: 17, name: "Halcones", color: "#10b981", logo_url: null, status: "Activo", division_id: 94 },
+    { id: 18, name: "Leones", color: "#3b82f6", logo_url: null, status: "Activo", division_id: 94 },
+  ];
+  const jornadas = [
+    { id: 456, tournament_id: 123, name: "Jornada 1", status: "Confirmada", start_date: "2026-10-26", end_date: "2026-11-01" },
+    { id: 457, tournament_id: 123, name: "Final", status: "Confirmada", start_date: "2026-11-02", end_date: "2026-11-08" },
+  ];
+  const matches = [
+    { id: 91, jornada_id: 456, team1_id: 17, team2_id: 18, goals1: 3, goals2: 1, date: "2026-10-26T10:00:00", status: "Finalizado", jornadas: jornadas[0] },
+    { id: 92, jornada_id: 457, team1_id: 17, team2_id: 18, goals1: 2, goals2: 1, date: "2026-11-02T10:00:00", status: "Finalizado", jornadas: jornadas[1] },
+  ];
+  const players = [
+    { id: 42, first_name: "Ana", last_name: "Mediada", dorsal: 9, team_id: 17, photo_url: "/api/player-photos/avatar/" + id, is_active: true },
+    { id: 43, first_name: "Luis", last_name: "Bloqueado", dorsal: 10, team_id: 18, photo_url: "/api/player-photos/original/" + id, is_active: true },
+  ];
+  const matchEvents = [
+    { id: 501, match_id: 91, player_id: 42, event_type: "Gol" },
+    { id: 502, match_id: 91, player_id: 42, event_type: "Gol" },
+    { id: 503, match_id: 91, player_id: 43, event_type: "Gol" },
+  ];
+  const tournament = {
+    id: 123,
+    division_id: 94,
+    division: { ...division, league },
+    season: "Apertura Sintetica",
+    status: "Activo",
+    start_date: "2026-10-26",
+    config: {
+      participatingIds: [17, 18],
+      jornadaDurationDays: 7,
+      vueltas: "1",
+      zonaLiguilla: true,
+      clasificados: 2,
+      playoffState: {
+        currentPhaseKey: "final",
+        stages: [{
+          phaseKey: "final",
+          pairs: [{
+            home: { teamId: 17, id: 17, name: "Halcones", seed: 1 },
+            away: { teamId: 18, id: 18, name: "Leones", seed: 2 },
+          }],
+        }],
+      },
+    },
+    jornadas,
+  };
+  const standings = [
+    { id: 17, team_id: 17, name: "Halcones", team_name: "Halcones", pj: 1, pg: 1, pe: 0, pp: 0, gf: 3, gc: 1, dg: 2, pts: 3, tournament_id: 123 },
+    { id: 18, team_id: 18, name: "Leones", team_name: "Leones", pj: 1, pg: 0, pe: 0, pp: 1, gf: 1, gc: 3, dg: -2, pts: 0, tournament_id: 123 },
+  ];
+
+  await context.addCookies([{
+    name: "sb-127-auth-token",
+    value: makeSessionCookieValue("mgr-token"),
+    url: "http://127.0.0.1:4197",
+  }]);
+  await page.addInitScript((selectedDivision) => {
+    window.localStorage.setItem("division-storage", JSON.stringify({ state: { selectedDivision }, version: 0 }));
+  }, division);
+
+  const originalRequests = [];
+  page.on("request", (req) => {
+    if (req.url().includes("/api/player-photos/original/")) originalRequests.push(req.url());
+  });
+
+  await page.routeWebSocket("**/realtime/v1/**", (socket) => socket.close());
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin === "http://127.0.0.1:4197" || url.origin === "http://127.0.0.1:54379") {
+      return route.continue();
+    }
+    return route.abort();
+  });
+  await page.route("**/auth/v1/**", (route) => route.fulfill({
+    status: new URL(route.request().url()).pathname === "/auth/v1/user" ? 200 : 400,
+    json: { id: managerUser, email: "mgr@synthetic.invalid", role: "authenticated" },
+  }));
+  await page.route("**/rest/v1/**", (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const table = url.pathname.split("/").at(-1);
+    const object = req.headers().accept?.includes("application/vnd.pgrst.object+json");
+    const data = {
+      profiles: { id: managerUser, role: "manager", active: true, full_name: "Manager Sintetico" },
+      leagues: object ? league : [league],
+      divisions: [division],
+      teams,
+      jornadas,
+      matches,
+      match_events: matchEvents,
+      players,
+      league_sponsors: [],
+      league_sponsor_export_settings: [],
+      tournaments: url.searchParams.has("id") && url.searchParams.get("id").startsWith("neq.")
+        ? []
+        : (object ? tournament : [tournament]),
+    };
+    return route.fulfill({ json: data[table] ?? [] });
+  });
+  await page.route("**/api/divisions/94/workspace", (route) => route.fulfill({
+    json: { division, league, activeTournament: tournament, teams, matches, standings },
+  }));
+
+  // 1. Real GoleadoresTab + GoleadoresExportModal PNG export
+  await page.goto("/division/94/torneos/123/goleadores");
+  await expect(page.getByText("Ana Mediada")).toBeVisible();
+  await expect(page.getByText("Luis Bloqueado")).toBeVisible();
+  const tabAvatar = page.locator(`img[src="/api/player-photos/avatar/${id}"]`).first();
+  await expect(tabAvatar).toBeVisible();
+  await expect(tabAvatar).toHaveJSProperty("complete", true);
+  expect(await tabAvatar.evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
+  expect(await tabAvatar.getAttribute("crossorigin")).toBeNull();
+  await expect(page.locator('img[src*="/api/player-photos/original/"]')).toHaveCount(0);
+
+  await page.getByTitle("Exportar tabla de goleo", { exact: true }).click();
+  const currentSlide = page.locator('[data-standings-slide][data-current="true"]');
+  const exportAvatar = currentSlide.locator(`img[src="/api/player-photos/avatar/${id}"]`).first();
+  await expect(exportAvatar).toBeVisible();
+  await expect(exportAvatar).toHaveJSProperty("complete", true);
+  expect(await exportAvatar.getAttribute("crossorigin")).toBeNull();
+  await expect(currentSlide.locator('img[src*="/api/player-photos/original/"]')).toHaveCount(0);
+
+  const [pngDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Descargar", exact: true }).click(),
+  ]);
+  const pngPath = await pngDownload.path();
+  const pngBytes = await readFile(pngPath);
+  expect(pngBytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe(true);
+  const pngMeta = await sharp(pngBytes).metadata();
+  expect(pngMeta.format).toBe("png");
+  expect(pngMeta.width).toBeGreaterThanOrEqual(1080);
+  expect(pngMeta.height).toBeGreaterThanOrEqual(1350);
+  expect(avatarDownloads).toBeGreaterThanOrEqual(1);
+  expect(originalDownloads).toBe(0);
+  expect(originalRequests).toHaveLength(0);
+
+  // 2. Real TorneoDefinicionTab + TournamentSummaryModal PDF export
+  await page.goto("/division/94/torneos/123/definir");
+  await expect(page.getByRole("button", { name: "Exportar resumen" })).toBeVisible();
+  await page.getByRole("button", { name: "Exportar resumen" }).click();
+  await expect(page.locator("#print-portal-root .print-page").first()).toBeAttached();
+  const pdfButton = page.getByRole("button", { name: "Descargar PDF" });
+  await expect(pdfButton).toBeEnabled();
+
+  const [pdfDownload] = await Promise.all([
+    page.waitForEvent("download", { timeout: 30000 }),
+    pdfButton.click(),
+  ]);
+  const pdfPath = await pdfDownload.path();
+  const pdfBytes = await readFile(pdfPath);
+  expect(pdfBytes.subarray(0, 7).toString("ascii")).toBe("%PDF-1.");
+  expect(pdfBytes.length).toBeGreaterThan(5000);
+  expect(pdfBytes.includes(Buffer.from("/Type /Page"))).toBe(true);
+  expect(originalDownloads).toBe(0);
+  expect(originalRequests).toHaveLength(0);
 });
