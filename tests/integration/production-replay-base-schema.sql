@@ -272,6 +272,21 @@ end $$;
 
 create policy "Users view own profile" on public.profiles
   for select to authenticated using (id = auth.uid());
+create policy "Admins ven su membresia" on public.league_admins
+  for select to public using (user_id = auth.uid());
+create policy "Usuarios ven sus propias ligas" on public.leagues
+  for all to public using (auth.uid() = owner_id);
+create policy "Admins gestionan divisiones" on public.divisions
+  for all to public using (exists (
+    select 1 from public.league_admins
+    where league_admins.league_id = divisions.league_id and league_admins.user_id = auth.uid()
+  ));
+create policy "Admins gestionan equipos" on public.teams
+  for all to public using (exists (
+    select 1 from public.divisions
+    join public.league_admins on divisions.league_id = league_admins.league_id
+    where divisions.id = teams.division_id and league_admins.user_id = auth.uid()
+  ));
 create policy "Admins gestionan jugadores" on public.players
   for all to public
   using (exists (

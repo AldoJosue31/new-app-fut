@@ -295,9 +295,10 @@ test("I4-C2A real Supabase stack: setup, RLS, Storage, GoTrue, Next.js API, rate
     boundAssetId = upBody.url.split("/").at(-1);
 
     // Bind via real PostgREST players UPDATE as authenticated managerA -> triggers bind_player_photo().
-    const { error: bindErr } = await actors.managerA.client.from("players")
-      .update({ photo_url: upBody.url, original_photo_url: null }).eq("id", 9001);
+    const { data: boundRows, error: bindErr } = await actors.managerA.client.from("players")
+      .update({ photo_url: upBody.url, original_photo_url: null }).eq("id", 9001).select("id");
     assert.ifError(bindErr);
+    assert.equal(boundRows?.length, 1, "players UPDATE must actually bind 1 row");
 
     // Verify private downgrade back to legacy URL is blocked by trigger in real PostgreSQL.
     const { error: downErr } = await actors.managerA.client.from("players")
