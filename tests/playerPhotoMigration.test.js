@@ -1,8 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import sharp from "sharp";
 import { digest, inspectImage } from "../src/server/api/photoBytes.js";
-import { inventory, copyBatch, linkBatch, recoverPrivate } from "../scripts/migrate-player-photos.mjs";
+import { inventory, copyBatch, linkBatch, recoverPrivate, saveManifest, loadManifest } from "../scripts/migrate-player-photos.mjs";
 
 const origin = "https://local.invalid";
 const url = key => origin + "/storage/v1/object/public/logos/" + key + "?v=1";
@@ -194,4 +198,34 @@ test("configurable archive limits, spoofed mime, broken input, dimension bomb an
   const m=inventory({rows,objects,origin});
   assert.equal(m.records.length,2);
   assert.notEqual(m.records[0].destination,m.records[1].destination);
+});
+
+test("manifest persists atomically across a fresh Node process restart", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "i4c1-manifest-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const manifestPath = path.join(dir, "private-manifest.json");
+  const { plan, store } = await fixture(4);
+  const m = plan();
+  // Copy only the first 2 of 8 records in Process 1, then persist atomically to disk.
+  assert.equal((await copyBatch(m, store, { apply: true, batch: 2 })).copied, 2);
+  await saveManifest(manifestPath, m);
+  // Spawn an independent child Node process to load and validate the persisted manifest.
+  const out = execFileSync(process.execPath, [
+    "--input-type=module",
+    "-e",
+    `import { loadManifest } from "./scripts/migrate-player-photos.mjs";
+     const m = await loadManifest(process.argv[1]);
+     console.log(JSON.stringify({
+       version: m.version,
+       verified: m.records.filter(r => r.state === "verified").length,
+       planned: m.records.filter(r => r.state === "planned").length,
+       groups: m.groups.length,
+     }));`,
+    manifestPath,
+  ], { encoding: "utf8" }).trim();
+  assert.deepEqual(JSON.parse(out), { version: 1, verified: 2, planned: 6, groups: 4 });
+  // Resume from reloaded manifest in parent and complete remaining records cleanly.
+  const reloaded = await loadManifest(manifestPath);
+  assert.equal((await copyBatch(reloaded, store, { apply: true, batch: 10 })).copied, 6);
+  assert.equal(reloaded.records.every(r => r.state === "verified"), true);
 });

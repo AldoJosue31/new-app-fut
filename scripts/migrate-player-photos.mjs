@@ -1,6 +1,8 @@
 // Offline engine. No network client, credentials, public deletion or automatic cutover.
 // The manifest is private. Only summary counts may be logged.
 import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { digest, inspectImage, limit } from "../src/server/api/photoBytes.js";
 
 const base = "/storage/v1/object/public/logos/";
@@ -151,4 +153,23 @@ export async function recoverPrivate(manifest, store, backup) {
     }
   }
   return restored;
+}
+
+// Atomic manifest persistence for crash/restart recovery outside the source tree.
+export async function saveManifest(filePath, manifest) {
+  if (!filePath || typeof filePath !== "string") throw Error("invalid manifest path");
+  const resolved = path.resolve(filePath);
+  await mkdir(path.dirname(resolved), { recursive: true, mode: 0o700 });
+  const tempPath = `${resolved}.${process.pid}.${randomUUID()}.tmp`;
+  await writeFile(tempPath, JSON.stringify(manifest, null, 2), { encoding: "utf8", mode: 0o600 });
+  await rename(tempPath, resolved);
+  return resolved;
+}
+
+export async function loadManifest(filePath) {
+  const parsed = JSON.parse(await readFile(path.resolve(filePath), "utf8"));
+  if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.records) ||
+      !Array.isArray(parsed.groups) || !Array.isArray(parsed.external) ||
+      !Array.isArray(parsed.review)) throw Error("invalid manifest");
+  return parsed;
 }

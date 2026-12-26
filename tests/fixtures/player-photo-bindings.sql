@@ -54,8 +54,36 @@ begin
   assert (select count(*) from player_photo_assets where state='retired')=2;
   assert not has_table_privilege('authenticated','public.player_photo_assets','select');
   assert not has_table_privilege('anon','public.player_photo_assets','insert');
+  assert not has_function_privilege('authenticated','public.consume_photo_rate_limit(text,text)','EXECUTE');
+  assert not has_function_privilege('anon','public.consume_photo_rate_limit(text,text)','EXECUTE');
+  assert not has_table_privilege('authenticated','app_private.photo_rate_limit_windows','select');
+  assert not has_table_privilege('anon','app_private.photo_rate_limit_windows','select');
 end;
 $$;
+-- Verify distributed PostgreSQL rate limiter as service_role.
+set role service_role;
+do $$
+declare
+  r record;
+  i integer;
+begin
+  for i in 1..20 loop
+    select * into r from public.consume_photo_rate_limit('user:00000000-0000-4000-8000-000000000001','photo-upload');
+    assert r.allowed is true;
+    assert r.remaining = 20 - i;
+  end loop;
+  select * into r from public.consume_photo_rate_limit('user:00000000-0000-4000-8000-000000000001','photo-upload');
+  assert r.allowed is false and r.remaining = 0 and r.retry_after_seconds >= 1;
+  -- Separate revoke scope remains allowed even after upload quota is exhausted.
+  select * into r from public.consume_photo_rate_limit('user:00000000-0000-4000-8000-000000000001','photo-revoke');
+  assert r.allowed is true and r.remaining = 59;
+  begin
+    perform * from public.consume_photo_rate_limit('user:00000000-0000-4000-8000-000000000001','invalid-scope');
+    raise exception 'invalid scope accepted' using errcode='23514';
+  exception when invalid_parameter_value then null; end;
+end;
+$$;
+reset role;
 -- Service-role offline migration binding (created_by is null, auth.uid() is null).
 insert into players(id,team_id,first_name,last_name,dorsal,photo_url,original_photo_url)
 values(44,17,'Ana','Lopez',9,'https://local.invalid/storage/v1/object/public/logos/players/1/17/44/crop.webp','https://local.invalid/storage/v1/object/public/logos/players/1/17/44/original.webp');

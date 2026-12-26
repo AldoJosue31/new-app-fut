@@ -272,4 +272,121 @@ end;
 $$;
 revoke all on function app_private.get_public_tournament_bundle(bigint) from public;
 grant execute on function app_private.get_public_tournament_bundle(bigint) to anon, authenticated;
+
+-- Distributed serverless-safe fixed-window rate limiting for /api/player-photos/*.
+create table if not exists app_private.photo_rate_limit_windows (
+  subject_key text not null check (length(subject_key) between 4 and 128),
+  scope text not null check (scope in (
+    'photo-upload', 'photo-publication', 'photo-revoke',
+    'photo-original', 'photo-avatar', 'photo-published'
+  )),
+  window_started_at timestamptz not null,
+  request_count integer not null check (request_count > 0),
+  primary key (subject_key, scope)
+);
+
+create index if not exists photo_rate_limit_windows_started_at_idx
+  on app_private.photo_rate_limit_windows (window_started_at);
+
+revoke all privileges on table app_private.photo_rate_limit_windows
+  from public, anon, authenticated;
+
+create or replace function app_private.consume_photo_rate_limit(
+  p_subject_key text,
+  p_scope text
+)
+returns table (
+  allowed boolean,
+  remaining integer,
+  retry_after_seconds integer
+)
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_now timestamptz := clock_timestamp();
+  v_limit integer;
+  v_window_seconds integer := 600;
+  v_window_started_at timestamptz;
+  v_request_count integer;
+begin
+  if p_subject_key is null or length(p_subject_key) < 4 or length(p_subject_key) > 128 then
+    raise exception 'Invalid photo rate-limit subject.' using errcode = '22023';
+  end if;
+
+  v_limit := case p_scope
+    when 'photo-upload' then 20
+    when 'photo-publication' then 30
+    when 'photo-revoke' then 60
+    when 'photo-original' then 30
+    when 'photo-avatar' then 300
+    when 'photo-published' then 120
+    else null
+  end;
+
+  if v_limit is null then
+    raise exception 'Unknown photo rate-limit scope.' using errcode = '22023';
+  end if;
+
+  insert into app_private.photo_rate_limit_windows as rw (
+    subject_key, scope, window_started_at, request_count
+  )
+  values (p_subject_key, p_scope, v_now, 1)
+  on conflict (subject_key, scope) do update
+  set
+    window_started_at = case
+      when rw.window_started_at <= v_now - make_interval(secs => v_window_seconds)
+        then v_now
+      else rw.window_started_at
+    end,
+    request_count = case
+      when rw.window_started_at <= v_now - make_interval(secs => v_window_seconds)
+        then 1
+      else least(rw.request_count + 1, v_limit + 1)
+    end
+  returning rw.window_started_at, rw.request_count
+    into v_window_started_at, v_request_count;
+
+  allowed := v_request_count <= v_limit;
+  remaining := greatest(v_limit - v_request_count, 0);
+  retry_after_seconds := case
+    when allowed then 0
+    else greatest(1, ceil(extract(epoch from (
+      v_window_started_at + make_interval(secs => v_window_seconds) - v_now
+    )))::integer)
+  end;
+
+  return next;
+end;
+$$;
+
+revoke all on function app_private.consume_photo_rate_limit(text, text)
+  from public, anon, authenticated;
+grant usage on schema app_private to service_role;
+grant execute on function app_private.consume_photo_rate_limit(text, text)
+  to service_role;
+
+create or replace function public.consume_photo_rate_limit(
+  p_subject_key text,
+  p_scope text
+)
+returns table (
+  allowed boolean,
+  remaining integer,
+  retry_after_seconds integer
+)
+language sql
+volatile
+security invoker
+set search_path = ''
+as $$
+  select * from app_private.consume_photo_rate_limit(p_subject_key, p_scope);
+$$;
+
+revoke all on function public.consume_photo_rate_limit(text, text)
+  from public, anon, authenticated;
+grant execute on function public.consume_photo_rate_limit(text, text)
+  to service_role;
 commit;

@@ -1,15 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
-import { createPhotoHandler } from "../../src/server/api/playerPhotos.js";
+import { createPhotoHandler, PHOTO_RATE_LIMITS, sameOrigin } from "../../src/server/api/playerPhotos.js";
 import { publicPhotoBundle } from "../../src/utils/publicPhotoBundle.js";
 
 const origin = "http://127.0.0.1";
 const original = await sharp({ create: { width:640,height:100,channels:3,background:"red" } })
   .withMetadata().png().toBuffer();
 
-function setup() {
-  const files=new Map(), assets=new Map();
+function setup(env = {}) {
+  const files=new Map(), assets=new Map(), quota=new Map();
   const state={ role:"manager", user:"one", mode:"write", pending:false, visible:false,
     player:{ photo_url:"legacy",is_active:true }, league_id:3 };
   const store={
@@ -22,8 +22,15 @@ function setup() {
     approve:(id,values)=>Object.assign(assets.get(id),values),
     read:key=>files.get(key),
     write(key,bytes){assert.ok(!files.has(key));files.set(key,bytes);},
+    rateLimit(subjectKey, scope) {
+      const limit = PHOTO_RATE_LIMITS[scope];
+      const key = `${subjectKey}|${scope}`;
+      const count = (quota.get(key) || 0) + 1;
+      quota.set(key, count);
+      return { allowed: count <= limit, remaining: Math.max(limit - count, 0), retry_after_seconds: count <= limit ? 0 : 120 };
+    },
   };
-  const handler=createPhotoHandler({store,mode:()=>state.mode,createClient:async()=>({
+  const handler=createPhotoHandler({store,mode:()=>state.mode,env:()=>env,createClient:async()=>({
     auth:{getUser:async()=>({data:{user:state.user && {id:state.user}}})},
     rpc:async(_,args)=>({data:args.p_team_id===17 && (["manager","admin"].includes(state.role) ||
       (state.role==="delegate" && !args.p_manage))}),
@@ -48,7 +55,7 @@ function setup() {
     assets.get(id).state="bound";
     return id;
   };
-  return {files,assets,state,store,run,send,bind};
+  return {files,assets,quota,state,store,run,send,bind};
 }
 const consent={"x-photo-consent":"confirmed"};
 
@@ -170,27 +177,99 @@ test("public hydration strips originals, legacy URLs and private routes recursiv
   assert.deepEqual(result.goal_events[0].players,{photo_url:"/api/player-photos/published/"+id});
 });
 
-test("origin validation supports loopback/proxy Host headers and rejects CSRF variants",async()=>{
-  const {state,run,bind}=setup();
+test("origin validation prefers canonical config, rejects spoofed forwarded headers, supports loopback/Vercel",async()=>{
+  // 1. Direct Node runtime (no VERCEL / TRUST_PROXY_HEADERS): loopback Host works, spoofed x-forwarded-* is ignored.
+  const loopbackReq = new Request("http://localhost:4197/api/player-photos/upload/17",{
+    method:"POST",headers:{host:"127.0.0.1:4197",origin:"http://127.0.0.1:4197","sec-fetch-site":"same-origin"},
+  });
+  assert.equal(sameOrigin(loopbackReq, {}), true);
+  const spoofedFwd = new Request("http://127.0.0.1:4197/api/player-photos/upload/17",{
+    method:"POST",headers:{host:"127.0.0.1:4197",origin:"https://evil.invalid","x-forwarded-host":"evil.invalid","x-forwarded-proto":"https"},
+  });
+  assert.equal(sameOrigin(spoofedFwd, {}), false);
+
+  // 2. Explicit canonical server allowlist overrides Host, request.url, and forwarded headers completely.
+  const canonicalEnv = { PLAYER_PHOTO_ALLOWED_ORIGINS: "https://futbolapp.vercel.app" };
+  assert.equal(sameOrigin(new Request("http://localhost:3000/api/player-photos/upload/17",{
+    method:"POST",headers:{host:"internal.local",origin:"https://futbolapp.vercel.app"},
+  }), canonicalEnv), true);
+  assert.equal(sameOrigin(new Request("https://evil.invalid/api/player-photos/upload/17",{
+    method:"POST",headers:{host:"evil.invalid",origin:"https://evil.invalid","x-forwarded-host":"evil.invalid","x-forwarded-proto":"https"},
+  }), canonicalEnv), false);
+
+  // 3. Vercel runtime trusts platform-injected HTTPS hostnames and matching https host; rejects mismatch or http.
+  const vercelEnv = { VERCEL: "1", VERCEL_PROJECT_PRODUCTION_URL: "futbolapp.vercel.app" };
+  assert.equal(sameOrigin(new Request("https://futbolapp.vercel.app/api/player-photos/upload/17",{
+    method:"POST",headers:{host:"futbolapp.vercel.app",origin:"https://futbolapp.vercel.app","x-forwarded-proto":"https","x-forwarded-host":"futbolapp.vercel.app"},
+  }), vercelEnv), true);
+  assert.equal(sameOrigin(new Request("https://futbolapp.vercel.app/api/player-photos/upload/17",{
+    method:"POST",headers:{host:"futbolapp.vercel.app",origin:"https://evil.invalid","x-forwarded-proto":"https","x-forwarded-host":"evil.invalid"},
+  }), vercelEnv), false);
+
+  // 4. Explicit TRUST_PROXY_HEADERS=1 reverse proxy works, while CSRF headers still fail closed.
+  const {state,run,bind}=setup({ TRUST_PROXY_HEADERS: "1" });
   const id=await bind();
   state.visible=true;
   const grant="publication/"+id+"/12";
-  // Next.js loopback mismatch: request.url is localhost while Host and Origin are 127.0.0.1
-  const loopback=await createPhotoHandler({store:setup().store,mode:()=>"recovery",createClient:async()=>({
-    auth:{getUser:async()=>({data:{user:null}})},
-  })})(new Request("http://localhost:4197/api/player-photos/upload/17",{
-    method:"POST",headers:{host:"127.0.0.1:4197",origin:"http://127.0.0.1:4197","sec-fetch-site":"same-origin"},
-  }),{params:Promise.resolve({path:["upload","17"]})});
-  assert.equal(loopback.status,503);
-  // Reverse-proxy HTTPS origin matches x-forwarded-proto + x-forwarded-host
   const proxied=await run(grant,"POST",null,{
     ...consent,origin:"https://futbolapp.example","x-forwarded-proto":"https","x-forwarded-host":"futbolapp.example",
   });
   assert.equal(proxied.status,204);
-  // Cross-site sec-fetch-site, null origin, and missing origin all fail closed with 403
   assert.equal((await run(grant,"POST",null,{...consent,"sec-fetch-site":"cross-site"})).status,403);
   assert.equal((await run(grant,"POST",null,{...consent,origin:"null"})).status,403);
   assert.equal((await run(grant,"POST",null,{...consent,origin:""})).status,403);
+});
+
+test("distributed rate limits enforce 429 + Retry-After, isolate revoke quota, and fail closed on backend error",async()=>{
+  const {state,store,quota,files,run,send,bind}=setup();
+  const id=await bind();
+  state.visible=true;
+
+  // Exhaust upload quota (20) -> 21st returns 429 without touching storage.
+  quota.set("user:one|photo-upload", PHOTO_RATE_LIMITS["photo-upload"]);
+  const beforeFiles = files.size;
+  const upLimited = await send();
+  assert.equal(upLimited.status, 429);
+  assert.equal(upLimited.headers.get("retry-after"), "120");
+  assert.equal(upLimited.headers.get("x-ratelimit-remaining"), "0");
+  assert.equal(files.size, beforeFiles);
+
+  // Exhaust publication grant quota (30) -> grant gets 429, but DELETE revoke remains allowed (isolated quota).
+  assert.equal((await run("publication/"+id+"/12","POST",null,consent)).status, 204);
+  quota.set("user:one|photo-publication", PHOTO_RATE_LIMITS["photo-publication"]);
+  assert.equal((await run("publication/"+id+"/12","POST",null,consent)).status, 429);
+  assert.equal((await run("publication/"+id,"DELETE")).status, 204);
+
+  // Exhaust expensive original read quota (30) -> 429 without reading storage.
+  let readCalls = 0;
+  const origRead = store.read;
+  store.read = (k) => { readCalls++; return origRead(k); };
+  quota.set("user:one|photo-original", PHOTO_RATE_LIMITS["photo-original"]);
+  assert.equal((await run("original/"+id)).status, 429);
+  assert.equal(readCalls, 0);
+
+  // Anonymous published read quota uses hashed subject (never raw IP) and returns 429 when exhausted.
+  quota.set("user:one|photo-publication", 0);
+  assert.equal((await run("publication/"+id+"/12","POST",null,consent)).status, 204);
+  state.user = null;
+  let seenSubject = null;
+  const origRL = store.rateLimit;
+  store.rateLimit = (subject, scope) => {
+    seenSubject = subject;
+    return scope === "photo-published"
+      ? { allowed: false, remaining: 0, retry_after_seconds: 45 }
+      : origRL(subject, scope);
+  };
+  const pubLimited = await run("published/"+id);
+  assert.equal(pubLimited.status, 429);
+  assert.equal(pubLimited.headers.get("retry-after"), "45");
+  assert.match(seenSubject, /^anon:[a-f0-9]{32}$/);
+  assert.equal(readCalls, 0);
+
+  // Rate-limit backend failure fails closed with 503 and 0 storage reads.
+  store.rateLimit = () => { throw Error("db down"); };
+  assert.equal((await run("published/"+id)).status, 503);
+  assert.equal(readCalls, 0);
 });
 
 test("streams 5,023,188-byte migrated original byte-for-byte without recompression",async()=>{
