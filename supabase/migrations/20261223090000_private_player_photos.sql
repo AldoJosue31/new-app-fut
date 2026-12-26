@@ -44,13 +44,20 @@ revoke all on public.player_photo_assets from public,anon,authenticated;
 grant select,insert on public.player_photo_assets to service_role;
 grant update (published_for,approved_by,approved_at) on public.player_photo_assets to service_role;
 
-create function public.can_access_player_photos(p_team_id bigint, p_manage boolean)
-returns boolean language sql stable security invoker set search_path = '' as $$
+create function app_private.can_access_player_photos(p_team_id bigint, p_manage boolean)
+returns boolean language sql stable security definer set search_path = '' as $$
   select auth.uid() is not null and app_private.is_active_user() and exists (
     select 1 from public.teams t join public.divisions d on d.id=t.division_id
     where t.id=p_team_id and (app_private.is_league_admin(d.league_id)
       or (p_manage is false and app_private.is_team_delegate(t.id)))
   );
+$$;
+revoke all on function app_private.can_access_player_photos(bigint,boolean) from public,anon;
+grant execute on function app_private.can_access_player_photos(bigint,boolean) to authenticated;
+
+create function public.can_access_player_photos(p_team_id bigint, p_manage boolean)
+returns boolean language sql stable security invoker set search_path = '' as $$
+  select app_private.can_access_player_photos(p_team_id, p_manage);
 $$;
 revoke all on function public.can_access_player_photos(bigint,boolean) from public,anon;
 grant execute on function public.can_access_player_photos(bigint,boolean) to authenticated;

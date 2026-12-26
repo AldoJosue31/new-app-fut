@@ -192,6 +192,14 @@ returns boolean language sql stable security definer set search_path = '' as $$
   );
 $$;
 
+create or replace function app_private.is_team_delegate(p_team_id bigint)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.team_delegates td
+    where td.team_id = p_team_id and td.delegate_profile_id = auth.uid()
+  );
+$$;
+
 -- Legacy public logos bucket matching I4-A production configuration.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('logos', 'logos', true, 5242880, array['image/webp', 'image/png', 'image/jpeg'])
@@ -227,45 +235,49 @@ grant select, insert, update, delete on public.players, public.delegate_change_r
 grant all on all tables in schema public to service_role;
 grant all on all sequences in schema public to service_role, authenticated;
 
+create or replace function app_private.team_league_id(p_team_id bigint)
+returns bigint language sql stable security definer set search_path = '' as $$
+  select d.league_id
+  from public.teams t
+  join public.divisions d on d.id = t.division_id
+  where t.id = p_team_id
+  limit 1;
+$$;
+
+create or replace function app_private.is_division_delegate(p_division_id bigint)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.teams t
+    join public.team_delegates td on td.team_id = t.id
+    where t.division_id = p_division_id and td.delegate_profile_id = auth.uid()
+  );
+$$;
+
+revoke all on function app_private.team_league_id(bigint) from public, anon;
+grant execute on function app_private.team_league_id(bigint) to authenticated;
+revoke all on function app_private.is_division_delegate(bigint) from public, anon;
+grant execute on function app_private.is_division_delegate(bigint) to authenticated;
+
 create policy divisions_scoped_read on public.divisions for select to authenticated
 using (
   app_private.is_league_admin(league_id)
-  or exists (
-    select 1 from public.teams t
-    join public.team_delegates td on td.team_id = t.id
-    where t.division_id = divisions.id and td.delegate_profile_id = auth.uid()
-  )
+  or app_private.is_division_delegate(id)
 );
 
 create policy teams_scoped_read on public.teams for select to authenticated
 using (
-  exists (
-    select 1 from public.divisions d
-    where d.id = teams.division_id and app_private.is_league_admin(d.league_id)
-  ) or exists (
-    select 1 from public.team_delegates td
-    where td.team_id = teams.id and td.delegate_profile_id = auth.uid()
-  )
+  app_private.is_league_admin(app_private.team_league_id(id))
+  or app_private.is_team_delegate(id)
 );
 
 create policy players_scoped_all on public.players for all to authenticated
 using (
-  exists (
-    select 1 from public.teams t join public.divisions d on d.id = t.division_id
-    where t.id = players.team_id and app_private.is_league_admin(d.league_id)
-  ) or exists (
-    select 1 from public.team_delegates td
-    where td.team_id = players.team_id and td.delegate_profile_id = auth.uid()
-  )
+  app_private.is_league_admin(app_private.team_league_id(team_id))
+  or app_private.is_team_delegate(team_id)
 )
 with check (
-  exists (
-    select 1 from public.teams t join public.divisions d on d.id = t.division_id
-    where t.id = players.team_id and app_private.is_league_admin(d.league_id)
-  ) or exists (
-    select 1 from public.team_delegates td
-    where td.team_id = players.team_id and td.delegate_profile_id = auth.uid()
-  )
+  app_private.is_league_admin(app_private.team_league_id(team_id))
+  or app_private.is_team_delegate(team_id)
 );
 
 create policy delegate_requests_scoped on public.delegate_change_requests for all to authenticated
@@ -274,8 +286,5 @@ using (
 )
 with check (
   app_private.is_league_admin(league_id)
-  or (submitted_by = auth.uid() and exists (
-    select 1 from public.team_delegates td
-    where td.team_id = delegate_change_requests.team_id and td.delegate_profile_id = auth.uid()
-  ))
+  or (submitted_by = auth.uid() and app_private.is_team_delegate(team_id))
 );
