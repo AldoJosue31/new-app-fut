@@ -163,6 +163,13 @@ test("I4-C2A real Supabase stack: setup, RLS, Storage, GoTrue, Next.js API, rate
     assert.equal(bucket.public, false);
     assert.equal(bucket.file_size_limit, 8388608);
     assert.deepEqual([...bucket.allowed_mime_types].sort(), ["image/jpeg", "image/png", "image/webp"]);
+    // Direct RPC sanity checks against real PostgREST before invoking Next.js routes.
+    const canMgr = await actors.managerA.client.rpc("can_access_player_photos", { p_team_id: 1, p_manage: true });
+    assert.ifError(canMgr.error);
+    assert.equal(canMgr.data, true);
+    const rlOk = await admin.rpc("consume_photo_rate_limit", { p_subject_key: "user:sanity-check", p_scope: "photo-avatar" });
+    assert.ifError(rlOk.error);
+    assert.equal(rlOk.data[0].allowed, true);
     evidence.checks.bucketConfig = "PASS";
   });
 

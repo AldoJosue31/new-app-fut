@@ -21,8 +21,10 @@ export const PHOTO_RATE_LIMITS = Object.freeze({
   "photo-published": 120,
 });
 const empty = (status, extra = {}) => new Response(null, { status, headers: { ...headers, ...extra } });
-const unwrap = ({ data, error }) => {
-  if (error) throw Error("photo backend");
+const unwrap = ({ data, error }, stage = "backend") => {
+  if (error) {
+    throw Object.assign(Error("photo backend"), { stage, code: error.code || error.status || null });
+  }
   return data;
 };
 
@@ -30,7 +32,7 @@ const unwrap = ({ data, error }) => {
 // Neither object keys nor original URLs are persisted on the public roster.
 export function photoStore(admin) {
   const one = async (table, query, fields) =>
-    unwrap(await admin.from(table).select(fields).match(query).maybeSingle());
+    unwrap(await admin.from(table).select(fields).match(query).maybeSingle(), `select:${table}`);
   const bucket = () => admin.storage.from("player-photos");
   return {
     asset: id => one("player_photo_assets", { id }, "*"),
@@ -47,24 +49,26 @@ export function photoStore(admin) {
     async pending(asset) {
       return !!unwrap(await admin.from("delegate_change_requests").select("id")
         .match({ team_id: asset.team_id, submitted_by: asset.created_by, status: "pending", entity_type: "player" })
-        .eq("payload->>photo_url", prefix + asset.id).limit(1)).length;
+        .eq("payload->>photo_url", prefix + asset.id).limit(1), "select:delegate_change_requests").length;
     },
-    insert: async row => unwrap(await admin.from("player_photo_assets").insert(row)),
+    insert: async row => unwrap(await admin.from("player_photo_assets").insert(row), "insert:player_photo_assets"),
     approve: async (id, changes) => unwrap(await admin.from("player_photo_assets")
-      .update(changes).match({ id, state: "bound" }).select("id").maybeSingle()),
+      .update(changes).match({ id, state: "bound" }).select("id").maybeSingle(), "update:player_photo_assets"),
     async read(key) {
-      const blob = unwrap(await bucket().download(key));
+      const blob = unwrap(await bucket().download(key), "storage:download");
       return Buffer.from(await blob.arrayBuffer());
     },
     async write(key, bytes, contentType) {
-      unwrap(await bucket().upload(key, bytes, { contentType, upsert: false, cacheControl: "0" }));
+      unwrap(await bucket().upload(key, bytes, { contentType, upsert: false, cacheControl: "0" }), "storage:upload");
     },
     async rateLimit(subjectKey, scope) {
       const data = unwrap(await admin.rpc("consume_photo_rate_limit", {
         p_subject_key: subjectKey, p_scope: scope,
-      }));
+      }), "rpc:consume_photo_rate_limit");
       const row = Array.isArray(data) ? data[0] : data;
-      if (!row || typeof row.allowed !== "boolean") throw Error("photo rate limit");
+      if (!row || typeof row.allowed !== "boolean") {
+        throw Object.assign(Error("photo rate limit"), { stage: "rpc:consume_photo_rate_limit:shape", code: null });
+      }
       return row;
     },
   };
@@ -75,7 +79,7 @@ async function actor(createClient, team) {
   const { data, error } = await client.auth.getUser();
   if (error || !data?.user) return null;
   const access = async manage => unwrap(await client.rpc("can_access_player_photos",
-    { p_team_id: team, p_manage: manage })) === true;
+    { p_team_id: team, p_manage: manage }), "rpc:can_access_player_photos") === true;
   const manager = await access(true);
   if (!manager && !await access(false)) return null;
   return { manager, id: data.user.id };
@@ -271,5 +275,8 @@ export const createPhotoHandler = ({ createClient, admin, store = photoStore(adm
     return new Response(new Blob([bytes]).stream(), { headers: {
       ...headers, "Content-Type": original ? asset.original_mime : "image/webp",
     } });
-  } catch { return empty(503); }
+  } catch (err) {
+    console.error("Photo API failed.", { stage: err?.stage || "unknown", code: err?.code || null, name: err?.name || "Error" });
+    return empty(503);
+  }
 };

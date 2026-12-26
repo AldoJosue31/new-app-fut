@@ -120,7 +120,7 @@ jobs:
             if curl -sf http://127.0.0.1:4199/login >/dev/null; then break; fi
             sleep 0.5
           done
-          node --test tests/integration/supabasePhotoIntegration.test.mjs
+          node --test tests/integration/supabasePhotoIntegration.test.mjs || { echo "=== NEXT WRITE LOG ==="; cat /tmp/next-write.log; exit 1; }
 
       - name: Run browser verification against live Supabase (dual-format recovery mode)
         env:
@@ -141,7 +141,7 @@ jobs:
             if curl -sf http://127.0.0.1:4199/login >/dev/null; then break; fi
             sleep 0.5
           done
-          npx playwright test --config=tests/integration/playwright.integration.config.js --project=chromium
+          npx playwright test --config=tests/integration/playwright.integration.config.js --project=chromium || { echo "=== NEXT RECOVERY LOG ==="; cat /tmp/next-recovery.log; exit 1; }
 
       - name: Upload sanitized integration evidence artifact
         if: always()
