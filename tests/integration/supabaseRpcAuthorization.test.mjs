@@ -116,6 +116,7 @@ test("I5-A real Supabase PostgREST + GoTrue RPC authorization matrix", async (t)
     execLocalDbSql(`
       delete from result_approval.enabled_tournaments where tournament_id in (${seedIds.tourn1}, ${seedIds.tourn2});
       delete from public.match_events where match_id in (${seedIds.match1}, ${seedIds.match2});
+      delete from public.tournaments where id in (${seedIds.tourn1}, ${seedIds.tourn2});
       delete from public.leagues where id in (${seedIds.league1}, ${seedIds.league2});
     `);
     for (const user of Object.values(users)) {
@@ -160,9 +161,9 @@ test("I5-A real Supabase PostgREST + GoTrue RPC authorization matrix", async (t)
         (${seedIds.team1}, ${seedIds.div1}, 'Team One', 'Activo'),
         (${seedIds.team2}, ${seedIds.div1}, 'Team Two', 'Activo'),
         (${seedIds.team3}, ${seedIds.div2}, 'Team Three', 'Activo');
-      insert into public.team_delegates (team_id, delegate_profile_id) values
-        (${seedIds.team1}, '${users.delT1.id}'),
-        (${seedIds.team2}, '${users.delT2.id}');
+      insert into public.team_delegates (team_id, delegate_profile_id, assigned_by) values
+        (${seedIds.team1}, '${users.delT1.id}', '${users.mgrL1.id}'),
+        (${seedIds.team2}, '${users.delT2.id}', '${users.mgrL1.id}');
       insert into public.players (id, team_id, first_name, last_name, dorsal, is_active) values
         (${seedIds.player1}, ${seedIds.team1}, 'Player', 'One', 1, true),
         (${seedIds.player2}, ${seedIds.team2}, 'Player', 'Two', 2, true),
