@@ -3,6 +3,7 @@
 // Uses synthetic data only. Requires SUPABASE_INTEGRATION_* env vars.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -57,6 +58,15 @@ function sessionCookieHeader(session) {
   return `sb-127-auth-token=${payload}`;
 }
 
+const DB_CONTAINER = process.env.SUPABASE_DB_CONTAINER || "supabase_db_bracket-unity-i4c2a";
+
+function execLocalDbSql(sql) {
+  execFileSync("docker", ["exec", "-i", DB_CONTAINER, "psql", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1"], {
+    input: sql,
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+}
+
 async function createSyntheticUser(label, role) {
   const email = `i4c2a-${label}-${randomBytes(4).toString("hex")}@synthetic.invalid`;
   const password = syntheticPassword();
@@ -65,8 +75,9 @@ async function createSyntheticUser(label, role) {
   });
   assert.ifError(createErr);
   const id = created.user.id;
-  const { error: profErr } = await admin.from("profiles").insert({ id, role });
-  assert.ifError(profErr);
+  assert.match(id, /^[0-9a-f-]{36}$/i);
+  assert.ok(["admin", "manager", "delegate", "user"].includes(role));
+  execLocalDbSql(`insert into public.profiles (id, email, role) values ('${id}', '${email}', '${role}') on conflict (id) do update set role = excluded.role;`);
 
   const client = createClient(SUPABASE_URL, PUBLISHABLE_KEY, {
     auth: { autoRefreshToken: false, persistSession: false },
@@ -397,9 +408,9 @@ test("I4-C2A real Supabase stack: setup, RLS, Storage, GoTrue, Next.js API, rate
     assert.equal(postRevoke.data.scorers[0].photo_url, null);
 
     // Suspended delegate & deleted global admin immediately lose access despite still-valid GoTrue JWTs.
-    assert.ifError((await admin.from("profiles").update({ is_suspended: true }).eq("id", actors.delegateA1a.id)).error);
+    execLocalDbSql(`update public.profiles set is_suspended = true where id = '${actors.delegateA1a.id}';`);
     assert.equal((await api(`avatar/${boundAssetId}`, { cookie: actors.delegateA1a.cookie })).status, 404);
-    assert.ifError((await admin.from("profiles").update({ is_deleted: true }).eq("id", actors.globalAdmin.id)).error);
+    execLocalDbSql(`update public.profiles set is_deleted = true where id = '${actors.globalAdmin.id}';`);
     assert.equal((await api(`original/${boundAssetId}`, { cookie: actors.globalAdmin.cookie })).status, 404);
 
     // Real PostgreSQL distributed rate limit: exhaust photo-original (30) -> 31st returns 429 + Retry-After,
@@ -418,8 +429,8 @@ test("I4-C2A real Supabase stack: setup, RLS, Storage, GoTrue, Next.js API, rate
     assert.equal(hit429, true, "Must hit real Postgres 429 limit on photo-original");
     assert.equal((await api(`publication/${boundAssetId}`, { method: "DELETE", cookie: actors.managerA.cookie })).status, 204);
 
-    // Restore managerA original quota window for step 4 streaming test by resetting only test counter row.
-    await admin.from("profiles").update({ is_suspended: false }).eq("id", actors.delegateA1a.id);
+    // Restore delegateA1a active state after suspension check.
+    execLocalDbSql(`update public.profiles set is_suspended = false where id = '${actors.delegateA1a.id}';`);
     evidence.checks.apiAuthzRateLimitAndLifecycle = "PASS";
   });
 
@@ -453,7 +464,7 @@ test("I4-C2A real Supabase stack: setup, RLS, Storage, GoTrue, Next.js API, rate
       if (i === 0) bigOriginalSha = orig.sha;
       playerRows.push({
         id: 1000 + i, team_id: team, league_id: league,
-        first_name: `P${i}`, last_name: "Migracion", dorsal: (i % 99) + 1,
+        first_name: "Jugador", last_name: "Migracion", dorsal: (i % 99) + 1,
         photo_url: crop.url, original_photo_url: orig?.url ?? null,
       });
     }
@@ -470,7 +481,7 @@ test("I4-C2A real Supabase stack: setup, RLS, Storage, GoTrue, Next.js API, rate
           : `https://cdn.external.invalid/p/${i === 196 ? 120 : i - 59}`;
       externalRows.push({
         id: 2000 + i, team_id: 1, league_id: 1,
-        first_name: `Ext${i}`, last_name: "Ref", dorsal: (i % 99) + 1,
+        first_name: "Externo", last_name: "Ref", dorsal: (i % 99) + 1,
         photo_url: extUrl, original_photo_url: null,
       });
     }

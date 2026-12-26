@@ -1,6 +1,7 @@
 // Browser end-to-end verification against the live ephemeral local Supabase stack
 // + built Next.js server running in PLAYER_PHOTO_MODE=recovery.
 import { test, expect } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -12,6 +13,7 @@ const PUBLISHABLE_KEY = process.env.SUPABASE_INTEGRATION_PUBLISHABLE_KEY;
 const SECRET_KEY = process.env.SUPABASE_INTEGRATION_SECRET_KEY;
 const APP_URL = process.env.INTEGRATION_APP_URL || "http://127.0.0.1:4199";
 const REPORT_PATH = process.env.INTEGRATION_REPORT_PATH || "test-results/i4c2a-integration-report.json";
+const DB_CONTAINER = process.env.SUPABASE_DB_CONTAINER || "supabase_db_bracket-unity-i4c2a";
 
 const admin = createClient(SUPABASE_URL, SECRET_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
@@ -23,7 +25,10 @@ async function makeBrowserCookie(label, role, leagueId) {
   const { data: created, error: cErr } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
   if (cErr) throw cErr;
   const id = created.user.id;
-  await admin.from("profiles").insert({ id, role });
+  execFileSync("docker", ["exec", "-i", DB_CONTAINER, "psql", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1"], {
+    input: `insert into public.profiles (id, email, role) values ('${id}', '${email}', '${role}') on conflict (id) do update set role = excluded.role;`,
+    stdio: ["pipe", "pipe", "inherit"],
+  });
   if (leagueId) await admin.from("league_admins").insert({ league_id: leagueId, user_id: id });
   const client = createClient(SUPABASE_URL, PUBLISHABLE_KEY, {
     auth: { autoRefreshToken: false, persistSession: false },
