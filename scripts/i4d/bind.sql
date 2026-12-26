@@ -23,7 +23,8 @@ begin
   if session_user <> 'postgres' or current_user <> 'service_role' or auth.uid() is not null then
     raise exception 'invalid migration identity';
   end if;
-  select expires_at into strict deadline from app_private.i4d_window for share;
+  -- SELECT holds ACCESS SHARE until COMMIT, fencing the ACCESS EXCLUSIVE reversal.
+  select expires_at into strict deadline from app_private.i4d_window;
   if clock_timestamp() >= deadline then raise exception 'window closed'; end if;
   if (select count(*) from pg_trigger where tgname='i4d_guard' and tgenabled in ('O','A')
       and tgfoid='app_private.i4d_guard()'::regprocedure and tgrelid in
