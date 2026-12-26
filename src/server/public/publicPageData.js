@@ -1,3 +1,4 @@
+import { publicPhotoBundle } from "../../utils/publicPhotoBundle.js";
 import "server-only";
 
 import { createServerSupabaseClient } from "../../lib/supabase/serverClient.js";
@@ -27,7 +28,7 @@ export const loadPublicTournament = async (tournamentId) => {
     };
   }
 
-  return { bundle: data, error: null };
+  return { bundle: publicPhotoBundle(data), error: null };
 };
 
 const loadInvitation = async ({

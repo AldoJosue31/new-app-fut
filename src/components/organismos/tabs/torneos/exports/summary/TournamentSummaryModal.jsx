@@ -58,7 +58,16 @@ const capturePageAsJpeg = async (toJpeg, page, pageNumber) => {
         cacheBust: true,
         backgroundColor: "#ffffff",
         imagePlaceholder: IMAGE_PLACEHOLDER,
-        skipFonts: true
+        skipFonts: true,
+        fetchRequestInit: {
+            credentials: "same-origin",
+            cache: "no-store"
+        },
+        filter: (node) => !(
+            node?.tagName === "IMG" &&
+            typeof node.getAttribute === "function" &&
+            String(node.getAttribute("src") || "").startsWith("/api/player-photos/original/")
+        )
     };
 
     try {

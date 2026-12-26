@@ -1,5 +1,10 @@
 import "client-only";
 
+const isPrivateOriginalNode = (node) =>
+  node?.tagName === 'IMG' &&
+  typeof node.getAttribute === 'function' &&
+  String(node.getAttribute('src') || '').startsWith('/api/player-photos/original/');
+
 export const exportElementAsPNG = async (
   elementRef,
   fileName = 'exportacion',
@@ -27,6 +32,11 @@ export const exportElementAsPNG = async (
       quality: 1.0,
       pixelRatio: 2,
       imagePlaceholder: transparentFallback,
+      fetchRequestInit: {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      },
+      filter: (node) => !isPrivateOriginalNode(node),
       style: {
         transform: 'scale(1)',
         margin: 0,

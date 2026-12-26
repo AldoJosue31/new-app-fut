@@ -10,6 +10,9 @@ const nextConfig = {
   compiler: {
     styledComponents: true,
   },
+  images: {
+    unoptimized: true,
+  },
   poweredByHeader: false,
   async headers() {
     return [{
