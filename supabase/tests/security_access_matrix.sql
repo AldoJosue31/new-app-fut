@@ -154,6 +154,22 @@ begin
     raise exception 'save_match_result_atomic must pin an empty search_path';
   end if;
 
+  if position('result_approval.save_match_result_atomic(' in lower(v_function_definition)) = 0
+     or position('app_private.is_active_user' in lower(v_function_definition)) = 0
+     or position('result_approval.is_enabled' in lower(v_function_definition)) = 0
+     or position('result_approval_required' in lower(v_function_definition)) = 0
+     or has_function_privilege('authenticated', 'result_approval.save_match_result_atomic(bigint,bigint,jsonb,jsonb)', 'EXECUTE')
+     or has_function_privilege('anon', 'result_approval.save_match_result_atomic(bigint,bigint,jsonb,jsonb)', 'EXECUTE') then
+    raise exception 'Invalid public approval boundary for save_match_result_atomic';
+  end if;
+
+  select p.prosecdef, p.proconfig, pg_get_functiondef(p.oid)
+  into strict v_is_security_definer, v_function_config, v_function_definition
+  from pg_proc p where p.oid = 'result_approval.save_match_result_atomic(bigint,bigint,jsonb,jsonb)'::regprocedure;
+  if not v_is_security_definer or not coalesce('search_path=""' = any(v_function_config), false) then
+    raise exception 'Invalid private function configuration for save_match_result_atomic';
+  end if;
+
   if position('for update of m' in lower(v_function_definition)) = 0
      or position('result_revision' in lower(v_function_definition)) = 0
      or position('delete from public.match_events' in lower(v_function_definition)) = 0
@@ -192,6 +208,22 @@ begin
 
   if not coalesce('search_path=""' = any(v_function_config), false) then
     raise exception 'clear_tournament_results_atomic must pin an empty search_path';
+  end if;
+
+  if position('result_approval.clear_tournament_results_atomic(' in lower(v_function_definition)) = 0
+     or position('app_private.is_active_user' in lower(v_function_definition)) = 0
+     or position('result_approval.is_enabled' in lower(v_function_definition)) = 0
+     or position('result_approval_required' in lower(v_function_definition)) = 0
+     or has_function_privilege('authenticated', 'result_approval.clear_tournament_results_atomic(bigint)', 'EXECUTE')
+     or has_function_privilege('anon', 'result_approval.clear_tournament_results_atomic(bigint)', 'EXECUTE') then
+    raise exception 'Invalid public approval boundary for clear_tournament_results_atomic';
+  end if;
+
+  select p.prosecdef, p.proconfig, pg_get_functiondef(p.oid)
+  into strict v_is_security_definer, v_function_config, v_function_definition
+  from pg_proc p where p.oid = 'result_approval.clear_tournament_results_atomic(bigint)'::regprocedure;
+  if not v_is_security_definer or not coalesce('search_path=""' = any(v_function_config), false) then
+    raise exception 'Invalid private function configuration for clear_tournament_results_atomic';
   end if;
 
   if position('for update of m' in lower(v_function_definition)) = 0

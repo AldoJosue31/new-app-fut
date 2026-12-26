@@ -18,7 +18,7 @@ const normalizePlayerWrite = (playerData) => {
   return payload;
 };
 
-export const useJugadoresStore = create((set, get) => ({
+export const useJugadoresStore = create((set) => ({
   jugadores: [],
   isLoading: false,
 
@@ -55,19 +55,6 @@ export const useJugadoresStore = create((set, get) => ({
   // Editar jugador
   updateJugador: async (id, updates) => {
     const normalizedUpdates = normalizePlayerWrite(updates);
-    const currentState = get().jugadores;
-    const playerToUpdate = currentState.find((p) => p.id === id);
-
-    // Lógica de imágenes (Mantenida)
-    if (playerToUpdate && playerToUpdate.photo_url) {
-      const oldPath = getPathFromUrl(playerToUpdate.photo_url);
-      const newPath = getPathFromUrl(normalizedUpdates.photo_url);
-
-      if (oldPath && oldPath !== newPath) {
-        await deleteFilesFromStorage(getPlayerPhotoUrls(playerToUpdate));
-      }
-    }
-
     const { error, data } = await supabase
       .from('players')
       .update(normalizedUpdates)
@@ -84,8 +71,6 @@ export const useJugadoresStore = create((set, get) => ({
 
   // Eliminar jugador
   deleteJugador: async (id) => {
-    const currentState = get().jugadores;
-    const playerToDelete = currentState.find((p) => p.id === id);
 
     try {
         const { error } = await supabase.from('players').delete().eq('id', id);
@@ -98,11 +83,7 @@ export const useJugadoresStore = create((set, get) => ({
             throw error;
         }
 
-        // Borrar fotos
-        if (playerToDelete) {
-             await deleteFilesFromStorage(getPlayerPhotoUrls(playerToDelete));
-        }
-
+        // Retain immutable photo versions for recovery.
         set((state) => ({
           jugadores: state.jugadores.filter((p) => p.id !== id)
         }));
@@ -155,33 +136,3 @@ export const useJugadoresStore = create((set, get) => ({
       }
   }
 }));
-
-// --- UTILS ---
-const getPathFromUrl = (fullUrl) => {
-    if (!fullUrl || !fullUrl.includes('supabase.co')) return null;
-    try {
-        const bucketName = 'logos'; 
-        const parts = fullUrl.split(`/${bucketName}/`);
-        if (parts.length < 2) return null;
-        return parts[1].split(/[?#]/)[0];
-    } catch { return null; }
-};
-
-const getPlayerPhotoUrls = (player) => {
-  const urls = [player?.photo_url, player?.original_photo_url].filter(Boolean);
-
-  if (player?.photo_url?.includes('_crop') && !player?.original_photo_url) {
-    urls.push(player.photo_url.replace('_crop', '_original'));
-  }
-
-  return urls;
-};
-
-const deleteFilesFromStorage = async (urls) => {
-  try {
-    const paths = [...new Set(urls.map(getPathFromUrl).filter(Boolean))];
-    if (paths.length > 0) {
-      await supabase.storage.from('logos').remove(paths);
-    }
-  } catch (err) { console.error("Error file delete:", err); }
-};

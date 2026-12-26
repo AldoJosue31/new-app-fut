@@ -1,5 +1,6 @@
 "use client";
 
+import { publicPhotoBundle } from "../utils/publicPhotoBundle.js";
 import React, { useEffect, useState, useMemo } from "react";
 import styled, { ThemeProvider } from "styled-components";
 import { supabase } from "../lib/supabase/browserClient.js";
@@ -118,12 +119,13 @@ export const PublicStandings = ({
           throw new Error("ID de torneo inválido");
         }
 
-        const { data: publicBundle, error: bundleError } = await supabase.rpc(
+        const { data: rawBundle, error: bundleError } = await supabase.rpc(
           "get_public_tournament_bundle",
           { p_tournament_id: parsedTournamentId }
         );
 
         if (bundleError) throw bundleError;
+        const publicBundle = publicPhotoBundle(rawBundle);
 
         if (!publicBundle?.success) {
           if (publicBundle?.locked) {

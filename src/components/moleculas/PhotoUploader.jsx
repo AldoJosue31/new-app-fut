@@ -386,6 +386,7 @@ export const PhotoUploader = memo(function PhotoUploader({
   previewUrl,    
   originalUrl,   
   originalFile: propOriginalFile,
+  preserveOriginal = false,
   onImageSelect, 
   onClear,
   showToast,
@@ -397,6 +398,7 @@ export const PhotoUploader = memo(function PhotoUploader({
   enableClipboardPaste = false,
 }) {
   const [isCropping, setIsCropping] = useState(false);
+  const sourceFile = useRef(null);
   const [originalFile, setOriginalFile] = useState(null); 
   const [tempImgSrc, setTempImgSrc] = useState(null);     
   const [isLoadingOriginal, setIsLoadingOriginal] = useState(false);
@@ -429,6 +431,7 @@ export const PhotoUploader = memo(function PhotoUploader({
 
   useEffect(() => {
     if (propOriginalFile) {
+      sourceFile.current = propOriginalFile;
       setOriginalFile(propOriginalFile);
     }
   }, [propOriginalFile]);
@@ -438,6 +441,7 @@ export const PhotoUploader = memo(function PhotoUploader({
     if (file) {
       setBgRemovalEnabled(false);
       setBackupImage(null);
+      sourceFile.current = file;
       setOriginalFile(file);
       const url = URL.createObjectURL(file);
       startCropper(url);
@@ -482,6 +486,7 @@ export const PhotoUploader = memo(function PhotoUploader({
     event.preventDefault();
     setBgRemovalEnabled(false);
     setBackupImage(null);
+    sourceFile.current = imageFile;
     setOriginalFile(imageFile);
     startCropper(URL.createObjectURL(imageFile));
     showToast?.("Imagen pegada desde el portapapeles.", "success");
@@ -512,9 +517,14 @@ export const PhotoUploader = memo(function PhotoUploader({
 
         const blob = await response.blob();
         const file = new File([blob], "original_db.png", { type: blob.type });
+        sourceFile.current = file;
         setOriginalFile(file);
         startCropper(URL.createObjectURL(blob));
       } catch (error) {
+        if (preserveOriginal && originalUrl.startsWith("/api/player-photos/original/")) {
+          showToast?.("No se pudo recuperar el original.", "error");
+          return;
+        }
         console.warn("Fallo carga de original, intentando preview...", error);
         
         if (previewUrl) {
@@ -523,6 +533,7 @@ export const PhotoUploader = memo(function PhotoUploader({
                 if (resPreview.ok) {
                     const blobPrev = await resPreview.blob();
                     const filePrev = new File([blobPrev], "fallback_preview.png", { type: blobPrev.type });
+                    sourceFile.current = filePrev;
                     setOriginalFile(filePrev);
                     startCropper(URL.createObjectURL(blobPrev));
                     if(showToast) showToast("Editando imagen comprimida (original no disponible)", "info");
@@ -547,6 +558,7 @@ export const PhotoUploader = memo(function PhotoUploader({
             const res = await fetch(previewUrl);
             const blob = await res.blob();
             const file = new File([blob], "image.png", { type: blob.type });
+            sourceFile.current = file;
             setOriginalFile(file);
             startCropper(URL.createObjectURL(blob));
          } catch {
@@ -577,7 +589,7 @@ export const PhotoUploader = memo(function PhotoUploader({
       const newPreviewUrl = URL.createObjectURL(blob);
       
       if (onImageSelect) {
-        onImageSelect(newCroppedFile, originalFile, newPreviewUrl);
+        onImageSelect(newCroppedFile, preserveOriginal ? sourceFile.current : originalFile, newPreviewUrl);
       }
       
       setIsCropping(false);
