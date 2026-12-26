@@ -5,6 +5,7 @@
 
 create extension if not exists pgcrypto with schema extensions;
 create extension if not exists "uuid-ossp" with schema extensions;
+create extension if not exists pg_cron;
 
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
@@ -293,11 +294,6 @@ $$;
 create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
 begin return new; end;
-$$;
-
-create or replace function public.activar_nuevo_manager(p_email text, p_nombre text, p_nombre_liga text)
-returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
-begin return jsonb_build_object('success', false, 'message', 'synthetic stub'); end;
 $$;
 
 create or replace function public.check_division_limit()
