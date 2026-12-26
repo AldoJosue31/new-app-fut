@@ -9,9 +9,12 @@
     "npm": "11.x"
   },
   "scripts": {
+    "predev": "node scripts/sync-ort-wasm.mjs",
     "dev": "next dev",
     "dev:webpack": "next dev --webpack",
+    "prebuild": "node scripts/sync-ort-wasm.mjs",
     "build": "next build --webpack",
+    "postinstall": "node scripts/sync-ort-wasm.mjs",
     "start": "next start",
     "lint": "eslint app src scripts tests --max-warnings 0",
     "lint:strict": "eslint app src scripts tests --max-warnings 0",
@@ -31,7 +34,6 @@
   },
   "dependencies": {
     "@iconify/react": "^6.0.2",
-    "@imgly/background-removal": "^1.7.0",
     "@paddleocr/paddleocr-js": "0.4.2",
     "@supabase/ssr": "0.10.0",
     "@supabase/supabase-js": "2.110.8",
@@ -40,6 +42,7 @@
     "html-to-image": "^1.11.13",
     "jspdf": "^4.2.1",
     "next": "16.5.3",
+    "onnxruntime-web": "1.24.3",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-icons": "^5.5.0",

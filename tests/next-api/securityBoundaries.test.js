@@ -29,9 +29,14 @@ test("rechaza JSON inválido, cuerpos grandes y contraseñas cortas antes de cre
   assert.equal(count, 0);
 });
 
-test("IMG.LY solo admite imágenes y no recibe configuración del usuario", async () => {
+test("el motor de recorte solo admite imágenes válidas y no recibe configuración del usuario", async () => {
   await assert.rejects(removeImageBackground({ type: "image/png", size: 1024 }), TypeError);
   await assert.rejects(removeImageBackground(new Blob(["{}"], { type: "application/json" })), TypeError);
+  await assert.rejects(removeImageBackground(new Blob([], { type: "image/png" })), TypeError);
+  await assert.rejects(
+    removeImageBackground(new Blob([new Uint8Array(25 * 1024 * 1024 + 1)], { type: "image/png" })),
+    TypeError,
+  );
 });
 
 test("el cliente administrativo rechaza configuraciones heredadas y claves de cliente", async () => {
