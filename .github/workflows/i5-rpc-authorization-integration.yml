@@ -1,0 +1,117 @@
+name: I5-A Ephemeral Supabase RPC Authorization
+
+on:
+  push:
+    branches:
+      - security/i5-rpc-authorization
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: i5-rpc-authorization-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rpc-authorization:
+    name: Ephemeral Local Supabase RPC Authorization Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install exact dependencies
+        run: npm ci
+
+      - name: Run lint, unit (PGlite), Next API and Deno Edge regressions
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+          NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54379
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_synthetic
+          SUPABASE_SECRET_KEY: sb_secret_synthetic
+        run: |
+          npm run lint
+          npm run test:unit
+          npm run test:next-api
+          npm run test:edge
+
+      - name: Bootstrap ephemeral local Supabase stack (PostgreSQL, GoTrue, PostgREST)
+        run: |
+          set -euo pipefail
+          WORKDIR="/tmp/supabase-i5"
+          rm -rf "$WORKDIR"
+          mkdir -p "$WORKDIR/supabase/migrations"
+          npx supabase init --workdir "$WORKDIR" --force
+          sed -i 's/^project_id = .*/project_id = "bracket-unity-i5"/' "$WORKDIR/supabase/config.toml"
+
+          cp tests/integration/production-replay-base-schema.sql \
+            "$WORKDIR/supabase/migrations/20260101000000_production_replay_base_schema.sql"
+          cp supabase/migrations/*.sql "$WORKDIR/supabase/migrations/"
+
+          npx supabase start --workdir "$WORKDIR" \
+            --exclude realtime,studio,inbucket,imgproxy,edge-runtime,logflare,vector,supavisor
+
+          STATUS_JSON="$(npx supabase status --workdir "$WORKDIR" -o json)"
+          API_URL="$(node -e 'const s=JSON.parse(process.argv[1]); console.log(s.API_URL||"");' "$STATUS_JSON")"
+          PUB_KEY="$(node -e 'const s=JSON.parse(process.argv[1]); console.log(s.PUBLISHABLE_KEY||"");' "$STATUS_JSON")"
+          SEC_KEY="$(node -e 'const s=JSON.parse(process.argv[1]); console.log(s.SECRET_KEY||"");' "$STATUS_JSON")"
+
+          if [[ "$API_URL" != http://127.0.0.1:* && "$API_URL" != http://localhost:* ]]; then
+            echo "Refusing non-loopback Supabase URL: $API_URL" >&2
+            exit 1
+          fi
+          API_URL="${API_URL/http:\/\/localhost:/http:\/\/127.0.0.1:}"
+          if [[ "$PUB_KEY" != sb_publishable_* || "$SEC_KEY" != sb_secret_* ]]; then
+            echo "Expected modern synthetic Supabase keys (sb_publishable_* / sb_secret_*)." >&2
+            exit 1
+          fi
+
+          # Verify idempotent re-execution, rollback, re-apply, matrix SQL, and zero lint 0029 matches.
+          docker exec -i supabase_db_bracket-unity-i5 psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            < supabase/migrations/20261226120000_harden_atomic_result_rpcs.sql
+          docker exec -i supabase_db_bracket-unity-i5 psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            < supabase/rollback/20261226120000_harden_atomic_result_rpcs.sql
+          docker exec -i supabase_db_bracket-unity-i5 psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            < supabase/migrations/20261226120000_harden_atomic_result_rpcs.sql
+          docker exec -i supabase_db_bracket-unity-i5 psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            < supabase/tests/security_access_matrix.sql
+
+          LINT_COUNT="$(docker exec -i supabase_db_bracket-unity-i5 psql -U postgres -d postgres -tAc \
+            "select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.prosecdef is true and (has_function_privilege('authenticated', p.oid, 'EXECUTE') or has_function_privilege('anon', p.oid, 'EXECUTE'));")"
+          if [[ "$LINT_COUNT" != "0" ]]; then
+            echo "Expected 0 public SECURITY DEFINER functions executable by anon/authenticated, found $LINT_COUNT" >&2
+            exit 1
+          fi
+
+          echo "::add-mask::$PUB_KEY"
+          echo "::add-mask::$SEC_KEY"
+          {
+            echo "SUPABASE_INTEGRATION_URL=$API_URL"
+            echo "SUPABASE_INTEGRATION_PUBLISHABLE_KEY=$PUB_KEY"
+            echo "SUPABASE_INTEGRATION_SECRET_KEY=$SEC_KEY"
+          } >> "$GITHUB_ENV"
+
+      - name: Run real PostgREST + GoTrue RPC authorization integration tests
+        env:
+          SUPABASE_INTEGRATION_URL: ${{ env.SUPABASE_INTEGRATION_URL }}
+          SUPABASE_INTEGRATION_PUBLISHABLE_KEY: ${{ env.SUPABASE_INTEGRATION_PUBLISHABLE_KEY }}
+          SUPABASE_INTEGRATION_SECRET_KEY: ${{ env.SUPABASE_INTEGRATION_SECRET_KEY }}
+          SUPABASE_DB_CONTAINER: supabase_db_bracket-unity-i5
+        run: node --test tests/integration/supabaseRpcAuthorization.test.mjs
+
+      - name: Tear down ephemeral local Supabase stack
+        if: always()
+        run: |
+          if [ -d "/tmp/supabase-i5" ]; then
+            npx supabase stop --workdir "/tmp/supabase-i5" --no-backup || true
+            rm -rf "/tmp/supabase-i5"
+          fi
