@@ -7,7 +7,7 @@
 body [data-sileo-viewport] {
   --sileo-width: min(350px, calc(100vw - 24px));
   z-index: var(--app-z-toast) !important;
-  font-family: "Poppins", sans-serif;
+  font-family: var(--font-poppins), "Poppins", sans-serif;
   text-rendering: geometricPrecision;
   -webkit-font-smoothing: antialiased;
 }

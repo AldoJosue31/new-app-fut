@@ -106,7 +106,7 @@ const PostMatchDetailsView = ({ match = {}, referees = {}, homeLineup = [], away
 
             <div style={{ marginTop: 'auto', borderTop: `1px solid ${colors.border}`, paddingTop: '15px', display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: colors.subtext }}>
                 <span>ID: {match.id ? String(match.id).substring(0, 8) : '---'}</span>
-                <span>Generado en Bracket App • {new Date().toLocaleDateString()}</span>
+                <span>Generado en Bracket Unity • {new Date().toLocaleDateString()}</span>
             </div>
         </div>
     );

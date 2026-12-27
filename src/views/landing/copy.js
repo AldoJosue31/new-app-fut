@@ -21,7 +21,7 @@ export const landingCopy = {
     titleLine1: "Gestiona tu liga de fútbol",
     titleAccent: "sin complicaciones",
     subtitle:
-      "Automatiza torneos, controla equipos y publica estadísticas en tiempo real. La herramienta definitiva para dirigentes de fútbol.",
+      "Organiza torneos de fútbol 7, rápido y 11 en México: genera el rol de juegos, registra cédulas y publica tabla de posiciones y goleo en tiempo real.",
     ctaPrimary: "Prueba una demo",
     ctaSecondary: "Inicia sesión",
     stats: [
@@ -38,22 +38,22 @@ export const landingCopy = {
       {
         icon: "trophy",
         title: "Torneos",
-        text: "Formatos personalizados, liguillas y repechajes automáticos.",
+        text: "Formatos personalizados para fútbol 7, rápido y 11 con liguillas y repechajes automáticos.",
       },
       {
         icon: "team",
         title: "Equipos",
-        text: "Plantillas, transferencias y control de dorsales centralizado.",
+        text: "Plantillas, delegados, transferencias y control de dorsales centralizado.",
       },
       {
         icon: "calendar",
-        title: "Partidos",
-        text: "Resultados, goles y cédulas listas para imprimir.",
+        title: "Partidos y rol de juegos",
+        text: "Resultados, goles, programación de jornadas y cédulas arbitrales listas para imprimir.",
       },
       {
         icon: "chart",
         title: "Estadísticas",
-        text: "Tabla general y goleadores en tiempo real.",
+        text: "Tabla general, tabla de goleo y resultados compartibles en tiempo real.",
       },
     ],
   },
@@ -61,9 +61,9 @@ export const landingCopy = {
     eyebrow: "",
     title: "Comienza en 3 pasos",
     steps: [
-      { n: "01", title: "Configura", text: "Crea tu liga y define tus reglas." },
-      { n: "02", title: "Registra", text: "Agrega equipos y jugadores." },
-      { n: "03", title: "Publica", text: "Genera el calendario y comparte el enlace público." },
+      { n: "01", title: "Configura", text: "Crea tu liga y define tus reglas y divisiones." },
+      { n: "02", title: "Registra", text: "Agrega equipos, delegados y jugadores." },
+      { n: "03", title: "Publica", text: "Genera el rol de juegos y comparte el enlace público." },
     ],
   },
   benefits: {
@@ -73,17 +73,17 @@ export const landingCopy = {
       {
         icon: "shield",
         title: "Multi-división",
-        text: "Administra múltiples categorías desde un solo panel.",
+        text: "Administra ligas municipales y múltiples categorías desde un solo panel.",
       },
       {
         icon: "savings",
         title: "Escalable",
-        text: "La plataforma crece al ritmo de tu liga.",
+        text: "La plataforma crece al ritmo de tu liga y tus temporadas.",
       },
       {
         icon: "chart-up",
         title: "Datos Seguros",
-        text: "Respaldo en la nube y acceso desde cualquier dispositivo.",
+        text: "Acceso por roles, resguardo en la nube y consulta desde cualquier dispositivo.",
       },
     ],
   },
@@ -97,7 +97,7 @@ export const landingCopy = {
   pricing: {
     eyebrow: "",
     title: "Precios transparentes",
-    subtitle: "Elige el plan ideal para tu liga y paga solo por las divisiones que necesitas.",
+    subtitle: "Elige el plan ideal para tu liga en México y paga solo por las divisiones que necesitas.",
     cycles: {
       monthly: { key: "monthly", label: "Mensual", note: "Pago cada mes" },
       semester: { key: "semester", label: "Semestral", note: "Pago cada 6 meses" },
@@ -110,7 +110,7 @@ export const landingCopy = {
       {
         id: "basico",
         name: "BÁSICO",
-        icon: "mdi:leaf",
+        icon: "leaf",
         divisions: "1 División",
         prices: {
           monthly: { amount: 600 },
@@ -122,7 +122,7 @@ export const landingCopy = {
       {
         id: "intermedio",
         name: "INTERMEDIO",
-        icon: "mdi:star-four-points",
+        icon: "star",
         divisions: "2 Divisiones",
         prices: {
           monthly: { amount: 1050 },
@@ -140,7 +140,7 @@ export const landingCopy = {
       {
         id: "profesional",
         name: "PROFESIONAL",
-        icon: "mdi:shield-star",
+        icon: "shield",
         divisions: "3 Divisiones",
         highlight: true,
         prices: {
@@ -160,7 +160,7 @@ export const landingCopy = {
       {
         id: "regional",
         name: "REGIONAL",
-        icon: "mdi:trophy",
+        icon: "trophy",
         divisions: "4 a 5 Divisiones",
         prices: {
           monthly: { amount: 1900 },
@@ -179,7 +179,7 @@ export const landingCopy = {
       {
         id: "elite",
         name: "ÉLITE",
-        icon: "mdi:crown",
+        icon: "crown",
         divisions: "6 a 8 Divisiones",
         prices: {
           monthly: { amount: 2600 },
@@ -201,21 +201,16 @@ export const landingCopy = {
   faq: {
     eyebrow: "",
     title: "Preguntas Frecuentes",
-    items: [
-      { q: "¿Puedo cambiar de plan?", a: "Sí, puedes ajustar tu plan en cualquier momento desde el panel." },
-      { q: "¿Necesito tarjeta para empezar?", a: "No, crea tu cuenta y explora gratis." },
-      { q: "¿Puedo compartir la tabla?", a: "Sí, obtienes un enlace público para tu afición." },
-    ],
   },
   finalCta: {
     tagline: "Gestión Profesional",
     title: "Lleva tu liga al siguiente nivel",
     subtitle: "Comienza a profesionalizar tu torneo hoy mismo.",
     ctaPrimary: "Crear cuenta",
-    ctaSecondary: "Hablar con ventas",
+    ctaSecondary: "Ver planes",
   },
   footer: {
-    tagline: `${APP_NAME} - Plataforma de gestión deportiva.`,
+    tagline: `${APP_NAME} — Plataforma de gestión de ligas y torneos de fútbol.`,
     columns: [],
     copyright: `© {year} ${APP_NAME}. Todos los derechos reservados.`,
   },

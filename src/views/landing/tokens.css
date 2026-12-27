@@ -7,7 +7,7 @@ html {
 .landing-scope {
   color: var(--lp-text);
   background: var(--lp-bg);
-  font-family: 'Poppins', system-ui, sans-serif;
+  font-family: var(--font-poppins), 'Poppins', system-ui, sans-serif;
   line-height: 1.55;
 }
 
@@ -15,6 +15,27 @@ html {
 .landing-scope :where(h1, h2, h3) { text-wrap: balance; }
 .landing-scope :where(p, li) { text-wrap: pretty; }
 .landing-scope :where(a, button) { -webkit-tap-highlight-color: transparent; }
+
+.landing-scope .lp-skip-link {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 100;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: var(--lp-surface);
+  color: var(--lp-text);
+  border: 2px solid var(--lp-primary);
+  font-weight: 700;
+  font-size: 14px;
+  text-decoration: none;
+  transform: translateY(-200%);
+  transition: transform 150ms ease;
+}
+.landing-scope .lp-skip-link:focus-visible {
+  transform: translateY(0);
+  outline: none;
+}
 
 .landing-scope .lp-container {
   width: 100%;
@@ -27,45 +48,48 @@ html {
   .landing-scope .lp-container { padding: 0 40px; }
 }
 
-/* --- REVEAL ANIMATIONS --- */
+/* Visible immediately in SSR, no-JS, and search crawlers (zero opacity-0 gating). */
 .landing-scope .lp-reveal {
-  opacity: 0;
-  transform: translateY(30px);
-  transition: opacity 0.7s cubic-bezier(0.16, 1, 0.3, 1), 
-              transform 0.7s cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: opacity, transform;
-}
-.landing-scope .lp-reveal.is-visible {
   opacity: 1;
-  transform: translateY(0);
+  transform: none;
 }
 
-/* BOTONES INTEGRADOS CON LA APP */
+.landing-scope .lp-below-fold {
+  content-visibility: auto;
+  contain-intrinsic-size: 720px;
+}
+
+/* BOTONES INTEGRADOS CON LA APP (WCAG AA >= 4.5:1) */
 .landing-scope .lp-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 16px 28px;
+  padding: 14px 26px;
   border-radius: 14px;
   font-weight: 700;
   font-size: 15px;
   cursor: pointer;
   min-height: 48px;
-  transition: all 200ms ease;
+  transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease, color 180ms ease;
   border: 2px solid transparent;
   text-decoration: none;
 }
 
+.landing-scope .lp-btn:focus-visible {
+  outline: 3px solid var(--lp-primary);
+  outline-offset: 2px;
+}
+
 .landing-scope .lp-btn-primary {
   background: var(--lp-primary);
-  color: #fff;
-  box-shadow: 0 10px 25px -5px rgba(28, 176, 246, 0.4);
+  color: #071a26;
+  box-shadow: 0 10px 24px -8px rgba(28, 176, 246, 0.45);
 }
 
 .landing-scope .lp-btn-primary:hover {
   transform: translateY(-2px);
-  box-shadow: 0 15px 30px -5px rgba(28, 176, 246, 0.6);
+  box-shadow: 0 14px 28px -8px rgba(28, 176, 246, 0.6);
 }
 
 .landing-scope .lp-btn-ghost {
@@ -76,34 +100,37 @@ html {
 
 .landing-scope .lp-btn-ghost:hover {
   border-color: var(--lp-primary);
-  color: var(--lp-primary);
+  color: var(--lp-text);
   transform: translateY(-2px);
 }
 
-.landing-scope .lp-btn:active { 
-  transform: scale(0.97); 
+.landing-scope .lp-btn:active {
+  transform: scale(0.98);
 }
 
 /* TIPOGRAFÍA */
 .landing-scope .lp-eyebrow {
-  display: none; /* Ocultamos los eyebrows genéricos permanentemente */
+  display: none;
 }
 
 .landing-scope .lp-h2 {
-  font-size: clamp(32px, 5vw, 56px);
+  font-size: clamp(30px, 4.5vw, 50px);
   font-weight: 800;
-  line-height: 1.1;
+  line-height: 1.12;
   color: var(--lp-text);
-  margin: 16px 0 20px;
+  margin: 12px 0 18px;
 }
 
 .landing-scope .lp-lead {
-  font-size: 18px;
+  font-size: 17px;
   color: var(--lp-text-muted);
   max-width: 640px;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
   .landing-scope *, .landing-scope .lp-reveal {
     animation: none !important;
     transition: none !important;

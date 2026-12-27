@@ -1,111 +1,108 @@
-// src/components/landing/BenefitsSection.jsx
-import React, { useEffect, useRef, useState } from "react";
+import React from "react";
 import styled from "styled-components";
-import { Icon } from "@iconify/react";
+import { RiBarChartBoxLine, RiCheckboxCircleLine, RiCloseCircleLine, RiLockLine, RiShieldCheckLine } from "react-icons/ri";
 import { APP_NAME } from "../../lib/brand.js";
 import { landingCopy } from "../../views/landing/copy";
 
 const BENEFIT_EXTRA = [
   {
-    icon: "mdi:shield-check",
-    color: "#1CB0F6",
+    Icon: RiShieldCheckLine,
+    color: "#0369a1",
+    darkColor: "#38bdf8",
     bigStat: "100%",
     statLabel: "en la nube",
-    bullets: ["Acceso desde cualquier dispositivo", "Sin instalar nada", "Backup automático diario", "Multi-usuario por liga"],
+    bullets: ["Acceso desde cualquier dispositivo", "Sin instalar nada", "Respaldo en la nube", "Multi-usuario por liga"],
   },
   {
-    icon: "mdi:chart-line-up",
-    color: "#2ed573",
+    Icon: RiBarChartBoxLine,
+    color: "#15803d",
+    darkColor: "#4ade80",
     bigStat: "∞",
     statLabel: "escalabilidad",
-    bullets: ["Crece sin límites de equipos", "Agrega divisiones fácilmente", "Historial permanente", "Datos históricos por temporada"],
+    bullets: ["Crece sin límites de equipos", "Agrega divisiones fácilmente", "Historial permanente", "Datos por temporada"],
   },
   {
-    icon: "mdi:lock",
-    color: "#EC4899",
-    bigStat: "256",
-    statLabel: "bits cifrado",
-    bullets: ["Datos cifrados en tránsito", "Acceso por roles", "Registro de auditoría", "Privacidad de jugadores"],
+    Icon: RiLockLine,
+    color: "#be185d",
+    darkColor: "#f472b6",
+    bigStat: "RLS",
+    statLabel: "acceso por roles",
+    bullets: ["Datos cifrados en tránsito", "Separación estricta por liga", "Registro de auditoría", "Privacidad de jugadores"],
   },
 ];
 
-function useReveal() {
-  const [visible, setVisible] = useState(false);
-  const ref = useRef(null);
-  useEffect(() => {
-    const obs = new IntersectionObserver(
-      ([e]) => { if (e.isIntersecting) { setVisible(true); obs.disconnect(); } },
-      { threshold: 0.08 }
-    );
-    if (ref.current) obs.observe(ref.current);
-    return () => obs.disconnect();
-  }, []);
-  return [ref, visible];
-}
-
 export default function BenefitsSection() {
   const { benefits } = landingCopy;
-  const [hRef, hVisible] = useReveal();
 
   return (
     <Section id="ventajas">
-      <BgOrb style={{ top: "10%", left: "-5%" }} />
-      <BgOrb style={{ bottom: "10%", right: "-5%", background: "radial-gradient(circle, rgba(236, 72, 153, 0.08) 0%, transparent 70%)" }} />
-
       <div className="lp-container" style={{ position: "relative", zIndex: 1 }}>
-        {/* HEADER */}
-        <SectionHeader ref={hRef} className={hVisible ? "visible" : ""}>
+        <SectionHeader>
           <h2 className="lp-h2">{benefits.title}</h2>
-          <SectionLead>Tu liga merece herramientas modernas. Olvídate de los grupos de WhatsApp y las hojas de cálculo.</SectionLead>
+          <SectionLead>
+            Tu liga merece herramientas claras. Reemplaza los grupos de WhatsApp y las hojas de cálculo por un solo panel.
+          </SectionLead>
         </SectionHeader>
 
-        {/* CARDS GRID */}
         <BenGrid>
-          {BENEFIT_EXTRA.map((b, i) => (
-            <BenCard
-              key={b.statLabel}
-              accentcolor={b.color}
-              className={hVisible ? "visible" : ""}
-              style={{ transitionDelay: `${i * 100}ms` }}
-            >
-              <BenCardTop accentcolor={b.color}>
-                <BigStat>
-                  <span className="stat-num">{b.bigStat}</span>
-                  <span className="stat-label">{b.statLabel}</span>
-                </BigStat>
-                <BenIcon><Icon icon={b.icon} /></BenIcon>
-              </BenCardTop>
+          {BENEFIT_EXTRA.map((b, i) => {
+            const BenefitIcon = b.Icon;
+            return (
+              <BenCard key={b.statLabel} $accent={b.color} $darkAccent={b.darkColor}>
+                <BenCardTop>
+                  <BigStat>
+                    <span className="stat-num">{b.bigStat}</span>
+                    <span className="stat-label">{b.statLabel}</span>
+                  </BigStat>
+                  <BenefitIcon size={36} className="ben-icon" aria-hidden="true" />
+                </BenCardTop>
 
-              <BenCardBody>
-                <h3 className="ben-title">{benefits.cards[i]?.title || "Beneficio"}</h3>
-                <p className="ben-text">{benefits.cards[i]?.text || ""}</p>
-                <BulletList accentcolor={b.color}>
-                  {b.bullets.map((bullet) => (
-                    <li key={bullet}>
-                      <span className="bullet-dot" />
-                      {bullet}
-                    </li>
-                  ))}
-                </BulletList>
-              </BenCardBody>
-            </BenCard>
-          ))}
+                <BenCardBody>
+                  <h3 className="ben-title">{benefits.cards[i]?.title || "Beneficio"}</h3>
+                  <p className="ben-text">{benefits.cards[i]?.text || ""}</p>
+                  <BulletList>
+                    {b.bullets.map((bullet) => (
+                      <li key={bullet}>
+                        <span className="bullet-dot" aria-hidden="true" />
+                        {bullet}
+                      </li>
+                    ))}
+                  </BulletList>
+                </BenCardBody>
+              </BenCard>
+            );
+          })}
         </BenGrid>
 
-        {/* COMPARATIVA */}
-        <CompareSection className={hVisible ? "visible" : ""}>
+        <CompareSection>
           <CompareTitle>¿Por qué {APP_NAME} y no una hoja de cálculo?</CompareTitle>
           <CompareGrid>
-            <CompareCol bad>
-              <ColHeader>❌ Excel / WhatsApp</ColHeader>
-              {["Errores manuales de cálculo", "Difícil de compartir", "Sin historial de cambios", "Solo tú puedes editarlo", "Imposible en móvil"].map(t => (
-                <CompareItem key={t} bad>{t}</CompareItem>
+            <CompareCol $bad>
+              <ColHeader>
+                <RiCloseCircleLine aria-hidden="true" className="bad-icon" /> Excel / WhatsApp
+              </ColHeader>
+              {[
+                "Errores manuales de cálculo",
+                "Difícil de compartir y mantener al día",
+                "Sin historial estructurado de cambios",
+                "Dependencia de una sola persona",
+                "Incómodo de operar en móvil",
+              ].map((t) => (
+                <CompareItem key={t}>{t}</CompareItem>
               ))}
             </CompareCol>
-            <CompareDivider />
+            <CompareDivider aria-hidden="true" />
             <CompareCol>
-              <ColHeader>✅ {APP_NAME}</ColHeader>
-              {["Cálculo automático e instantáneo", "Enlace público compartible", "Historial completo por partido", "Multi-usuario con roles", "100% responsive en móvil"].map(t => (
+              <ColHeader>
+                <RiCheckboxCircleLine aria-hidden="true" className="good-icon" /> {APP_NAME}
+              </ColHeader>
+              {[
+                "Cálculo automático de tabla y goleo",
+                "Enlace público compartible por WhatsApp",
+                "Historial completo por partido y temporada",
+                "Multi-usuario con roles (manager y delegado)",
+                "100% responsivo en móvil y escritorio",
+              ].map((t) => (
                 <CompareItem key={t}>{t}</CompareItem>
               ))}
             </CompareCol>
@@ -116,46 +113,27 @@ export default function BenefitsSection() {
   );
 }
 
-// ─── STYLED ──────────────────────────────
 const Section = styled.section`
   position: relative;
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  padding: clamp(40px, 6vh, 80px) 0;
+  padding: clamp(56px, 8vh, 96px) 0;
   background: var(--lp-bg);
   overflow: hidden;
   box-sizing: border-box;
-  scroll-margin-top: 40px;
-`;
-
-const BgOrb = styled.div`
-  position: absolute;
-  width: 500px;
-  height: 500px;
-  background: radial-gradient(circle, rgba(28, 176, 246, 0.07) 0%, transparent 70%);
-  border-radius: 50%;
-  pointer-events: none;
+  scroll-margin-top: 64px;
 `;
 
 const SectionHeader = styled.div`
   text-align: center;
   max-width: 700px;
-  margin: 0 auto clamp(40px, 6vh, 72px);
-  opacity: 0;
-  transform: translateY(24px);
-  transition: opacity 0.7s ease, transform 0.7s ease;
-  &.visible { opacity: 1; transform: none; }
+  margin: 0 auto clamp(36px, 5vh, 56px);
 `;
-
-
 
 const SectionLead = styled.p`
   font-size: 17px;
   color: var(--lp-text-muted);
   line-height: 1.65;
   margin: 12px auto 0;
-  max-width: 520px;
+  max-width: 560px;
 `;
 
 const BenGrid = styled.div`
@@ -167,20 +145,21 @@ const BenGrid = styled.div`
   @media (max-width: 900px) { grid-template-columns: 1fr; }
 `;
 
-const BenCard = styled.div`
+const BenCard = styled.article`
+  --ben-accent: ${({ $accent }) => $accent};
   background: var(--lp-surface);
   border: 1px solid var(--lp-border);
-  border-radius: 24px;
+  border-radius: 22px;
   overflow: hidden;
-  opacity: 0;
-  transform: translateY(28px);
-  transition: opacity 0.6s ease, transform 0.6s ease, border-color 200ms, box-shadow 200ms;
+  transition: border-color 200ms ease, transform 200ms ease;
 
-  &.visible { opacity: 1; transform: none; }
+  .landing-scope[data-theme="dark"] & {
+    --ben-accent: ${({ $darkAccent }) => $darkAccent};
+  }
+
   &:hover {
-    border-color: ${({ accentcolor }) => accentcolor}55;
-    box-shadow: 0 20px 48px -16px ${({ accentcolor }) => accentcolor}22;
-    transform: translateY(-4px);
+    border-color: var(--ben-accent);
+    transform: translateY(-3px);
   }
 `;
 
@@ -188,9 +167,13 @@ const BenCardTop = styled.div`
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  padding: 28px;
-  background: ${({ accentcolor }) => accentcolor}0D;
-  border-bottom: 1px solid ${({ accentcolor }) => accentcolor}22;
+  padding: 24px;
+  background: rgba(28, 176, 246, 0.08);
+  border-bottom: 1px solid var(--lp-border);
+
+  .ben-icon {
+    color: var(--ben-accent);
+  }
 `;
 
 const BigStat = styled.div`
@@ -198,7 +181,7 @@ const BigStat = styled.div`
   flex-direction: column;
 
   .stat-num {
-    font-size: 52px;
+    font-size: 46px;
     font-weight: 900;
     color: var(--lp-text);
     line-height: 1;
@@ -210,20 +193,15 @@ const BigStat = styled.div`
     text-transform: uppercase;
     letter-spacing: 0.08em;
     color: var(--lp-text-muted);
-    margin-top: 4px;
+    margin-top: 6px;
   }
 `;
 
-const BenIcon = styled.div`
-  font-size: 40px;
-  line-height: 1;
-`;
-
 const BenCardBody = styled.div`
-  padding: 24px 28px;
+  padding: 24px;
 
   .ben-title { font-size: 20px; font-weight: 800; color: var(--lp-text); margin: 0 0 8px; }
-  .ben-text  { font-size: 14px; color: var(--lp-text-muted); line-height: 1.6; margin: 0 0 20px; }
+  .ben-text { font-size: 14px; color: var(--lp-text-muted); line-height: 1.6; margin: 0 0 18px; }
 `;
 
 const BulletList = styled.ul`
@@ -247,24 +225,19 @@ const BulletList = styled.ul`
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: ${({ accentcolor }) => accentcolor};
+    background: var(--ben-accent);
     flex-shrink: 0;
   }
 `;
 
-const CompareSection = styled.div`
-  opacity: 0;
-  transform: translateY(20px);
-  transition: opacity 0.7s ease 0.3s, transform 0.7s ease 0.3s;
-  &.visible { opacity: 1; transform: none; }
-`;
+const CompareSection = styled.div``;
 
 const CompareTitle = styled.h3`
   font-size: 22px;
   font-weight: 800;
   color: var(--lp-text);
   text-align: center;
-  margin: 0 0 32px;
+  margin: 0 0 24px;
 `;
 
 const CompareDivider = styled.div`
@@ -275,7 +248,6 @@ const CompareDivider = styled.div`
 const CompareGrid = styled.div`
   display: grid;
   grid-template-columns: 1fr auto 1fr;
-  gap: 0;
   background: var(--lp-surface);
   border: 1px solid var(--lp-border);
   border-radius: 20px;
@@ -289,26 +261,29 @@ const CompareGrid = styled.div`
 
 const CompareCol = styled.div`
   padding: 24px 28px;
-  background: ${({ bad }) => bad ? "rgba(255, 107, 107, 0.04)" : "rgba(46, 213, 115, 0.04)"};
+  background: ${({ $bad }) => ($bad ? "rgba(220, 38, 38, 0.04)" : "rgba(22, 163, 74, 0.04)")};
 `;
 
 const ColHeader = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 16px;
   font-weight: 800;
   color: var(--lp-text);
-  margin-bottom: 16px;
+  margin-bottom: 14px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--lp-border);
+
+  .bad-icon { color: #dc2626; font-size: 20px; }
+  .good-icon { color: #16a34a; font-size: 20px; }
 `;
 
 const CompareItem = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 10px;
   padding: 10px 0;
   font-size: 14px;
   font-weight: 600;
-  color: ${({ bad }) => bad ? "#ff6b6b" : "#2ed573"};
+  color: var(--lp-text);
   border-bottom: 1px solid var(--lp-border);
   &:last-child { border-bottom: none; }
 `;

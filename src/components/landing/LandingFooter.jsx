@@ -1,161 +1,89 @@
+import Link from "next/link";
 import React from "react";
+import { RiFootballLine } from "react-icons/ri";
 import { landingCopy } from "../../views/landing/copy";
 import { BrandLogo } from "../atomos/BrandLogo.jsx";
 
-// ─── Nav links estructurales del footer ─────────────────────────────────────
 const FOOTER_SECTIONS = [
   {
     title: "Producto",
     links: [
       { label: "Funcionalidades", href: "#producto" },
       { label: "Cómo funciona", href: "#como-funciona" },
+      { label: "Vista de la app", href: "#preview" },
       { label: "Planes", href: "#planes" },
-      { label: "Preguntas frecuentes", href: "#faq" },
     ],
   },
   {
     title: "Plataforma",
     links: [
-      { label: "Crear una liga", href: "#" },
-      { label: "Registrar equipo", href: "#" },
-      { label: "Tabla pública", href: "#" },
-      { label: "Resultados en vivo", href: "#" },
-    ],
-  },
-  {
-    title: "Empresa",
-    links: [
-      { label: "Acerca de", href: "#" },
-      { label: "Contacto", href: "#" },
-      { label: "Privacidad", href: "#" },
-      { label: "Términos de uso", href: "#" },
+      { label: "Iniciar sesión", href: "/login", isInternalRoute: true },
+      { label: "Ventajas", href: "#ventajas" },
+      { label: "Testimonios", href: "#testimonios" },
+      { label: "Preguntas frecuentes", href: "#faq" },
     ],
   },
 ];
 
-// ─── Stats de prueba social ──────────────────────────────────────────────────
-const STATS = [
-  { value: "+120", label: "Ligas activas" },
-  { value: "+1,800", label: "Equipos registrados" },
-  { value: "+42 k", label: "Partidos jugados" },
+const PLATFORM_HIGHLIGHTS = [
+  "Fútbol 7, rápido y 11",
+  "Rol de juegos y cédulas",
+  "Tablas públicas en tiempo real",
 ];
 
-export default function LandingFooter() {
+export default function LandingFooter({ initialMetrics = null }) {
   const { footer } = landingCopy;
-  const year = new Date().getFullYear();
-
-  // Usar columnas del copy si existen, si no, las estructurales
-  const sections =
-    footer.columns && footer.columns.length > 0
-      ? footer.columns
-      : FOOTER_SECTIONS;
+  const year = 2026;
+  const hasRealMetrics =
+    initialMetrics &&
+    Object.values(initialMetrics).some((value) => Number.isFinite(value) && value > 0);
 
   return (
-    <footer
-      className="
-        relative
-        bg-[var(--lp-surface)]
-        border-t border-[var(--lp-border)]
-        pt-20 pb-8
-        overflow-hidden
-      "
-    >
-      {/* ── Glow ambiental sutil ── */}
-      <div
-        aria-hidden="true"
-        className="
-          pointer-events-none absolute -top-48 left-1/2
-          -translate-x-1/2 w-[800px] h-[400px]
-          rounded-full opacity-[0.04]
-          bg-[var(--lp-text)]
-          blur-[120px]
-        "
-      />
-
-      <div className="lp-container relative z-10">
-
-        {/* ── Bloque superior: marca + stats ── */}
-        <div className="
-          grid grid-cols-1 gap-12
-          md:grid-cols-[1.6fr_1fr_1fr_1fr]
-          md:gap-10
-          pb-14
-          border-b border-[var(--lp-border)]
-        ">
-          {/* Marca */}
-          <div className="flex flex-col gap-5">
-            {/* Logo */}
-            <a
-              href="#"
-              className="inline-flex items-center group w-fit max-w-full"
-            >
-              <BrandLogo
-                className="h-auto w-[148px] max-w-full transition-transform duration-200 group-hover:scale-105"
-              />
+    <footer className="lp-footer">
+      <div className="lp-container">
+        <div className="lp-footer-grid">
+          <div className="lp-footer-brand">
+            <a href="#top" className="lp-footer-logo-link">
+              <BrandLogo className="lp-footer-logo" />
             </a>
 
-            {/* Tagline */}
-            <p className="
-              text-[var(--lp-text-muted)]
-              text-[14px] leading-relaxed
-              max-w-[240px]
-            ">
-              {footer.tagline}
-            </p>
+            <p className="lp-footer-tagline">{footer.tagline}</p>
 
-            {/* Stats compactos */}
-            <ul className="flex flex-col gap-3 mt-1" aria-label="Métricas de la plataforma">
-              {STATS.map((s) => (
-                <li key={s.label} className="flex items-baseline gap-2">
-                  <span className="
-                    text-[var(--lp-text)]
-                    font-bold text-[15px] tabular-nums
-                  ">
-                    {s.value}
-                  </span>
-                  <span className="
-                    text-[var(--lp-text-muted)]
-                    text-[13px]
-                  ">
-                    {s.label}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            {hasRealMetrics ? (
+              <ul className="lp-footer-stats" aria-label="Métricas de la plataforma">
+                {landingCopy.hero.stats.slice(0, 3).map((s) => (
+                  <li key={s.key}>
+                    <span className="val">
+                      {Number(initialMetrics[s.key] || 0).toLocaleString("es-MX")}
+                    </span>
+                    <span className="lbl">{s.label}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <ul className="lp-footer-highlights" aria-label="Características principales">
+                {PLATFORM_HIGHLIGHTS.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            )}
           </div>
 
-          {/* Columnas de navegación */}
-          {sections.map((col) => (
-            <nav
-              key={col.title}
-              aria-label={`Sección ${col.title}`}
-            >
-              <h2 className="
-                text-[var(--lp-text)]
-                font-semibold text-[13px] tracking-wide
-                mb-5
-              ">
-                {col.title}
-              </h2>
-              <ul className="flex flex-col gap-[10px]" role="list">
-                {(col.links || []).map((l) => (
+          {FOOTER_SECTIONS.map((col) => (
+            <nav key={col.title} aria-label={`Sección ${col.title}`}>
+              <h3 className="lp-footer-col-title">{col.title}</h3>
+              <ul className="lp-footer-links">
+                {col.links.map((l) => (
                   <li key={l.label}>
-                    <a
-                      href={l.href}
-                      className="footer-nav-link
-                        text-[var(--lp-text-muted)]
-                        text-[14px] font-medium
-                        inline-block
-                        transition-all duration-200
-                        hover:text-[var(--lp-text)]
-                        focus-visible:outline-none
-                        focus-visible:ring-2 focus-visible:ring-[var(--lp-border)]
-                        focus-visible:ring-offset-2
-                        rounded-sm
-                      "
-                    >
-                      {l.label}
-                    </a>
+                    {l.isInternalRoute ? (
+                      <Link href={l.href} className="footer-nav-link">
+                        {l.label}
+                      </Link>
+                    ) : (
+                      <a href={l.href} className="footer-nav-link">
+                        {l.label}
+                      </a>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -163,46 +91,124 @@ export default function LandingFooter() {
           ))}
         </div>
 
-        {/* ── Barra inferior: copyright + crédito ── */}
-        <div className="
-          flex flex-col gap-3
-          sm:flex-row sm:items-center sm:justify-between
-          pt-7
-          text-[13px] text-[var(--lp-text-muted)]
-        ">
-          <span className="tabular-nums">
-            {footer.copyright.replace("{year}", year)}
-          </span>
-
-          <span className="flex items-center gap-1.5 select-none">
-            <span
-              aria-hidden="true"
-              className="text-base leading-none"
-            >
-              ⚽
-            </span>
-            Hecho con pasión por el fútbol amateur
+        <div className="lp-footer-bottom">
+          <span>{footer.copyright.replace("{year}", String(year))}</span>
+          <span className="lp-footer-credit">
+            <RiFootballLine aria-hidden="true" />
+            Hecho para el fútbol amateur en México
           </span>
         </div>
       </div>
 
-      {/* ── Estilo de hover con translate (GPU-accelerated) ── */}
       <style>{`
+        .landing-scope .lp-footer {
+          background: var(--lp-surface);
+          border-top: 1px solid var(--lp-border);
+          padding: 64px 0 28px;
+        }
+        .landing-scope .lp-footer-grid {
+          display: grid;
+          grid-template-columns: 1.6fr 1fr 1fr;
+          gap: 40px;
+          padding-bottom: 40px;
+          border-bottom: 1px solid var(--lp-border);
+        }
+        .landing-scope .lp-footer-brand {
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+        }
+        .landing-scope .lp-footer-logo-link {
+          display: inline-flex;
+          width: fit-content;
+        }
+        .landing-scope .lp-footer-logo {
+          width: 148px;
+          height: auto;
+        }
+        .landing-scope .lp-footer-tagline {
+          margin: 0;
+          color: var(--lp-text-muted);
+          font-size: 14px;
+          line-height: 1.6;
+          max-width: 280px;
+        }
+        .landing-scope .lp-footer-stats,
+        .landing-scope .lp-footer-highlights {
+          list-style: none;
+          margin: 4px 0 0;
+          padding: 0;
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          font-size: 13px;
+          color: var(--lp-text-muted);
+        }
+        .landing-scope .lp-footer-stats li {
+          display: flex;
+          align-items: baseline;
+          gap: 8px;
+        }
+        .landing-scope .lp-footer-stats .val {
+          color: var(--lp-text);
+          font-weight: 800;
+          font-size: 15px;
+          font-variant-numeric: tabular-nums;
+        }
+        .landing-scope .lp-footer-col-title {
+          margin: 0 0 16px;
+          color: var(--lp-text);
+          font-weight: 700;
+          font-size: 13px;
+          letter-spacing: 0.04em;
+          text-transform: uppercase;
+        }
+        .landing-scope .lp-footer-links {
+          list-style: none;
+          margin: 0;
+          padding: 0;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+        }
         .landing-scope .footer-nav-link {
-          transform: translateX(0);
+          color: var(--lp-text-muted);
+          font-size: 14px;
+          font-weight: 500;
+          text-decoration: none;
+          display: inline-block;
+          transition: color 180ms ease, transform 180ms ease;
         }
         .landing-scope .footer-nav-link:hover {
+          color: var(--lp-text);
           transform: translateX(3px);
         }
+        .landing-scope .footer-nav-link:focus-visible {
+          outline: 2px solid var(--lp-primary);
+          outline-offset: 2px;
+          border-radius: 4px;
+        }
+        .landing-scope .lp-footer-bottom {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          padding-top: 22px;
+          font-size: 13px;
+          color: var(--lp-text-muted);
+        }
+        .landing-scope .lp-footer-credit {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+        }
         @media (max-width: 767px) {
-          .landing-scope footer .lp-container > div:first-of-type {
-            grid-template-columns: 1fr 1fr;
-          }
+          .landing-scope .lp-footer-grid { grid-template-columns: 1fr 1fr; }
+          .landing-scope .lp-footer-brand { grid-column: 1 / -1; }
         }
         @media (max-width: 480px) {
-          .landing-scope footer .lp-container > div:first-of-type {
-            grid-template-columns: 1fr;
-          }
+          .landing-scope .lp-footer-grid { grid-template-columns: 1fr; }
         }
       `}</style>
     </footer>
