@@ -7,7 +7,7 @@ export const revalidate = 0;
 
 export const metadata = {
   robots: { follow: false, index: false },
-  title: "Gestion de Managers | Bracket App",
+  title: "Gestión de Managers",
 };
 
 export default async function AdminManagersPage() {

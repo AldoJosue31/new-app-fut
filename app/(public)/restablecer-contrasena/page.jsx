@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const metadata = {
   robots: { follow: false, index: false },
-  title: "Restablecer contraseña | Bracket App",
+  title: "Restablecer contraseña",
 };
 
 export default async function ResetPasswordPage({ searchParams }) {

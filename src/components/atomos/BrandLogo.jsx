@@ -24,7 +24,12 @@ const artwork = {
   },
 };
 
-export function BrandLogo({ variant = "horizontal", alt = APP_NAME, className }) {
+export function BrandLogo({
+  variant = "horizontal",
+  alt = APP_NAME,
+  className,
+  priority = false,
+}) {
   const theme = useThemeStore((state) => state.theme);
   const { original, onLight, width, height } = artwork[variant];
 
@@ -35,6 +40,8 @@ export function BrandLogo({ variant = "horizontal", alt = APP_NAME, className })
       width={width}
       height={height}
       className={className}
+      decoding="async"
+      fetchPriority={priority ? "high" : undefined}
     />
   );
 }

@@ -7,7 +7,7 @@ export const revalidate = 0;
 
 export const metadata = {
   robots: { follow: false, index: false },
-  title: "Invitacion de Delegado | Bracket App",
+  title: "Invitación de Delegado",
 };
 
 export default async function DelegateInvitationPage({ params }) {

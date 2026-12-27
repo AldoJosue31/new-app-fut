@@ -1,3 +1,10 @@
+import Link from "next/link";
+
+export const metadata = {
+  robots: { follow: false, index: false },
+  title: "Página no encontrada",
+};
+
 export default function PublicNotFound() {
   return (
     <main
@@ -12,9 +19,9 @@ export default function PublicNotFound() {
         textAlign: "center",
       }}
     >
-      <h1>Pagina no encontrada</h1>
-      <p>El enlace no existe o ya no esta disponible.</p>
-      <a href="/">Volver al inicio</a>
+      <h1>Página no encontrada</h1>
+      <p>El enlace no existe o ya no está disponible.</p>
+      <Link href="/">Volver al inicio</Link>
     </main>
   );
 }

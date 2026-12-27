@@ -1,128 +1,113 @@
-// src/components/landing/FeaturesStrip.jsx
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import styled from "styled-components";
-import { Icon } from "@iconify/react";
+import {
+  RiCalendarCheckLine,
+  RiCheckLine,
+  RiFlashlightLine,
+  RiLineChartLine,
+  RiTeamLine,
+  RiTrophyLine,
+} from "react-icons/ri";
 import { landingCopy } from "../../views/landing/copy";
 
 const ICONS = {
-  trophy:   "mdi:trophy-variant",
-  team:     "mdi:account-group",
-  calendar: "mdi:calendar-check",
-  chart:    "mdi:chart-bar",
+  trophy: RiTrophyLine,
+  team: RiTeamLine,
+  calendar: RiCalendarCheckLine,
+  chart: RiLineChartLine,
 };
 
 const FEATURE_DETAILS = {
-  trophy:   { color: "#FFD700", preview: ["Liguilla", "Torneo doble", "Repechaje automático", "Bracket visual"] },
-  team:     { color: "#1CB0F6", preview: ["Plantillas ilimitadas", "Control de dorsales", "Foto de jugador", "Transferencias"] },
-  calendar: { color: "#2ed573", preview: ["Cédulas imprimibles", "Resultados en línea", "Historial de partidos", "Árbitros asignados"] },
-  chart:    { color: "#EC4899", preview: ["Tabla en tiempo real", "Goleadores", "Tarjetas", "Exportar PDF"] },
+  trophy: { color: "#b45309", darkColor: "#fbbf24", preview: ["Liguilla", "Torneo doble", "Repechaje automático", "Cuadro visual"] },
+  team: { color: "#0369a1", darkColor: "#38bdf8", preview: ["Plantillas ilimitadas", "Control de dorsales", "Foto de jugador", "Transferencias"] },
+  calendar: { color: "#15803d", darkColor: "#4ade80", preview: ["Cédulas imprimibles", "Resultados en línea", "Historial de partidos", "Árbitros asignados"] },
+  chart: { color: "#be185d", darkColor: "#f472b6", preview: ["Tabla en tiempo real", "Goleadores", "Tarjetas", "Exportar PDF"] },
 };
-
-function useReveal() {
-  const [visible, setVisible] = useState(false);
-  const ref = useRef(null);
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      ([e]) => { if (e.isIntersecting) { setVisible(true); observer.disconnect(); } },
-      { threshold: 0.1 }
-    );
-    if (ref.current) observer.observe(ref.current);
-    return () => observer.disconnect();
-  }, []);
-  return [ref, visible];
-}
 
 export default function FeaturesStrip() {
   const { features } = landingCopy;
   const [hovered, setHovered] = useState(null);
-  const [sRef, sVisible] = useReveal();
 
   return (
     <Section id="producto">
-      {/* Glow de fondo */}
-      <BgGlow />
+      <BgGlow aria-hidden="true" />
 
       <div className="lp-container" style={{ position: "relative", zIndex: 1 }}>
-        {/* Header */}
-        <SectionHeader ref={sRef} className={sVisible ? "visible" : ""}>
+        <SectionHeader>
           <h2 className="lp-h2">{features.title}</h2>
-          <SectionLead>Cada herramienta diseñada para que organices tu liga con precisión profesional, sin complicaciones técnicas.</SectionLead>
+          <SectionLead>
+            Cada herramienta está diseñada para que organices tu liga de fútbol con precisión, sin hojas de cálculo dispersas.
+          </SectionLead>
         </SectionHeader>
 
-        {/* Grid de Features */}
         <FeatGrid>
           {features.items.map((item, i) => {
             const detail = FEATURE_DETAILS[item.icon];
+            const FeatureIcon = ICONS[item.icon];
             const isHovered = hovered === i;
             return (
               <FeatCard
                 key={item.title}
-                accentcolor={detail.color}
-                className={sVisible ? "visible" : ""}
-                style={{ transitionDelay: `${i * 80}ms` }}
+                $accent={detail.color}
+                $darkAccent={detail.darkColor}
                 onMouseEnter={() => setHovered(i)}
                 onMouseLeave={() => setHovered(null)}
               >
-                {/* Resplandor interno al hover */}
-                <CardGlow accentcolor={detail.color} className={isHovered ? "show" : ""} />
+                <CardGlow className={`feat-glow${isHovered ? " show" : ""}`} aria-hidden="true" />
 
-                <IconWrap accentcolor={detail.color}>
-                  <Icon icon={ICONS[item.icon]} width={28} height={28} />
+                <IconWrap aria-hidden="true">
+                  <FeatureIcon size={26} />
                 </IconWrap>
 
                 <CardTitle>{item.title}</CardTitle>
                 <CardText>{item.text}</CardText>
 
-                {/* Lista de detalles */}
                 <DetailList>
                   {detail.preview.map((d) => (
                     <li key={d}>
-                      <CheckIcon accentcolor={detail.color}>
-                        <Icon icon="mdi:check-bold" width={14} />
+                      <CheckIcon aria-hidden="true">
+                        <RiCheckLine size={15} />
                       </CheckIcon>
                       {d}
                     </li>
                   ))}
                 </DetailList>
 
-                <CardFooter accentcolor={detail.color}>
-                  Incluido en todos los planes →
+                <CardFooter>
+                  Disponible desde tu panel
                 </CardFooter>
               </FeatCard>
             );
           })}
         </FeatGrid>
 
-        {/* Banner informativo */}
         <InfoBanner>
-          <span className="ib-icon"><Icon icon="mdi:lightning-bolt" /></span>
-          <span className="ib-text">Todas las funciones disponibles desde el primer día, sin configuración técnica</span>
+          <RiFlashlightLine className="ib-icon" aria-hidden="true" />
+          <span className="ib-text">
+            Todas las herramientas de gestión deportiva reunidas en un solo flujo de trabajo
+          </span>
         </InfoBanner>
       </div>
     </Section>
   );
 }
 
-// ─── KEYFRAMES ───────────────────────────
-// ─── STYLED ──────────────────────────────
 const Section = styled.section`
   position: relative;
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  padding: clamp(40px, 6vh, 80px) 0;
+  padding: clamp(56px, 8vh, 96px) 0;
   background: var(--lp-bg);
   overflow: hidden;
   box-sizing: border-box;
-  scroll-margin-top: 40px;
+  scroll-margin-top: 64px;
 `;
 
 const BgGlow = styled.div`
   position: absolute;
-  top: 0; left: 50%;
+  top: 0;
+  left: 50%;
   transform: translateX(-50%);
   width: 800px;
-  height: 400px;
+  height: 360px;
   background: radial-gradient(ellipse, rgba(28, 176, 246, 0.06) 0%, transparent 70%);
   pointer-events: none;
 `;
@@ -130,14 +115,8 @@ const BgGlow = styled.div`
 const SectionHeader = styled.div`
   text-align: center;
   max-width: 700px;
-  margin: 0 auto clamp(40px, 6vh, 72px);
-  opacity: 0;
-  transform: translateY(24px);
-  transition: opacity 0.7s ease, transform 0.7s ease;
-  &.visible { opacity: 1; transform: none; }
+  margin: 0 auto clamp(36px, 5vh, 60px);
 `;
-
-
 
 const SectionLead = styled.p`
   font-size: 17px;
@@ -153,77 +132,72 @@ const FeatGrid = styled.div`
   gap: 20px;
 
   @media (max-width: 1100px) { grid-template-columns: repeat(2, 1fr); }
-  @media (max-width: 560px)  { grid-template-columns: 1fr; }
+  @media (max-width: 560px) { grid-template-columns: 1fr; }
 `;
 
-const FeatCard = styled.div`
+const FeatCard = styled.article`
+  --feat-accent: ${({ $accent }) => $accent};
   position: relative;
+  display: flex;
+  flex-direction: column;
   background: var(--lp-surface);
   border: 1px solid var(--lp-border);
   border-radius: 20px;
-  padding: 32px 28px;
+  padding: 28px 24px;
   overflow: hidden;
-  cursor: default;
-  opacity: 0;
-  transform: translateY(28px);
-  transition:
-    opacity 0.6s ease,
-    transform 0.6s ease,
-    border-color 200ms ease,
-    box-shadow 200ms ease;
+  transition: border-color 200ms ease, box-shadow 200ms ease, transform 200ms ease;
 
-  &.visible {
-    opacity: 1;
-    transform: none;
+  .landing-scope[data-theme="dark"] & {
+    --feat-accent: ${({ $darkAccent }) => $darkAccent};
   }
 
   &:hover {
-    border-color: ${({ accentcolor }) => accentcolor}55;
-    box-shadow: 0 20px 48px -16px ${({ accentcolor }) => accentcolor}33;
-    transform: translateY(-4px);
+    border-color: var(--feat-accent);
+    box-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.35);
+    transform: translateY(-3px);
   }
 `;
 
 const CardGlow = styled.div`
   position: absolute;
   inset: 0;
-  background: ${({ accentcolor }) => accentcolor};
+  background: var(--feat-accent);
   opacity: 0;
-  transition: opacity 300ms ease;
+  transition: opacity 250ms ease;
   pointer-events: none;
   &.show { opacity: 0.05; }
 `;
 
 const IconWrap = styled.div`
-  width: 56px;
-  height: 56px;
-  border-radius: 16px;
-  background: ${({ accentcolor }) => accentcolor}1A;
-  border: 1px solid ${({ accentcolor }) => accentcolor}33;
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  background: rgba(28, 176, 246, 0.1);
+  border: 1px solid var(--lp-border);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: ${({ accentcolor }) => accentcolor};
-  margin-bottom: 20px;
+  color: var(--feat-accent);
+  margin-bottom: 18px;
 `;
 
 const CardTitle = styled.h3`
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 800;
   color: var(--lp-text);
-  margin: 0 0 10px;
+  margin: 0 0 8px;
 `;
 
 const CardText = styled.p`
   font-size: 14px;
   color: var(--lp-text-muted);
   line-height: 1.6;
-  margin: 0 0 24px;
+  margin: 0 0 20px;
 `;
 
 const DetailList = styled.ul`
   list-style: none;
-  margin: 0 0 24px;
+  margin: 0 0 20px;
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -240,18 +214,17 @@ const DetailList = styled.ul`
 `;
 
 const CheckIcon = styled.span`
-  font-size: 11px;
-  font-weight: 900;
-  color: ${({ accentcolor }) => accentcolor};
+  display: inline-flex;
+  color: var(--feat-accent);
   flex-shrink: 0;
 `;
 
 const CardFooter = styled.div`
   font-size: 12px;
   font-weight: 700;
-  color: ${({ accentcolor }) => accentcolor};
+  color: var(--feat-accent);
   margin-top: auto;
-  padding-top: 20px;
+  padding-top: 16px;
   border-top: 1px solid var(--lp-border);
 `;
 
@@ -259,16 +232,23 @@ const InfoBanner = styled.div`
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
-  margin-top: clamp(28px, 4vh, 56px);
-  padding: 18px 32px;
+  gap: 10px;
+  margin: clamp(28px, 4vh, 48px) auto 0;
+  padding: 16px 24px;
   background: var(--lp-surface);
   border: 1px solid var(--lp-border);
   border-radius: 14px;
-  max-width: 600px;
-  margin-left: auto;
-  margin-right: auto;
+  max-width: 640px;
 
-  .ib-icon { font-size: 20px; }
-  .ib-text { font-size: 14px; font-weight: 600; color: var(--lp-text-muted); }
+  .ib-icon {
+    font-size: 20px;
+    color: var(--lp-primary);
+    flex-shrink: 0;
+  }
+  .ib-text {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--lp-text-muted);
+    text-align: center;
+  }
 `;

@@ -184,39 +184,40 @@ test.afterAll(async () => {
   server?.close();
 });
 
-test("removes background from PNG, JPEG, WebP portraits and PNG logo with no image egress", async ({ page, browserName }) => {
-  test.setTimeout(browserName === "firefox" ? 720_000 : 180_000);
-  const externalRequests = [];
-  await page.route("**/*", async (route) => {
-    const reqUrl = route.request().url();
-    if (reqUrl === MODEL_CONFIG.url) {
-      externalRequests.push({ url: reqUrl, method: route.request().method() });
-      await route.fulfill({
-        status: 200,
-        contentType: "application/octet-stream",
-        headers: { "Access-Control-Allow-Origin": "*" },
-        body: modelBuffer,
-      });
-      return;
-    }
-    if (reqUrl.startsWith(baseUrl) || reqUrl.startsWith("blob:") || reqUrl.startsWith("data:")) {
-      await route.continue();
-      return;
-    }
-    externalRequests.push({ url: reqUrl, method: route.request().method(), blocked: true });
-    await route.abort();
-  });
+const BG_REMOVAL_FORMAT_CASES = [
+  { name: "portrait.png", mime: "image/png", type: "person", fixtureKey: "pngPortrait" },
+  { name: "portrait.jpg", mime: "image/jpeg", type: "person", fixtureKey: "jpegPortrait" },
+  { name: "portrait.webp", mime: "image/webp", type: "person", fixtureKey: "webpPortrait" },
+  { name: "logo.png", mime: "image/png", type: "logo", fixtureKey: "pngLogo" },
+];
 
-  await page.goto(baseUrl);
+for (const item of BG_REMOVAL_FORMAT_CASES) {
+  test(`removes background from ${item.name} with no image egress`, async ({ page, browserName }) => {
+    test.setTimeout(browserName === "firefox" ? 300_000 : 120_000);
+    // Each format runs in an isolated BrowserContext with its own egress log.
+    const externalRequests = [];
+    await page.route("**/*", async (route) => {
+      const reqUrl = route.request().url();
+      if (reqUrl === MODEL_CONFIG.url) {
+        externalRequests.push({ url: reqUrl, method: route.request().method() });
+        await route.fulfill({
+          status: 200,
+          contentType: "application/octet-stream",
+          headers: { "Access-Control-Allow-Origin": "*" },
+          body: modelBuffer,
+        });
+        return;
+      }
+      if (reqUrl.startsWith(baseUrl) || reqUrl.startsWith("blob:") || reqUrl.startsWith("data:")) {
+        await route.continue();
+        return;
+      }
+      externalRequests.push({ url: reqUrl, method: route.request().method(), blocked: true });
+      await route.abort();
+    });
 
-  const cases = [
-    { name: "portrait.png", mime: "image/png", type: "person", b64: fixtures.pngPortrait },
-    { name: "portrait.jpg", mime: "image/jpeg", type: "person", b64: fixtures.jpegPortrait },
-    { name: "portrait.webp", mime: "image/webp", type: "person", b64: fixtures.webpPortrait },
-    { name: "logo.png", mime: "image/png", type: "logo", b64: fixtures.pngLogo },
-  ];
+    await page.goto(baseUrl);
 
-  for (const item of cases) {
     const result = await page.evaluate(async (input) => {
       const { removeBackground } = await import("/bg/index.js");
       const raw = atob(input.b64);
@@ -255,7 +256,12 @@ test("removes background from PNG, JPEG, WebP portraits and PNG logo with no ima
         stages,
         outB64: btoa(b64),
       };
-    }, item);
+    }, {
+      name: item.name,
+      mime: item.mime,
+      type: item.type,
+      b64: fixtures[item.fixtureKey],
+    });
 
     expect(result.mime).toBe("image/png");
     expect(result.size).toBeGreaterThan(100);
@@ -269,14 +275,14 @@ test("removes background from PNG, JPEG, WebP portraits and PNG logo with no ima
     );
     expect(stats.cornerMeanAlpha).toBeLessThan(40);
     expect(stats.centerMeanAlpha).toBeGreaterThan(200);
-  }
 
-  // Only the single pinned read-only GET for the ONNX model is allowed outside loopback.
-  expect(externalRequests).toHaveLength(1);
-  expect(externalRequests[0].url).toBe(MODEL_CONFIG.url);
-  expect(externalRequests[0].method).toBe("GET");
-  expect(externalRequests[0].blocked).toBeUndefined();
-});
+    // Only the single pinned read-only GET for the ONNX model is allowed outside loopback.
+    expect(externalRequests).toHaveLength(1);
+    expect(externalRequests[0].url).toBe(MODEL_CONFIG.url);
+    expect(externalRequests[0].method).toBe("GET");
+    expect(externalRequests[0].blocked).toBeUndefined();
+  });
+}
 
 test("rejects malformed inputs and tampered model bytes cleanly, then recovers", async ({ page, browserName }) => {
   test.setTimeout(browserName === "firefox" ? 300_000 : 120_000);
@@ -363,7 +369,10 @@ test("rejects malformed inputs and tampered model bytes cleanly, then recovers",
 });
 
 test("cancels in-flight inference immediately via worker termination and recovers cleanly", async ({ page, browserName }) => {
-  test.setTimeout(browserName === "firefox" ? 300_000 : 120_000);
+  // This test performs two independent cold ONNX WASM worker startups on the same page:
+  // (1) load, verify SHA-256, create session, and reach "inferring" before terminating the worker,
+  // (2) initialize a fresh second worker/session and complete a full recovery inference on logo.png.
+  test.setTimeout(browserName === "firefox" ? 480_000 : 120_000);
   await page.route(MODEL_CONFIG.url, async (route) => {
     await route.fulfill({
       status: 200,
@@ -387,12 +396,6 @@ test("cancels in-flight inference immediately via worker termination and recover
     const controller = new AbortController();
     let abortAt = 0;
     const stages = [];
-    const fallbackTimer = setTimeout(() => {
-      if (!controller.signal.aborted) {
-        abortAt = performance.now();
-        controller.abort();
-      }
-    }, 15000);
 
     let cancelError = null;
     try {
@@ -401,7 +404,6 @@ test("cancels in-flight inference immediately via worker termination and recover
         onProgress: (stage) => {
           stages.push(stage);
           if (stage === "inferring" && !controller.signal.aborted) {
-            clearTimeout(fallbackTimer);
             setTimeout(() => {
               if (!controller.signal.aborted) {
                 abortAt = performance.now();
@@ -413,10 +415,8 @@ test("cancels in-flight inference immediately via worker termination and recover
       });
     } catch (err) {
       cancelError = { name: err.name, code: err.code || null, message: err.message || String(err) };
-    } finally {
-      clearTimeout(fallbackTimer);
     }
-    const cancelLatencyMs = Math.round(Math.max(0, performance.now() - abortAt));
+    const cancelLatencyMs = abortAt > 0 ? Math.round(Math.max(0, performance.now() - abortAt)) : -1;
 
     const t0 = performance.now();
     const out = await removeBackground(new File([toBytes(logoB64)], "logo.png", { type: "image/png" }), "logo");
@@ -437,9 +437,11 @@ test("cancels in-flight inference immediately via worker termination and recover
     };
   }, { portraitB64: fixtures.pngPortrait, logoB64: fixtures.pngLogo });
 
+  expect(outcome.stages).toContain("inferring");
   expect(outcome.cancelError).not.toBeNull();
   expect(outcome.cancelError.code).toBe("BG_REMOVAL_CANCELLED");
   expect(outcome.cancelError.name).toBe("AbortError");
+  expect(outcome.cancelLatencyMs).toBeGreaterThanOrEqual(0);
   expect(outcome.cancelLatencyMs).toBeLessThan(1000);
   expect(outcome.recoverType).toBe("image/png");
   expect(outcome.recoverSize).toBeGreaterThan(100);

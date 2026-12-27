@@ -7,7 +7,7 @@ export const revalidate = 0;
 
 export const metadata = {
   robots: { follow: false, index: false },
-  title: "Mi Liga | Bracket App",
+  title: "Mi Liga",
 };
 
 export default async function LeagueTabPage({ params }) {
