@@ -9,7 +9,7 @@ export const landingCopy = {
       { label: "Proceso", href: "#como-funciona" },
       { label: "App", href: "#preview" },
       { label: "Ventajas", href: "#ventajas" },
-      { label: "Testimonios", href: "#testimonios" },
+      { label: "Flujos", href: "#flujos" },
       { label: "Precios", href: "#planes" },
       { label: "FAQ", href: "#faq" },
     ],
@@ -87,13 +87,6 @@ export const landingCopy = {
       },
     ],
   },
-  testimonial: {
-    quote:
-      `Con ${APP_NAME} dejamos atrás las hojas de cálculo y ahora Green Sport tiene calendario, resultados y tabla en un solo lugar. Los equipos siempre saben qué sigue.`,
-    author: "Felipe Gonzalez",
-    role: "Administrador de Liga",
-    league: "Green Sport",
-  },
   pricing: {
     eyebrow: "",
     title: "Precios transparentes",
@@ -126,7 +119,7 @@ export const landingCopy = {
         divisions: "2 Divisiones",
         prices: {
           monthly: { amount: 1050 },
-          semester: { amount: 5100, save: 400, percent: "6.3%" },
+          semester: { amount: 5900, save: 400, percent: "6.3%" },
           annual: { amount: 10800, save: 1800, percent: "14.3%" },
         },
         features: [
@@ -184,7 +177,7 @@ export const landingCopy = {
         prices: {
           monthly: { amount: 2600 },
           semester: { amount: 14500, save: 1100, percent: "7.1%" },
-          annual: { amount: 27000, save: 4200, percent: "13.9%" },
+          annual: { amount: 27000, save: 4200, percent: "13.5%" },
         },
         features: [
           "Gestión de 6 a 8 divisiones",

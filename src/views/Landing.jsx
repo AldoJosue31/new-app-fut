@@ -5,14 +5,13 @@ import React, { useEffect, useMemo } from "react";
 import styled from "styled-components";
 import "./landing/tokens.css";
 import { useThemeStore } from "../store/ThemeStore";
-import { BRAND_MARK } from "../lib/brand.js";
 
 import LandingHeader from "../components/landing/LandingHeader";
 import HeroSection from "../components/landing/HeroSection";
 import FeaturesStrip from "../components/landing/FeaturesStrip";
 import HowItWorks from "../components/landing/HowItWorks";
 import BenefitsSection from "../components/landing/BenefitsSection";
-import TestimonialSection from "../components/landing/TestimonialSection";
+import LeagueWorkflowsSection from "../components/landing/LeagueWorkflowsSection";
 import PricingSection from "../components/landing/PricingSection";
 import FAQSection from "../components/landing/FAQSection";
 import FinalCTA from "../components/landing/FinalCTA";
@@ -26,12 +25,12 @@ const TeamCardPreview = dynamic(
 const LiveAppPreview = () => {
   const mockTeam = {
     id: "demo-1",
-    name: "AFC Kravitt",
-    color: "#F9743B",
-    logo_url: BRAND_MARK,
-    delegate_name: "Aldo García",
+    name: "Equipo Demo Norte",
+    color: "#1CB0F6",
+    logo_url: null,
+    delegate_name: "Delegado de ejemplo",
     status: "Activo",
-    players: new Array(15).fill({}),
+    players: new Array(12).fill({}),
   };
 
   return (
@@ -40,9 +39,12 @@ const LiveAppPreview = () => {
         <h2 className="lp-h2" style={{ textAlign: "center" }}>
           Así se ve tu liga por dentro
         </h2>
-        <p className="lp-lead" style={{ textAlign: "center", margin: "0 auto 36px" }}>
+        <p className="lp-lead" style={{ textAlign: "center", margin: "0 auto 16px" }}>
           La misma interfaz clara y práctica que usarás con tus equipos y delegados cada jornada.
         </p>
+        <DemoNoticeWrap>
+          <span className="demo-notice">Ejemplo ilustrativo · Datos ficticios</span>
+        </DemoNoticeWrap>
 
         <AppWindow>
           <div className="window-header" aria-hidden="true">
@@ -105,7 +107,7 @@ export default function Landing({ initialMetrics = null }) {
         <div className="lp-below-fold"><HowItWorks /></div>
         <div className="lp-below-fold"><LiveAppPreview /></div>
         <div className="lp-below-fold"><BenefitsSection /></div>
-        <div className="lp-below-fold"><TestimonialSection /></div>
+        <div className="lp-below-fold"><LeagueWorkflowsSection /></div>
         <div className="lp-below-fold"><PricingSection /></div>
         <div className="lp-below-fold"><FAQSection /></div>
         <div className="lp-below-fold"><FinalCTA initialMetrics={initialMetrics} /></div>
@@ -121,6 +123,29 @@ const PreviewWrapper = styled.section`
   background: var(--lp-surface);
   box-sizing: border-box;
   scroll-margin-top: 64px;
+`;
+
+const DemoNoticeWrap = styled.div`
+  display: flex;
+  justify-content: center;
+  margin: 0 auto 28px;
+
+  .demo-notice {
+    display: inline-block;
+    font-size: 12px;
+    font-weight: 700;
+    color: #0c4a6e;
+    background: #e0f2fe;
+    border: 1px solid #7dd3fc;
+    padding: 5px 12px;
+    border-radius: 999px;
+
+    .landing-scope[data-theme="dark"] & {
+      color: #e0f2fe;
+      background: #0c4a6e;
+      border-color: #38bdf8;
+    }
+  }
 `;
 
 const AppWindow = styled.div`

@@ -19,7 +19,7 @@ const FOOTER_SECTIONS = [
     links: [
       { label: "Iniciar sesión", href: "/login", isInternalRoute: true },
       { label: "Ventajas", href: "#ventajas" },
-      { label: "Testimonios", href: "#testimonios" },
+      { label: "Flujos", href: "#flujos" },
       { label: "Preguntas frecuentes", href: "#faq" },
     ],
   },
