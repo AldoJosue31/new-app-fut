@@ -4,16 +4,16 @@ test.use({ javaScriptEnabled: false });
 
 const serverRenderedRoutes = [
   {
+    pathname: "/",
+    expectedText: /Gestiona tu liga de fútbol/i,
+  },
+  {
     pathname: "/landing",
-    expectedText: /Gestiona tu liga de fÃºtbol/i,
+    expectedText: /Gestiona tu liga de fútbol/i,
   },
   {
     pathname: "/login",
     expectedText: /Ingresar/i,
-  },
-  {
-    pathname: "/share/standings/invalido",
-    expectedText: /No pudimos encontrar el torneo/i,
   },
   {
     pathname: "/delegate/invitation/invalido",
@@ -30,11 +30,21 @@ for (const route of serverRenderedRoutes) {
     });
 
     expect(response?.status()).toBe(200);
-    const expectedText =
-      route.pathname === "/landing"
-        ? /Gestiona tu liga/i
-        : route.expectedText;
-    await expect(page.getByText(expectedText).first()).toBeVisible();
+    await expect(page.getByText(route.expectedText).first()).toBeVisible();
     await expect(page.locator("#modal-root")).toHaveCount(1);
   });
 }
+
+test("/share/standings/invalido returns HTTP 404 with noindex and serialized fallback", async ({
+  page,
+}) => {
+  const response = await page.goto("/share/standings/invalido", {
+    waitUntil: "domcontentloaded",
+  });
+
+  expect(response?.status()).toBe(404);
+  const body = await response.text();
+  expect(body).toMatch(/noindex/i);
+  expect(body).toMatch(/Torneo no encontrado/i);
+  expect(body).toMatch(/No pudimos encontrar el torneo/i);
+});

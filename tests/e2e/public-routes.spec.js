@@ -4,26 +4,32 @@ const publicRoutes = [
   {
     pathname: "/",
     expectedText: /Gestiona tu liga de fútbol/i,
+    expectedStatus: 200,
   },
   {
     pathname: "/landing",
     expectedText: /Gestiona tu liga de fútbol/i,
+    expectedStatus: 200,
   },
   {
     pathname: "/login",
     expectedText: /Ingresar/i,
+    expectedStatus: 200,
   },
   {
     pathname: "/share/standings/invalido",
     expectedText: /No pudimos encontrar el torneo/i,
+    expectedStatus: 404,
   },
   {
     pathname: "/invitation/invalido",
     expectedText: /El enlace esta incompleto/i,
+    expectedStatus: 200,
   },
   {
     pathname: "/delegate/invitation/invalido",
     expectedText: /El enlace esta incompleto/i,
+    expectedStatus: 200,
   },
 ];
 
@@ -51,7 +57,7 @@ for (const route of publicRoutes) {
       waitUntil: "domcontentloaded",
     });
 
-    expect(response?.status()).toBe(200);
+    expect(response?.status()).toBe(route.expectedStatus);
     const expectedText =
       ["/", "/landing"].includes(route.pathname)
         ? /Gestiona tu liga/i
@@ -128,7 +134,7 @@ test("unknown routes render the application 404", async ({ page }) => {
   expect(response?.status()).toBe(404);
   await expect(
     page.getByRole("heading", {
-      name: "Pagina no encontrada",
+      name: "Página no encontrada",
       exact: true,
     }),
   ).toBeVisible();
@@ -146,7 +152,7 @@ test("unknown routes render the application 404", async ({ page }) => {
   expect(reloadResponse?.status()).toBe(404);
   await expect(
     page.getByRole("heading", {
-      name: "Pagina no encontrada",
+      name: "Página no encontrada",
       exact: true,
     }),
   ).toBeVisible();
