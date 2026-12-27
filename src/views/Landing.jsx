@@ -1,87 +1,64 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import React, { useEffect, useMemo } from "react";
 import styled from "styled-components";
 import "./landing/tokens.css";
 import { useThemeStore } from "../store/ThemeStore";
-import { BRAND_MARK } from "../lib/brand.js";
 
-// Componentes de la Landing
 import LandingHeader from "../components/landing/LandingHeader";
 import HeroSection from "../components/landing/HeroSection";
 import FeaturesStrip from "../components/landing/FeaturesStrip";
 import HowItWorks from "../components/landing/HowItWorks";
 import BenefitsSection from "../components/landing/BenefitsSection";
-import TestimonialSection from "../components/landing/TestimonialSection";
+import LeagueWorkflowsSection from "../components/landing/LeagueWorkflowsSection";
 import PricingSection from "../components/landing/PricingSection";
 import FAQSection from "../components/landing/FAQSection";
 import FinalCTA from "../components/landing/FinalCTA";
 import LandingFooter from "../components/landing/LandingFooter";
 
-// COMPONENTES REALES DE LA APP PARA EL PREVIEW
-import { TeamCard } from "../components/organismos/equipos/TeamCard";
+const TeamCardPreview = dynamic(
+  () => import("../components/organismos/equipos/TeamCard").then((m) => m.TeamCard),
+  { ssr: true },
+);
 
-// --- ANIMACIONES SCROLL ---
-const ScrollReveal = ({ children, delay = 0 }) => {
-  const [isVisible, setIsVisible] = useState(false);
-  const ref = useRef(null);
-
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          setIsVisible(true);
-          observer.unobserve(entry.target);
-        }
-      },
-      { threshold: 0.1, rootMargin: "0px 0px -50px 0px" }
-    );
-    if (ref.current) observer.observe(ref.current);
-    return () => observer.disconnect();
-  }, []);
-
-  return (
-    <div ref={ref} className={`lp-reveal ${isVisible ? "is-visible" : ""}`} style={{ transitionDelay: `${delay}ms` }}>
-      {children}
-    </div>
-  );
-};
-
-// --- PREVIEW EN VIVO DE LA APP ---
 const LiveAppPreview = () => {
-  // Usamos datos de demostración vibrantes para ilustrar el componente real
   const mockTeam = {
     id: "demo-1",
-    name: "AFC Kravitt",
-    color: "#F9743B",
-    logo_url: BRAND_MARK,
-    delegate_name: "Aldo García",
+    name: "Equipo Demo Norte",
+    color: "#1CB0F6",
+    logo_url: null,
+    delegate_name: "Delegado de ejemplo",
     status: "Activo",
-    players: new Array(15).fill({}),
+    players: new Array(12).fill({}),
   };
 
   return (
     <PreviewWrapper id="preview">
       <div className="lp-container">
-        <h2 className="lp-h2" style={{ textAlign: 'center' }}>Así se ve tu liga por dentro</h2>
-        <p className="lp-lead" style={{ textAlign: 'center', margin: '0 auto 40px' }}>
-          No usamos imágenes falsas. Experimenta la misma interfaz limpia y profesional que verán tú y tus equipos.
+        <h2 className="lp-h2" style={{ textAlign: "center" }}>
+          Así se ve tu liga por dentro
+        </h2>
+        <p className="lp-lead" style={{ textAlign: "center", margin: "0 auto 16px" }}>
+          La misma interfaz clara y práctica que usarás con tus equipos y delegados cada jornada.
         </p>
-        
+        <DemoNoticeWrap>
+          <span className="demo-notice">Ejemplo ilustrativo · Datos ficticios</span>
+        </DemoNoticeWrap>
+
         <AppWindow>
-          <div className="window-header">
-            <span className="dot close"></span>
-            <span className="dot min"></span>
-            <span className="dot max"></span>
+          <div className="window-header" aria-hidden="true">
+            <span className="dot close" />
+            <span className="dot min" />
+            <span className="dot max" />
           </div>
           <div className="window-body">
-             {/* Renderizamos el componente real de tu App */}
-             <TeamCard 
-               team={mockTeam} 
-               onClick={() => {}} 
-               onDelete={() => {}} 
-               onEdit={() => {}} 
-             />
+            <TeamCardPreview
+              team={mockTeam}
+              onView={() => {}}
+              onDelete={() => {}}
+              onEdit={() => {}}
+            />
           </div>
         </AppWindow>
       </div>
@@ -89,20 +66,24 @@ const LiveAppPreview = () => {
   );
 };
 
-export default function Landing() {
+export default function Landing({ initialMetrics = null }) {
   const { theme, themeStyle } = useThemeStore();
 
-  const landingVars = useMemo(() => {
-    return {
+  const landingVars = useMemo(
+    () => ({
       "--lp-primary": themeStyle.primary,
       "--lp-bg": themeStyle.bgtotal,
       "--lp-surface": themeStyle.bgcards,
       "--lp-text": themeStyle.text,
       "--lp-text-muted": themeStyle.colorSubtitle,
       "--lp-border": themeStyle.bg4,
-      "--lp-shadow": theme === 'dark' ? "0 24px 48px -12px rgba(0,0,0,0.5)" : "0 24px 48px -12px rgba(28, 176, 246, 0.15)",
-    };
-  }, [theme, themeStyle]);
+      "--lp-shadow":
+        theme === "dark"
+          ? "0 24px 48px -12px rgba(0,0,0,0.5)"
+          : "0 24px 48px -12px rgba(15, 23, 42, 0.12)",
+    }),
+    [theme, themeStyle],
+  );
 
   useEffect(() => {
     const prev = document.body.style.background;
@@ -114,38 +95,57 @@ export default function Landing() {
 
   return (
     <div className="landing-scope" data-theme={theme} style={landingVars}>
+      <a href="#main-content" className="lp-skip-link">
+        Saltar al contenido principal
+      </a>
+
       <LandingHeader />
-      
-      <main>
-        <ScrollReveal delay={0}><HeroSection /></ScrollReveal>
-        <ScrollReveal delay={100}><FeaturesStrip /></ScrollReveal>
-        <ScrollReveal delay={150}><HowItWorks /></ScrollReveal>
-        
-        {/* Reemplazamos el ProductShowcase genérico por el interactivo */}
-        <ScrollReveal delay={150}>
-          <LiveAppPreview />
-        </ScrollReveal>
-        
-        <ScrollReveal delay={150}><BenefitsSection /></ScrollReveal>
-        <ScrollReveal delay={150}><TestimonialSection /></ScrollReveal>
-        <ScrollReveal delay={150}><PricingSection /></ScrollReveal>
-        <ScrollReveal delay={150}><FAQSection /></ScrollReveal>
-        <ScrollReveal delay={100}><FinalCTA /></ScrollReveal>
+
+      <main id="main-content">
+        <HeroSection initialMetrics={initialMetrics} />
+        <div className="lp-below-fold"><FeaturesStrip /></div>
+        <div className="lp-below-fold"><HowItWorks /></div>
+        <div className="lp-below-fold"><LiveAppPreview /></div>
+        <div className="lp-below-fold"><BenefitsSection /></div>
+        <div className="lp-below-fold"><LeagueWorkflowsSection /></div>
+        <div className="lp-below-fold"><PricingSection /></div>
+        <div className="lp-below-fold"><FAQSection /></div>
+        <div className="lp-below-fold"><FinalCTA initialMetrics={initialMetrics} /></div>
       </main>
-      
-      <LandingFooter />
+
+      <div className="lp-below-fold"><LandingFooter initialMetrics={initialMetrics} /></div>
     </div>
   );
 }
 
 const PreviewWrapper = styled.section`
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  padding: clamp(40px, 6vh, 80px) 0;
-  background: var(--lp-bg);
+  padding: clamp(56px, 8vh, 96px) 0;
+  background: var(--lp-surface);
   box-sizing: border-box;
-  scroll-margin-top: 40px;
+  scroll-margin-top: 64px;
+`;
+
+const DemoNoticeWrap = styled.div`
+  display: flex;
+  justify-content: center;
+  margin: 0 auto 28px;
+
+  .demo-notice {
+    display: inline-block;
+    font-size: 12px;
+    font-weight: 700;
+    color: #0c4a6e;
+    background: #e0f2fe;
+    border: 1px solid #7dd3fc;
+    padding: 5px 12px;
+    border-radius: 999px;
+
+    .landing-scope[data-theme="dark"] & {
+      color: #e0f2fe;
+      background: #0c4a6e;
+      border-color: #38bdf8;
+    }
+  }
 `;
 
 const AppWindow = styled.div`
@@ -163,10 +163,10 @@ const AppWindow = styled.div`
     display: flex;
     gap: 8px;
     border-bottom: 1px solid var(--lp-border);
-    
+
     .dot {
-      width: 12px;
-      height: 12px;
+      width: 11px;
+      height: 11px;
       border-radius: 50%;
       &.close { background: #ff5f56; }
       &.min { background: #ffbd2e; }
@@ -179,5 +179,6 @@ const AppWindow = styled.div`
     display: flex;
     justify-content: center;
     background: var(--lp-bg);
+    min-height: 310px;
   }
 `;

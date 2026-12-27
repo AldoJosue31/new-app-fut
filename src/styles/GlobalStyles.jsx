@@ -12,7 +12,7 @@ export const GlobalStyles = createGlobalStyle`
         margin: 0;
         padding: 0;
         background-color: ${({ theme }) => theme.bgtotal};
-        font-family: 'Poppins', sans-serif;
+        font-family: var(--font-poppins), 'Poppins', sans-serif;
         color: aliceblue;
         
         /* Oculta scroll horizontal forzosamente */

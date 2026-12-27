@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { RiFingerprintLine } from "react-icons/ri";
 import styled from "styled-components";
 
-import { getPasskeyErrorMessage, supportsPasskeys } from "../../../lib/auth/passkeys.js";
+import { getPasskeyErrorMessage, isProtectedPasskey, supportsPasskeys } from "../../../lib/auth/passkeys.js";
 import { supabase } from "../../../lib/supabase/browserClient.js";
 import { BtnNormal } from "../../moleculas/BtnNormal.jsx";
 
@@ -53,6 +53,8 @@ export default function PasskeySettings() {
   };
 
   const remove = async (id) => {
+    const selected = passkeys.find((key) => key.id === id);
+    if (!selected || isProtectedPasskey(selected.created_at)) return;
     if (!window.confirm("¿Eliminar esta llave de acceso de tu cuenta?")) return;
     setPendingAction(id);
     setFeedback(null);
@@ -93,13 +95,15 @@ export default function PasskeySettings() {
               {passkeys.map((passkey) => {
                 const name = passkey.friendly_name || "Llave de acceso";
                 const createdAt = dateFormat.format(new Date(passkey.created_at));
+                const protectedKey = isProtectedPasskey(passkey.created_at);
                 return (
                   <li key={passkey.id}>
                     <div>
                       <strong>{name}</strong>
                       <small>Creada el {createdAt}</small>
+                      {protectedKey && <small>Conservada durante la migración. Crea y prueba una llave nueva para este dominio.</small>}
                     </div>
-                    <RemoveButton type="button" disabled={!!pendingAction}
+                    <RemoveButton type="button" disabled={protectedKey || !!pendingAction}
                       aria-label={`Eliminar ${name}, creada el ${createdAt}`}
                       onClick={() => remove(passkey.id)}>
                       {pendingAction === passkey.id ? "Eliminando…" : "Eliminar"}
@@ -169,5 +173,5 @@ const RemoveButton = styled.button`
   text-decoration: underline;
   text-underline-offset: 3px;
 
-  &:disabled { cursor: wait; opacity: 0.7; }
+  &:disabled { cursor: not-allowed; opacity: 0.7; }
 `;

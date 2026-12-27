@@ -11,7 +11,7 @@ import { useTorneoStandingsLogic } from "../hooks/useTorneoStandingsLogic";
 import { useThemeStore } from "../store/ThemeStore";
 import { GlobalStyles } from "../styles/GlobalStyles";
 import { v } from "../styles/variables";
-import { BiLockAlt, BiErrorCircle, BiTrophy, BiFootball } from "react-icons/bi"; 
+import { BiErrorCircle, BiTrophy, BiFootball } from "react-icons/bi"; 
 import { RiGitBranchLine } from "react-icons/ri";
 
 const parseTournamentConfig = (torneo = {}) => {
@@ -116,7 +116,8 @@ export const PublicStandings = ({
         setError(null);
         const parsedTournamentId = Number(torneoId);
         if (!Number.isInteger(parsedTournamentId) || parsedTournamentId <= 0) {
-          throw new Error("ID de torneo inválido");
+          if (!ignore) setError("NOT_FOUND");
+          return;
         }
 
         const { data: rawBundle, error: bundleError } = await supabase.rpc(
@@ -128,12 +129,14 @@ export const PublicStandings = ({
         const publicBundle = publicPhotoBundle(rawBundle);
 
         if (!publicBundle?.success) {
-          if (publicBundle?.locked) {
-            setError("LOCKED");
+          // Anti-enumeración en cliente: un torneo bloqueado se presenta igual que uno inexistente.
+          if (publicBundle?.locked || /no encontrado/i.test(String(publicBundle?.message || ""))) {
+            setError("NOT_FOUND");
             return;
           }
 
-          throw new Error(publicBundle?.message || "Torneo no encontrado");
+          setError("TEMPORARY_ERROR");
+          return;
         }
 
         if (!ignore) {
@@ -147,7 +150,7 @@ export const PublicStandings = ({
 
       } catch (err) {
         console.error("Error fetching public data:", err);
-        if (!ignore) setError("ERROR_GENERIC");
+        if (!ignore) setError("TEMPORARY_ERROR");
       } finally {
         if (!ignore) setLoading(false);
       }
@@ -193,11 +196,11 @@ export const PublicStandings = ({
         <ThemeProvider theme={themeStyle}>
             <GlobalStyles />
             <ErrorContainer>
-                {error === "LOCKED" ? (
+                {error === "TEMPORARY_ERROR" ? (
                     <>
-                        <BiLockAlt className="icon lock" />
-                        <h2>Enlace Privado</h2>
-                        <p>El administrador ha desactivado el acceso público.</p>
+                        <BiErrorCircle className="icon error" />
+                        <h2>Tabla temporalmente no disponible</h2>
+                        <p>No pudimos cargar el torneo en este momento. Intenta nuevamente en unos minutos.</p>
                     </>
                 ) : (
                     <>
@@ -293,7 +296,12 @@ export const PublicStandings = ({
         </Content>
         
         <Footer>
-            <p>Powered by Bracket App</p>
+            <p>
+                Gestionado con{" "}
+                <a href="https://bracketunity.com/" rel="noopener">
+                    Bracket Unity
+                </a>
+            </p>
         </Footer>
       </PublicContainer>
     </ThemeProvider>
@@ -401,8 +409,14 @@ const Content = styled.main`
 const Footer = styled.footer`
     margin-top: 40px;
     padding: 20px;
-    opacity: 0.4;
-    font-size: 0.8rem;
+    opacity: 0.72;
+    font-size: 0.85rem;
+
+    a {
+        color: inherit;
+        font-weight: 600;
+        text-decoration: underline;
+    }
 `;
 
 const ErrorContainer = styled.div`
@@ -417,7 +431,6 @@ const ErrorContainer = styled.div`
     padding: 20px;
     
     .icon { font-size: 4rem; margin-bottom: 20px; opacity: 0.8; }
-    .lock { color: ${v.naranja}; }
     .error { color: ${v.rojo}; }
     h2 { font-size: 2rem; margin-bottom: 10px; }
     p { opacity: 0.6; font-size: 1.1rem; }

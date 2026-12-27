@@ -7,7 +7,7 @@ export const revalidate = 0;
 
 export const metadata = {
   robots: { follow: false, index: false },
-  title: "Configuracion | Bracket App",
+  title: "Configuración",
 };
 
 const serializeSearch = (searchParams) => {

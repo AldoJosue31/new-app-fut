@@ -1,46 +1,36 @@
-// src/components/landing/FinalCTA.jsx
-import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import React from "react";
 import styled from "styled-components";
+import { RiCheckLine, RiCloudLine, RiShieldCheckLine, RiSmartphoneLine } from "react-icons/ri";
 import { landingCopy } from "../../views/landing/copy";
-
-function useReveal() {
-  const [visible, setVisible] = useState(false);
-  const ref = useRef(null);
-  useEffect(() => {
-    const obs = new IntersectionObserver(
-      ([e]) => { if (e.isIntersecting) { setVisible(true); obs.disconnect(); } },
-      { threshold: 0.08 }
-    );
-    if (ref.current) obs.observe(ref.current);
-    return () => obs.disconnect();
-  }, []);
-  return [ref, visible];
-}
 
 const FEATURES_CHECKLIST = [
   "Sin tarjeta de crédito para empezar",
-  "Acceso completo durante el período de prueba",
-  "Calendario automático desde el primer día",
-  "Soporte en español incluido",
-  "Cancela cuando quieras, sin penalizaciones",
-  "Exporta tus datos en cualquier momento",
+  "Rol de juegos y jornadas organizadas",
+  "Cédulas arbitrales listas para imprimir",
+  "Soporte en español",
+  "Tabla de posiciones y goleo en línea",
+  "Exportación de datos desde tu panel",
 ];
 
-export default function FinalCTA() {
+const CAPABILITY_TILES = [
+  { title: "Fútbol 7, rápido y 11", label: "Formatos soportados" },
+  { title: "Rol de juegos", label: "Calendario y jornadas" },
+  { title: "Cédulas arbitrales", label: "Registro y exportación" },
+  { title: "Liguilla y repechaje", label: "Tablas y cuadro" },
+];
+
+export default function FinalCTA({ initialMetrics = null }) {
   const { finalCta } = landingCopy;
-  const [hRef, hVisible] = useReveal();
+  const hasRealMetrics =
+    initialMetrics &&
+    Object.values(initialMetrics).some((value) => Number.isFinite(value) && value > 0);
 
   return (
     <Section>
-      <BgMesh />
       <div className="lp-container" style={{ position: "relative", zIndex: 1, width: "100%" }}>
-        <CTACard ref={hRef} className={hVisible ? "visible" : ""}>
-          {/* Decoración de fondo */}
-          <CardDecor1 />
-          <CardDecor2 />
-
+        <CTACard>
           <CardBody>
-            {/* Left */}
             <CTALeft>
               <h2 className="cta-title">{finalCta.title}</h2>
               <p className="cta-subtitle">{finalCta.subtitle}</p>
@@ -48,53 +38,48 @@ export default function FinalCTA() {
               <ChecklistGrid>
                 {FEATURES_CHECKLIST.map((f) => (
                   <CheckItem key={f}>
-                    <CheckMark>✓</CheckMark>
+                    <CheckMark aria-hidden="true">
+                      <RiCheckLine size={13} />
+                    </CheckMark>
                     {f}
                   </CheckItem>
                 ))}
               </ChecklistGrid>
 
               <CTABtns>
-                <a href="/login" className="lp-btn lp-btn-primary" id="final-cta-primary">
+                <Link href="/login" className="lp-btn lp-btn-primary" id="final-cta-primary">
                   {finalCta.ctaPrimary} →
-                </a>
+                </Link>
                 <a href="#planes" className="lp-btn lp-btn-ghost" id="final-cta-secondary">
-                  Ver planes
+                  {finalCta.ctaSecondary}
                 </a>
               </CTABtns>
 
               <TrustLine>
-                <TrustBadge>🔒 Seguro</TrustBadge>
-                <TrustBadge>☁️ En la nube</TrustBadge>
-                <TrustBadge>📱 Mobile-first</TrustBadge>
+                <TrustBadge><RiShieldCheckLine aria-hidden="true" /> Seguro</TrustBadge>
+                <TrustBadge><RiCloudLine aria-hidden="true" /> En la nube</TrustBadge>
+                <TrustBadge><RiSmartphoneLine aria-hidden="true" /> Móvil y escritorio</TrustBadge>
               </TrustLine>
             </CTALeft>
 
-            {/* Right: mini stats */}
             <CTARight>
               <StatsPanel>
-                <StatBig>
-                  <span className="sb-num">+120</span>
-                  <span className="sb-label">Ligas activas</span>
-                </StatBig>
-                <StatBig>
-                  <span className="sb-num">+1,800</span>
-                  <span className="sb-label">Equipos registrados</span>
-                </StatBig>
-                <StatBig>
-                  <span className="sb-num">+42k</span>
-                  <span className="sb-label">Partidos jugados</span>
-                </StatBig>
-                <StatBig>
-                  <span className="sb-num">99.9%</span>
-                  <span className="sb-label">Disponibilidad</span>
-                </StatBig>
+                {hasRealMetrics
+                  ? landingCopy.hero.stats.map((s) => (
+                      <StatBig key={s.key}>
+                        <span className="sb-num">
+                          {Number(initialMetrics[s.key] || 0).toLocaleString("es-MX")}
+                        </span>
+                        <span className="sb-label">{s.label}</span>
+                      </StatBig>
+                    ))
+                  : CAPABILITY_TILES.map((tile) => (
+                      <StatBig key={tile.title}>
+                        <span className="sb-title">{tile.title}</span>
+                        <span className="sb-label">{tile.label}</span>
+                      </StatBig>
+                    ))}
               </StatsPanel>
-
-              <QuoteBox>
-                <QuoteText>"La mejor inversión que hicimos para nuestra liga."</QuoteText>
-                <QuoteAuthor>— Aldo García, Liga Municipal</QuoteAuthor>
-              </QuoteBox>
             </CTARight>
           </CardBody>
         </CTACard>
@@ -103,97 +88,51 @@ export default function FinalCTA() {
   );
 }
 
-// ─── KEYFRAMES ───────────────────────────
-// ─── STYLED ──────────────────────────────
 const Section = styled.section`
   position: relative;
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  padding: clamp(40px, 6vh, 80px) 0;
-  background: var(--lp-surface);
+  padding: clamp(56px, 8vh, 96px) 0;
+  background: var(--lp-bg);
   overflow: hidden;
   box-sizing: border-box;
-  scroll-margin-top: 40px;
-`;
-
-const BgMesh = styled.div`
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(ellipse at 20% 50%, rgba(28, 176, 246, 0.06) 0%, transparent 50%),
-    radial-gradient(ellipse at 80% 50%, rgba(99, 102, 241, 0.06) 0%, transparent 50%);
-  pointer-events: none;
 `;
 
 const CTACard = styled.div`
   position: relative;
-  border-radius: 28px;
-  background: var(--lp-bg);
+  border-radius: 24px;
+  background: var(--lp-surface);
   border: 1px solid var(--lp-border);
   overflow: hidden;
-  box-shadow: 0 32px 64px -24px rgba(0,0,0,0.3);
-  opacity: 0;
-  transform: translateY(32px);
-  transition: opacity 0.8s ease, transform 0.8s ease;
-  &.visible { opacity: 1; transform: none; }
-`;
-
-const CardDecor1 = styled.div`
-  position: absolute;
-  top: -100px;
-  right: -100px;
-  width: 400px;
-  height: 400px;
-  background: radial-gradient(circle, rgba(28, 176, 246, 0.1) 0%, transparent 70%);
-  border-radius: 50%;
-  pointer-events: none;
-`;
-
-const CardDecor2 = styled.div`
-  position: absolute;
-  bottom: -80px;
-  left: -80px;
-  width: 300px;
-  height: 300px;
-  background: radial-gradient(circle, rgba(99, 102, 241, 0.08) 0%, transparent 70%);
-  border-radius: 50%;
-  pointer-events: none;
+  box-shadow: var(--lp-shadow);
 `;
 
 const CardBody = styled.div`
-  position: relative;
-  z-index: 1;
   display: grid;
   grid-template-columns: 1.2fr 1fr;
-  gap: 0;
 
-  @media (max-width: 900px) {
-    grid-template-columns: 1fr;
-  }
+  @media (max-width: 900px) { grid-template-columns: 1fr; }
 `;
 
 const CTALeft = styled.div`
-  padding: 56px 48px;
+  padding: 48px 44px;
   border-right: 1px solid var(--lp-border);
 
   .cta-title {
-    font-size: clamp(32px, 4vw, 52px);
+    font-size: clamp(28px, 3.8vw, 44px);
     font-weight: 900;
     color: var(--lp-text);
-    margin: 8px 0 16px;
-    line-height: 1.05;
-    letter-spacing: -0.03em;
+    margin: 0 0 14px;
+    line-height: 1.08;
+    letter-spacing: -0.02em;
   }
   .cta-subtitle {
-    font-size: 17px;
+    font-size: 16px;
     color: var(--lp-text-muted);
-    margin: 0 0 36px;
+    margin: 0 0 28px;
     line-height: 1.6;
   }
 
   @media (max-width: 900px) {
-    padding: 40px 28px;
+    padding: 32px 24px;
     border-right: none;
     border-bottom: 1px solid var(--lp-border);
   }
@@ -202,8 +141,8 @@ const CTALeft = styled.div`
 const ChecklistGrid = styled.div`
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px 24px;
-  margin-bottom: 36px;
+  gap: 10px 20px;
+  margin-bottom: 28px;
 
   @media (max-width: 560px) { grid-template-columns: 1fr; }
 `;
@@ -218,23 +157,26 @@ const CheckItem = styled.div`
 `;
 
 const CheckMark = styled.span`
-  font-size: 11px;
-  font-weight: 900;
-  color: #2ed573;
-  width: 20px;
-  height: 20px;
+  color: #15803d;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
-  background: rgba(46, 213, 115, 0.1);
-  display: flex;
+  background: rgba(22, 163, 74, 0.14);
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+
+  .landing-scope[data-theme="dark"] & {
+    color: #86efac;
+    background: rgba(22, 163, 74, 0.22);
+  }
 `;
 
 const CTABtns = styled.div`
   display: flex;
   gap: 14px;
-  margin-bottom: 28px;
+  margin-bottom: 24px;
   flex-wrap: wrap;
 `;
 
@@ -245,64 +187,58 @@ const TrustLine = styled.div`
 `;
 
 const TrustBadge = styled.span`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
   font-weight: 700;
   color: var(--lp-text-muted);
-  background: var(--lp-surface);
+  background: var(--lp-bg);
   border: 1px solid var(--lp-border);
-  padding: 5px 12px;
-  border-radius: 100px;
+  padding: 6px 12px;
+  border-radius: 999px;
 `;
 
 const CTARight = styled.div`
-  padding: 56px 40px;
+  padding: 48px 36px;
   display: flex;
-  flex-direction: column;
-  gap: 32px;
+  align-items: center;
 
-  @media (max-width: 900px) { padding: 32px 28px; }
+  @media (max-width: 900px) { padding: 28px 24px; }
 `;
 
 const StatsPanel = styled.div`
+  width: 100%;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 16px;
+  gap: 14px;
+
+  @media (max-width: 480px) { grid-template-columns: 1fr; }
 `;
 
 const StatBig = styled.div`
   display: flex;
   flex-direction: column;
   padding: 20px;
-  background: var(--lp-surface);
+  background: var(--lp-bg);
   border: 1px solid var(--lp-border);
   border-radius: 16px;
-  transition: border-color 150ms;
 
-  &:hover { border-color: rgba(28, 176, 246, 0.3); }
-
-  .sb-num { font-size: 28px; font-weight: 900; color: var(--lp-text); letter-spacing: -0.02em; }
-  .sb-label { font-size: 12px; font-weight: 600; color: var(--lp-text-muted); text-transform: uppercase; letter-spacing: 0.06em; margin-top: 4px; }
-`;
-
-const QuoteBox = styled.div`
-  padding: 20px 24px;
-  background: rgba(28, 176, 246, 0.06);
-  border: 1px solid rgba(28, 176, 246, 0.2);
-  border-radius: 16px;
-`;
-
-const QuoteText = styled.p`
-  font-size: 15px;
-  font-weight: 600;
-  font-style: italic;
-  color: var(--lp-text);
-  margin: 0 0 8px;
-  line-height: 1.5;
-`;
-
-const QuoteAuthor = styled.p`
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--lp-primary);
-  margin: 0;
+  .sb-num {
+    font-size: 28px;
+    font-weight: 900;
+    color: var(--lp-text);
+    font-variant-numeric: tabular-nums;
+  }
+  .sb-title {
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--lp-text);
+  }
+  .sb-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--lp-text-muted);
+    margin-top: 4px;
+  }
 `;

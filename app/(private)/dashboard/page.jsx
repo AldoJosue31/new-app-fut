@@ -7,7 +7,7 @@ export const revalidate = 0;
 
 export const metadata = {
   robots: { follow: false, index: false },
-  title: "Dashboard | Bracket App",
+  title: "Dashboard",
 };
 
 export default async function DashboardPage() {

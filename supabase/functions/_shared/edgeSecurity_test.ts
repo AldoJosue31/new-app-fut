@@ -44,6 +44,7 @@ Deno.test("CORS refleja solo origenes configurados y agrega Vary", () => {
 
 Deno.test("CORS permite los aliases exactos de produccion", () => {
   const productionOrigins = [
+    "https://bracketunity.com",
     "https://futbolapp.vercel.app",
     "https://new-app-fut-aldojosue31s-projects.vercel.app",
     "https://new-app-fut-git-main-aldojosue31s-projects.vercel.app",

@@ -510,7 +510,7 @@ const sharedBadgeStyles = css`
 
 const StatusBadge = styled.div`
   ${sharedBadgeStyles}
-  background: ${({ $isActive }) => ($isActive ? "#27ae60" : "#c0392b")};
+  background: ${({ $isActive }) => ($isActive ? "#157347" : "#c0392b")};
   ${({ $alternates }) =>
     $alternates &&
     css`
@@ -624,7 +624,7 @@ const PendingInviteClock = styled.span`
 
 const TournamentBadge = styled.div`
   ${sharedBadgeStyles}
-  background: linear-gradient(135deg, #f1c40f, #d35400);
+  background: linear-gradient(135deg, #b45309, #9a3412);
   text-shadow: 0 1px 1px rgba(0, 0, 0, 0.2);
   ${({ $alternates }) =>
     $alternates &&
