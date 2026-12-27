@@ -116,7 +116,8 @@ export const PublicStandings = ({
         setError(null);
         const parsedTournamentId = Number(torneoId);
         if (!Number.isInteger(parsedTournamentId) || parsedTournamentId <= 0) {
-          throw new Error("ID de torneo inválido");
+          if (!ignore) setError("NOT_FOUND");
+          return;
         }
 
         const { data: rawBundle, error: bundleError } = await supabase.rpc(
@@ -133,7 +134,13 @@ export const PublicStandings = ({
             return;
           }
 
-          throw new Error(publicBundle?.message || "Torneo no encontrado");
+          if (/no encontrado/i.test(String(publicBundle?.message || ""))) {
+            setError("NOT_FOUND");
+            return;
+          }
+
+          setError("TEMPORARY_ERROR");
+          return;
         }
 
         if (!ignore) {
@@ -147,7 +154,7 @@ export const PublicStandings = ({
 
       } catch (err) {
         console.error("Error fetching public data:", err);
-        if (!ignore) setError("ERROR_GENERIC");
+        if (!ignore) setError("TEMPORARY_ERROR");
       } finally {
         if (!ignore) setLoading(false);
       }
@@ -198,6 +205,12 @@ export const PublicStandings = ({
                         <BiLockAlt className="icon lock" />
                         <h2>Enlace Privado</h2>
                         <p>El administrador ha desactivado el acceso público.</p>
+                    </>
+                ) : error === "TEMPORARY_ERROR" ? (
+                    <>
+                        <BiErrorCircle className="icon error" />
+                        <h2>Tabla temporalmente no disponible</h2>
+                        <p>No pudimos cargar el torneo en este momento. Intenta nuevamente en unos minutos.</p>
                     </>
                 ) : (
                     <>
@@ -293,7 +306,12 @@ export const PublicStandings = ({
         </Content>
         
         <Footer>
-            <p>Powered by Bracket App</p>
+            <p>
+                Gestionado con{" "}
+                <a href="https://bracketunity.com/" rel="noopener">
+                    Bracket Unity
+                </a>
+            </p>
         </Footer>
       </PublicContainer>
     </ThemeProvider>
@@ -401,8 +419,14 @@ const Content = styled.main`
 const Footer = styled.footer`
     margin-top: 40px;
     padding: 20px;
-    opacity: 0.4;
-    font-size: 0.8rem;
+    opacity: 0.72;
+    font-size: 0.85rem;
+
+    a {
+        color: inherit;
+        font-weight: 600;
+        text-decoration: underline;
+    }
 `;
 
 const ErrorContainer = styled.div`

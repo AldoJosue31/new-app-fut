@@ -5,7 +5,7 @@ export const revalidate = 0;
 
 export const metadata = {
   robots: { follow: false, index: false },
-  title: "Equipo | Bracket App",
+  title: "Equipo",
 };
 
 export default async function TeamPage({ params, searchParams }) {

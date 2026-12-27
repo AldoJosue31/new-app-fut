@@ -7,7 +7,7 @@ export const revalidate = 0;
 
 export const metadata = {
   robots: { follow: false, index: false },
-  title: "Partidos | Bracket App",
+  title: "Partidos",
 };
 
 export default async function MatchesPage() {

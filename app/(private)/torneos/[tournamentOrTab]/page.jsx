@@ -5,7 +5,7 @@ export const revalidate = 0;
 
 export const metadata = {
   robots: { follow: false, index: false },
-  title: "Torneo | Bracket App",
+  title: "Torneo",
 };
 
 export default async function TournamentSegmentPage({ params }) {

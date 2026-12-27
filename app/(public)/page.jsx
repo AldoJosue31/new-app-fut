@@ -1,41 +1,67 @@
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
-import Landing from "../../src/views/Landing.jsx";
-import { APP_NAME, BRAND_MARK } from "../../src/lib/brand.js";
-import {
-  getDefaultAuthenticatedPath,
-} from "../../src/lib/auth/routeAccess.js";
-import { getServerAuthSnapshot } from "../../src/server/auth/serverAuth.js";
 import PublicPageProviders from "../../src/components/app/PublicPageProviders.jsx";
+import { LandingStructuredData } from "../../src/components/seo/LandingStructuredData.jsx";
+import { getDefaultAuthenticatedPath } from "../../src/lib/auth/routeAccess.js";
+import { APP_NAME, BRAND_OG_IMAGE } from "../../src/lib/brand.js";
+import { getServerAuthSnapshot } from "../../src/server/auth/serverAuth.js";
+import { loadLandingPublicMetrics } from "../../src/server/public/publicPageData.js";
+import Landing from "../../src/views/Landing.jsx";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
+const pageTitle = `${APP_NAME} | Software para gestionar ligas y torneos de fútbol`;
+const pageDescription =
+  "Administra ligas y torneos de fútbol 7, rápido y 11 en México: rol de juegos, cédulas, tablas de posiciones, goleadores y liguilla en tiempo real.";
+
 export const metadata = {
   alternates: { canonical: "/" },
-  description:
-    "Administra ligas, equipos, torneos, jornadas y resultados de futbol.",
+  description: pageDescription,
   openGraph: {
-    description:
-      "Gestion integral para ligas y torneos de futbol.",
-    images: [BRAND_MARK],
+    description: pageDescription,
+    images: [
+      {
+        alt: `${APP_NAME} — Gestión de ligas y torneos de fútbol`,
+        height: 630,
+        url: BRAND_OG_IMAGE,
+        width: 1200,
+      },
+    ],
     locale: "es_MX",
-    title: APP_NAME,
+    siteName: APP_NAME,
+    title: pageTitle,
     type: "website",
+    url: "/",
   },
-  title: `${APP_NAME} | Gestion de ligas de futbol`,
+  title: { absolute: pageTitle },
+  twitter: {
+    card: "summary_large_image",
+    description: pageDescription,
+    images: [BRAND_OG_IMAGE],
+    title: pageTitle,
+  },
 };
 
-export default async function HomePage() {
-  const initialAuth = await getServerAuthSnapshot();
+const hasSupabaseAuthCookie = (cookieStore) =>
+  cookieStore.getAll().some(({ name }) => /^sb-.*-auth-token/i.test(name));
 
-  if (initialAuth.status === "authenticated") {
-    redirect(getDefaultAuthenticatedPath(initialAuth.profile.role));
+export default async function HomePage() {
+  const cookieStore = await cookies();
+  if (hasSupabaseAuthCookie(cookieStore)) {
+    const initialAuth = await getServerAuthSnapshot();
+    if (initialAuth.status === "authenticated") {
+      redirect(getDefaultAuthenticatedPath(initialAuth.profile.role));
+    }
   }
+
+  const initialMetrics = await loadLandingPublicMetrics();
 
   return (
     <PublicPageProviders>
-      <Landing />
+      <LandingStructuredData />
+      <Landing initialMetrics={initialMetrics} />
     </PublicPageProviders>
   );
 }
