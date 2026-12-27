@@ -387,12 +387,6 @@ test("cancels in-flight inference immediately via worker termination and recover
     const controller = new AbortController();
     let abortAt = 0;
     const stages = [];
-    const fallbackTimer = setTimeout(() => {
-      if (!controller.signal.aborted) {
-        abortAt = performance.now();
-        controller.abort();
-      }
-    }, 15000);
 
     let cancelError = null;
     try {
@@ -401,7 +395,6 @@ test("cancels in-flight inference immediately via worker termination and recover
         onProgress: (stage) => {
           stages.push(stage);
           if (stage === "inferring" && !controller.signal.aborted) {
-            clearTimeout(fallbackTimer);
             setTimeout(() => {
               if (!controller.signal.aborted) {
                 abortAt = performance.now();
@@ -413,10 +406,8 @@ test("cancels in-flight inference immediately via worker termination and recover
       });
     } catch (err) {
       cancelError = { name: err.name, code: err.code || null, message: err.message || String(err) };
-    } finally {
-      clearTimeout(fallbackTimer);
     }
-    const cancelLatencyMs = Math.round(Math.max(0, performance.now() - abortAt));
+    const cancelLatencyMs = abortAt > 0 ? Math.round(Math.max(0, performance.now() - abortAt)) : -1;
 
     const t0 = performance.now();
     const out = await removeBackground(new File([toBytes(logoB64)], "logo.png", { type: "image/png" }), "logo");
@@ -437,9 +428,11 @@ test("cancels in-flight inference immediately via worker termination and recover
     };
   }, { portraitB64: fixtures.pngPortrait, logoB64: fixtures.pngLogo });
 
+  expect(outcome.stages).toContain("inferring");
   expect(outcome.cancelError).not.toBeNull();
   expect(outcome.cancelError.code).toBe("BG_REMOVAL_CANCELLED");
   expect(outcome.cancelError.name).toBe("AbortError");
+  expect(outcome.cancelLatencyMs).toBeGreaterThanOrEqual(0);
   expect(outcome.cancelLatencyMs).toBeLessThan(1000);
   expect(outcome.recoverType).toBe("image/png");
   expect(outcome.recoverSize).toBeGreaterThan(100);
