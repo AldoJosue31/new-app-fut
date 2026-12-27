@@ -382,9 +382,9 @@ export function TeamForm({
       showToast?.(emailValidation.error, "error");
       return;
     }
-    if (password && password.length < 6) {
+    if (password && password.length < 8) {
       showToast?.(
-        "La nueva contrasena debe tener al menos 6 caracteres.",
+        "La nueva contrasena debe tener al menos 8 caracteres.",
         "error",
       );
       return;
@@ -940,7 +940,7 @@ export function TeamForm({
               placeholder="Dejala vacia para conservar la actual"
               disabled={loadingDelegateProfile || savingDelegateProfile}
               autoComplete="new-password"
-              minLength={6}
+              minLength={8}
             />
             <BiLockAlt className="field-icon" />
           </InputText2>

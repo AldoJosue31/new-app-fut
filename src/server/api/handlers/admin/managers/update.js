@@ -20,6 +20,9 @@ export const createHandler = (dependencies = {}) => {
       const userId = String(body.userId || "").trim();
       const email = String(body.email || "").trim().toLowerCase();
       const password = String(body.password || "");
+      if (password && password.length < 8) {
+        return res.status(400).json({ error: "La contraseña debe tener al menos 8 caracteres." });
+      }
 
       if (!userId) {
         return res.status(400).json({ error: "userId es obligatorio." });

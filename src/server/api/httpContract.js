@@ -1,9 +1,38 @@
+const invalidBody = (statusCode) => Object.assign(
+  new Error(statusCode === 413 ? "Solicitud demasiado grande." : "JSON inválido."), { statusCode },
+);
+
 export const readJsonBody = async (req) => {
-  if (!req.body) return {};
-  if (typeof req.body === "string") {
-    return req.body ? JSON.parse(req.body) : {};
+  const limit = 64 * 1024;
+  let body = req.body;
+  if (req.bodyStream) {
+    if (Number(req.contentLength) > limit) throw invalidBody(413);
+    const reader = req.bodyStream.getReader();
+    const decoder = new TextDecoder();
+    let total = 0;
+    body = "";
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > limit) {
+          await reader.cancel();
+          throw invalidBody(413);
+        }
+        body += decoder.decode(value, { stream: true });
+      }
+      body += decoder.decode();
+    } finally {
+      reader.releaseLock();
+    }
   }
-  return req.body;
+  if (!body) return {};
+  try {
+    return typeof body === "string" ? JSON.parse(body) : body;
+  } catch {
+    throw invalidBody(400);
+  }
 };
 
 export const sendError = (res, error) => {

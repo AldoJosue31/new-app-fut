@@ -13,7 +13,9 @@ const twoLines = { display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLi
 
 const ExportPlayerAvatar = ({ src, alt, size, colors }) => {
   const [failedSrc, setFailedSrc] = useState(null);
-  const hasImage = Boolean(src) && failedSrc !== src;
+  const safeSrc = typeof src === 'string' && !src.startsWith('/api/player-photos/original/') ? src : null;
+  const isMediated = Boolean(safeSrc?.startsWith('/api/player-photos/'));
+  const hasImage = Boolean(safeSrc) && failedSrc !== safeSrc;
   return (
     <div style={{
       width: size, height: size, borderRadius: '50%', overflow: 'hidden', flexShrink: 0,
@@ -23,7 +25,7 @@ const ExportPlayerAvatar = ({ src, alt, size, colors }) => {
     }}>
       {hasImage ? (
         <img
-          src={src} alt={alt} crossOrigin="anonymous" onError={() => setFailedSrc(src)}
+          src={safeSrc} alt={alt} crossOrigin={isMediated ? undefined : 'anonymous'} onError={() => setFailedSrc(safeSrc)}
           style={{ width: '100%', height: '100%', objectFit: 'cover' }}
         />
       ) : <RiUser3Line size={size * 0.55} />}

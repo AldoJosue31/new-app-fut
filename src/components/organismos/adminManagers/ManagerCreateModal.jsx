@@ -277,7 +277,7 @@ export const ManagerCreateModal = ({ isOpen, onClose, handleCreate }) => {
               <InputGroup>
                 <label htmlFor="manager-password">Password</label>
                 <InputText2>
-                    <input id="manager-password" type="password" name="password" value={manualForm.password} onChange={handleManualChange} minLength={6} required />
+                    <input id="manager-password" type="password" name="password" value={manualForm.password} onChange={handleManualChange} minLength={8} required />
                     <BiLock className="icon-input"/>
                 </InputText2>
               </InputGroup>

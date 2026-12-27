@@ -8,7 +8,16 @@ import {
   RiCheckLine, RiCloseLine, RiCropLine, RiEraserLine, RiPaintFill
 } from "react-icons/ri";
 import { removeBackground } from "../../utils/imageProcessor";
+import { isBackgroundRemovalCancelledError } from "../../utils/bgRemoval/onnxMatting.js";
 import { fillClosedTransparentAreas, drawLogoBorder } from "../../utils/logoCanvas";
+
+const BG_STAGE_LABELS = {
+  "loading-model": "Descargando modelo de recorte…",
+  "verifying-model": "Verificando integridad del modelo…",
+  initializing: "Inicializando motor de recorte…",
+  inferring: "Analizando los bordes de la imagen…",
+  finalizing: "Aplicando transparencia…",
+};
 
 const CROP_OUTPUT_SIZE = 640;
 const DEFAULT_LOGO_BORDER_WIDTH = 18;
@@ -75,6 +84,7 @@ function PhotoCropEditor({ state, actions, canvasRef }) {
     shape,
     zoom,
     isProcessingBg,
+    bgStage,
     isTeamLogo,
     fillEmptySpacesEnabled,
     emptySpacesColor,
@@ -85,6 +95,7 @@ function PhotoCropEditor({ state, actions, canvasRef }) {
   const {
     setIsCropping,
     handleToggleBgRemoval,
+    handleCancelBgRemoval,
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,
@@ -177,13 +188,22 @@ function PhotoCropEditor({ state, actions, canvasRef }) {
               <canvas ref={canvasRef} />
               <div className={`mask ${shape}`} aria-hidden="true" />
               {isProcessingBg && (
-                <div className="processing-overlay" aria-live="polite">
+                <div className="processing-overlay" role="status" aria-live="polite">
                   <span className="processing-scan" aria-hidden="true" />
                   <span className="processing-icon" aria-hidden="true">
                     <RiEraserLine />
                   </span>
                   <strong>Quitando el fondo</strong>
-                  <span>Analizando los bordes de la imagen…</span>
+                  <span className="processing-status">
+                    {BG_STAGE_LABELS[bgStage] || "Analizando los bordes de la imagen…"}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-cancel-bg"
+                    onClick={handleCancelBgRemoval}
+                  >
+                    Cancelar recorte
+                  </button>
                 </div>
               )}
             </div>
@@ -386,6 +406,7 @@ export const PhotoUploader = memo(function PhotoUploader({
   previewUrl,    
   originalUrl,   
   originalFile: propOriginalFile,
+  preserveOriginal = false,
   onImageSelect, 
   onClear,
   showToast,
@@ -397,10 +418,13 @@ export const PhotoUploader = memo(function PhotoUploader({
   enableClipboardPaste = false,
 }) {
   const [isCropping, setIsCropping] = useState(false);
+  const sourceFile = useRef(null);
   const [originalFile, setOriginalFile] = useState(null); 
   const [tempImgSrc, setTempImgSrc] = useState(null);     
   const [isLoadingOriginal, setIsLoadingOriginal] = useState(false);
   const [isProcessingBg, setIsProcessingBg] = useState(false);
+  const [bgStage, setBgStage] = useState("");
+  const bgAbortRef = useRef(null);
   
   const [bgRemovalEnabled, setBgRemovalEnabled] = useState(false);
   const [applyBorder, setApplyBorder] = useState(false);
@@ -429,6 +453,7 @@ export const PhotoUploader = memo(function PhotoUploader({
 
   useEffect(() => {
     if (propOriginalFile) {
+      sourceFile.current = propOriginalFile;
       setOriginalFile(propOriginalFile);
     }
   }, [propOriginalFile]);
@@ -438,6 +463,7 @@ export const PhotoUploader = memo(function PhotoUploader({
     if (file) {
       setBgRemovalEnabled(false);
       setBackupImage(null);
+      sourceFile.current = file;
       setOriginalFile(file);
       const url = URL.createObjectURL(file);
       startCropper(url);
@@ -482,6 +508,7 @@ export const PhotoUploader = memo(function PhotoUploader({
     event.preventDefault();
     setBgRemovalEnabled(false);
     setBackupImage(null);
+    sourceFile.current = imageFile;
     setOriginalFile(imageFile);
     startCropper(URL.createObjectURL(imageFile));
     showToast?.("Imagen pegada desde el portapapeles.", "success");
@@ -512,9 +539,14 @@ export const PhotoUploader = memo(function PhotoUploader({
 
         const blob = await response.blob();
         const file = new File([blob], "original_db.png", { type: blob.type });
+        sourceFile.current = file;
         setOriginalFile(file);
         startCropper(URL.createObjectURL(blob));
       } catch (error) {
+        if (preserveOriginal && originalUrl.startsWith("/api/player-photos/original/")) {
+          showToast?.("No se pudo recuperar el original.", "error");
+          return;
+        }
         console.warn("Fallo carga de original, intentando preview...", error);
         
         if (previewUrl) {
@@ -523,6 +555,7 @@ export const PhotoUploader = memo(function PhotoUploader({
                 if (resPreview.ok) {
                     const blobPrev = await resPreview.blob();
                     const filePrev = new File([blobPrev], "fallback_preview.png", { type: blobPrev.type });
+                    sourceFile.current = filePrev;
                     setOriginalFile(filePrev);
                     startCropper(URL.createObjectURL(blobPrev));
                     if(showToast) showToast("Editando imagen comprimida (original no disponible)", "info");
@@ -547,6 +580,7 @@ export const PhotoUploader = memo(function PhotoUploader({
             const res = await fetch(previewUrl);
             const blob = await res.blob();
             const file = new File([blob], "image.png", { type: blob.type });
+            sourceFile.current = file;
             setOriginalFile(file);
             startCropper(URL.createObjectURL(blob));
          } catch {
@@ -577,7 +611,7 @@ export const PhotoUploader = memo(function PhotoUploader({
       const newPreviewUrl = URL.createObjectURL(blob);
       
       if (onImageSelect) {
-        onImageSelect(newCroppedFile, originalFile, newPreviewUrl);
+        onImageSelect(newCroppedFile, preserveOriginal ? sourceFile.current : originalFile, newPreviewUrl);
       }
       
       setIsCropping(false);
@@ -585,28 +619,81 @@ export const PhotoUploader = memo(function PhotoUploader({
     }, 'image/png', 1.0); // Calidad 1.0 ya que de la compresión se encarga uploadHandler
   };
 
+  const handleCancelBgRemoval = () => {
+    const controller = bgAbortRef.current;
+    bgAbortRef.current = null;
+    controller?.abort();
+    setIsProcessingBg(false);
+    setBgStage("");
+    setBgRemovalEnabled(false);
+    showToast?.("Recorte de fondo cancelado", "info");
+  };
+
+  useEffect(() => {
+    if (isCropping) return undefined;
+    const controller = bgAbortRef.current;
+    if (controller) {
+      bgAbortRef.current = null;
+      controller.abort();
+      setIsProcessingBg(false);
+      setBgStage("");
+    }
+    return undefined;
+  }, [isCropping]);
+
+  useEffect(() => () => {
+    const controller = bgAbortRef.current;
+    bgAbortRef.current = null;
+    controller?.abort();
+  }, []);
+
   const handleRemoveBgInside = async () => {
     if (!originalFile) return false;
+    const controller = new AbortController();
+    bgAbortRef.current?.abort();
+    bgAbortRef.current = controller;
     setIsProcessingBg(true);
+    setBgStage("initializing");
     showToast?.("La IA está analizando la imagen...", "info");
 
     try {
       if (!backupImage) {
         setBackupImage({ file: originalFile, preview: tempImgSrc });
       }
-        
+
       const bgType = isTeamLogo ? "logo" : "person";
-      const { file, preview } = await removeBackground(originalFile, bgType);
-        
+      const { file, preview } = await removeBackground(originalFile, bgType, {
+        signal: controller.signal,
+        onProgress: (stage) => {
+          if (bgAbortRef.current === controller) {
+            setBgStage(stage);
+          }
+        },
+      });
+
+      if (bgAbortRef.current !== controller || controller.signal.aborted) {
+        if (preview?.startsWith("blob:")) {
+          try { URL.revokeObjectURL(preview); } catch { /* ignore */ }
+        }
+        return false;
+      }
+
       setOriginalFile(file);
       setTempImgSrc(preview);
       showToast?.("Fondo eliminado con éxito", "success");
       return true;
     } catch (error) {
+      if (isBackgroundRemovalCancelledError(error) || bgAbortRef.current !== controller) {
+        return false;
+      }
       showToast?.(`Error: ${error.message}`, "error");
       return false;
     } finally {
-      setIsProcessingBg(false);
+      if (bgAbortRef.current === controller) {
+        bgAbortRef.current = null;
+        setIsProcessingBg(false);
+        setBgStage("");
+      }
     }
   };
 
@@ -790,8 +877,8 @@ export const PhotoUploader = memo(function PhotoUploader({
         handleFileChange={handleFileChange}
       />
       <PhotoCropEditor
-        state={{ isCropping, bgRemovalEnabled, shape, zoom, isProcessingBg, isTeamLogo, fillEmptySpacesEnabled, emptySpacesColor, applyBorder, borderWidth, themeColor }}
-        actions={{ setIsCropping, handleToggleBgRemoval, handlePointerDown, handlePointerMove, handlePointerUp, handleZoomChange, handleZoomWheel, setFillEmptySpacesEnabled, setEmptySpacesColor, setApplyBorder, setBorderWidth, handleConfirmCrop }}
+        state={{ isCropping, bgRemovalEnabled, shape, zoom, isProcessingBg, bgStage, isTeamLogo, fillEmptySpacesEnabled, emptySpacesColor, applyBorder, borderWidth, themeColor }}
+        actions={{ setIsCropping, handleToggleBgRemoval, handleCancelBgRemoval, handlePointerDown, handlePointerMove, handlePointerUp, handleZoomChange, handleZoomWheel, setFillEmptySpacesEnabled, setEmptySpacesColor, setApplyBorder, setBorderWidth, handleConfirmCrop }}
         canvasRef={canvasRef}
       />
     </>
@@ -1210,11 +1297,28 @@ const CropModalOverlay = styled.div`
       font-weight: 800;
     }
 
-    > span:last-child {
+    > span.processing-status {
       max-width: 28ch;
       color: rgba(255, 255, 255, 0.82);
       font-size: 0.8rem;
       line-height: 1.4;
+    }
+
+    .btn-cancel-bg {
+      pointer-events: auto;
+      margin-top: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.38);
+      background: rgba(15, 23, 42, 0.78);
+      color: #fff;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .btn-cancel-bg:hover {
+      background: rgba(30, 41, 59, 0.94);
     }
   }
 

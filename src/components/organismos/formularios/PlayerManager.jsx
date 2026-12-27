@@ -23,7 +23,7 @@ import { useSort } from "../../../hooks/useSort";
 import { SortControl } from "../../moleculas/SortControl";
 import { Modal } from "../Modal";
 import { useJugadoresStore } from "../../../store/JugadoresStore";
-import { uploadImageToSupabase } from "../../../utils/uploadHandler";
+import { compressImage } from "../../../utils/imageProcessor";
 import { submitDelegateChangeRequest } from "../../../services/delegates";
 import { FIELD_LIMITS, validatePlayerForm } from "../../../utils/entityValidation";
 import { maxLengthFeedback } from "../../../utils/maxLengthFeedback";
@@ -36,52 +36,29 @@ const POSITION_RANK = {
   "No especificada": 5,
 };
 
-const buildRequestKey = (prefix = "player") =>
-  `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+const PHOTO_UPLOAD_MAX_BYTES = 4 * 1024 * 1024;
+const PHOTO_UPLOAD_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
-const uploadPlayerPhoto = async ({ file, originalFile, leagueId, teamId, playerId }) => {
-  if (!leagueId) throw new Error("No se pudo identificar la liga del jugador");
-
-  return uploadImageToSupabase(
-    file,
-    originalFile,
-    "logos",
-    `players/${leagueId}/${teamId}/${playerId}`,
-    {
-      fileName: "crop.webp",
-      originalFileName: "original.webp",
-      upsert: true,
-      cacheBuster: true,
-      requireOriginal: true,
-    }
-  );
-};
-
-const uploadDelegatePlayerPhoto = async ({
-  file,
-  originalFile,
-  leagueId,
-  teamId,
-  playerId,
-  requestKey,
-}) => {
-  if (!leagueId) throw new Error("No se pudo identificar la liga del jugador");
-
-  const pathKey = playerId || requestKey;
-
-  return uploadImageToSupabase(
-    file,
-    originalFile,
-    "logos",
-    `players/${leagueId}/${teamId}/delegate-requests/${pathKey}`,
-    {
-      fileName: "crop.webp",
-      originalFileName: "original.webp",
-      upsert: true,
-      cacheBuster: true,
-      requireOriginal: true,
-    }
-  );
+const uploadPlayerPhoto = async ({ file, originalFile, teamId, playerId }) => {
+  if (!originalFile) throw new Error("Selecciona el archivo original.");
+  if (!PHOTO_UPLOAD_MIME_TYPES.has(originalFile.type)) {
+    throw new Error("Formato de imagen no permitido. Usa JPEG, PNG o WebP.");
+  }
+  const crop = await compressImage(file, 600, 0.9);
+  if (crop.size + originalFile.size > PHOTO_UPLOAD_MAX_BYTES - 16384) {
+    throw new Error("Imagen demasiado grande. El limite de carga directa es 4 MiB.");
+  }
+  const body = new FormData();
+  body.set("crop", crop);
+  body.set("original", originalFile);
+  if (playerId) body.set("player", String(playerId));
+  const result = await fetch("/api/player-photos/upload/" + teamId, { method: "POST", body });
+  if (!result.ok) {
+    if (result.status === 413) throw new Error("Imagen demasiado grande. El limite de carga directa es 4 MiB.");
+    if (result.status === 503) throw new Error("Los cambios de foto estan pausados temporalmente.");
+    throw new Error("No se pudo guardar la foto del jugador.");
+  }
+  return result.json();
 };
 
 const buildPlayerPayload = ({
@@ -103,7 +80,6 @@ const buildPlayerPayload = ({
 
 export function PlayerManager({
   teamId,
-  leagueId,
   showToast,
   mode = "manager",
   requiresDelegateApproval = true,
@@ -380,13 +356,11 @@ export function PlayerManager({
 
       if (isDelegateMode) {
         if (croppedFile) {
-          const uploadResult = await uploadDelegatePlayerPhoto({
+          const uploadResult = await uploadPlayerPhoto({
             file: croppedFile,
             originalFile,
-            leagueId,
+            playerId: editingPlayer?.id,
             teamId,
-            playerId: editingPlayer?.id || null,
-            requestKey: buildRequestKey(editingPlayer ? "update" : "insert"),
           });
 
           finalPhotoUrl = uploadResult.url;
@@ -430,9 +404,8 @@ export function PlayerManager({
             const { url, originalUrl } = await uploadPlayerPhoto({
               file: croppedFile,
               originalFile,
-              leagueId,
-              teamId,
               playerId: editingPlayer.id,
+              teamId,
             });
 
             payload.photo_url = url;
@@ -442,28 +415,12 @@ export function PlayerManager({
           await updateJugador(editingPlayer.id, payload);
           showToast?.("Jugador actualizado", "success");
         } else {
-          const savedPlayer = await addJugador(payload);
-
           if (croppedFile) {
-            try {
-              const { url, originalUrl } = await uploadPlayerPhoto({
-                file: croppedFile,
-                originalFile,
-                leagueId,
-                teamId,
-                playerId: savedPlayer.id,
-              });
-
-              await updateJugador(savedPlayer.id, {
-                photo_url: url,
-                original_photo_url: originalUrl,
-              });
-            } catch (uploadError) {
-              await deleteJugador(savedPlayer.id);
-              throw uploadError;
-            }
+            const { url } = await uploadPlayerPhoto({ file: croppedFile, originalFile, teamId });
+            payload.photo_url = url;
+            payload.original_photo_url = null;
           }
-
+          await addJugador(payload);
           showToast?.("Jugador creado", "success");
         }
       }
@@ -472,7 +429,7 @@ export function PlayerManager({
       setView("list");
     } catch (error) {
       showToast?.("Error al guardar: " + error.message, "error");
-      console.error(error);
+
     } finally {
       isSavingRef.current = false;
       setIsUploading(false);
@@ -480,6 +437,9 @@ export function PlayerManager({
   };
 
   const getOriginalUrlFromPreview = (url) => {
+    if (url?.startsWith("/api/player-photos/avatar/")) {
+      return isDelegateMode ? url : url.replace("/avatar/", "/original/");
+    }
     if (editingPlayer?.original_photo_url) return editingPlayer.original_photo_url;
     if (!url) return null;
     if (url.includes("_crop")) return url.replace("_crop", "_original");
@@ -703,6 +663,7 @@ export function PlayerManager({
             Foto del jugador <span className="field-optional">Opcional</span>
           </span>
           <PhotoUploader
+            preserveOriginal
             previewUrl={preview}
             originalUrl={getOriginalUrlFromPreview(preview)}
             originalFile={originalFile}

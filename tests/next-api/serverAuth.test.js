@@ -161,3 +161,11 @@ test("requireRole diferencia 401, 403 y acceso valido", async () => {
       error.statusCode === 401,
   );
 });
+
+test("un perfil eliminado se bloquea incluso con sesión válida", async () => {
+  for (const role of ["admin", "manager", "delegate"]) {
+    const user = { id: "removed" };
+    const client = createClient({ user, profile: { id: user.id, role, is_deleted: true } });
+    assert.equal((await getServerAuthSnapshot({ client })).status, "blocked");
+  }
+});

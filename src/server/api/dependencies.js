@@ -19,6 +19,11 @@ export const adminRouteDependencies = Object.freeze({
   requireAdmin,
 });
 
+export const managerRouteDependencies = Object.freeze({
+  ...sharedDependencies,
+  requireManager,
+});
+
 export const delegateRouteDependencies = Object.freeze({
   ...sharedDependencies,
   requireManager,

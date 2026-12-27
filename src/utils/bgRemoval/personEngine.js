@@ -1,14 +1,19 @@
-export const removePersonBackground = async (imageFile) => {
+import { isBackgroundRemovalCancelledError } from "./onnxMatting.js";
+
+export const removePersonBackground = async (imageFile, options = {}) => {
     try {
-        const { removeBackground: imglyRemove } = await import("@imgly/background-removal");
-        // Al NO pasarle configuración, la librería usa su propio CDN oficial automáticamente
-        const blob = await imglyRemove(imageFile);
-        
+        const { removeImageBackground } = await import("./removeImageBackground.js");
+        // Motor ONNX local en Web Worker sin Zod ni envío de imágenes a terceros
+        const blob = await removeImageBackground(imageFile, options);
+
         return {
             file: new File([blob], `jugador-sinfondo-${imageFile.name.replace(/\.[^/.]+$/, "")}.png`, { type: "image/png" }),
             preview: URL.createObjectURL(blob)
         };
     } catch (error) {
+        if (isBackgroundRemovalCancelledError(error)) {
+            throw error;
+        }
         throw new Error("Error en el motor de jugadores: " + error.message);
     }
 };

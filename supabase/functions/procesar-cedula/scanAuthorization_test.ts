@@ -5,8 +5,7 @@ const token = `header.${btoa(JSON.stringify({ sub: actor, role: "authenticated" 
 const request = (authorization = `Bearer ${token}`) => new Request("https://example.com", { headers: { Authorization: authorization } });
 const getEnv = (name: string) => ({
   SUPABASE_URL: "https://project.supabase.co",
-  SUPABASE_ANON_KEY: "publishable-key",
-  SUPABASE_SERVICE_ROLE_KEY: "server-secret",
+  SUPABASE_PUBLISHABLE_KEYS: JSON.stringify({ default: "sb_publishable_fixture" }),
 }[name]);
 const assertEquals = (actual: unknown, expected: unknown) => {
   if (actual !== expected) throw new Error(`Esperado ${expected}, recibido ${actual}`);
@@ -52,40 +51,14 @@ Deno.test("rechaza perfiles suspendidos, eliminados o no visibles por RLS", asyn
   }
 });
 
-Deno.test("solo la clave service role exacta evita verificar la firma con PostgREST", async () => {
-  let calls = 0;
-  const fetcher: typeof fetch = () => { calls++; return Promise.resolve(new Response("invalid", { status: 401 })); };
-  assertEquals(await authorizeScanRequest(request("Bearer server-secret"), { getEnv, fetcher }), "service_role");
-  const forgedToken = `header.${btoa(JSON.stringify({ sub: actor, role: "service_role" }))}.signature`;
-  const result = await rejection(() => authorizeScanRequest(request(`Bearer ${forgedToken}`), { getEnv, fetcher }));
-  assertEquals(result.status, 401);
-  assertEquals(calls, 1);
-});
-
-Deno.test("acepta JWT service role sin sub solo despues de validar su firma en PostgREST", async () => {
-  const serviceToken = `header.${btoa(JSON.stringify({ role: "service_role" }))}.valid-signature`;
-  let verifiedAuthorization = "";
-  let verifiedUrl = "";
-  const result = await authorizeScanRequest(request(`Bearer ${serviceToken}`), {
-    getEnv,
-    fetcher: (input, init) => {
-      verifiedUrl = String(input);
-      verifiedAuthorization = new Headers(init?.headers).get("Authorization") || "";
-      return Promise.resolve(Response.json([]));
-    },
-  });
-  assertEquals(result, "service_role");
-  assertEquals(verifiedUrl, "https://project.supabase.co/rest/v1/profiles?select=id&limit=0");
-  assertEquals(verifiedAuthorization, `Bearer ${serviceToken}`);
-});
-
-Deno.test("rechaza JWT service role falsificado sin sub cuando PostgREST rechaza la firma", async () => {
-  const serviceToken = `header.${btoa(JSON.stringify({ role: "service_role" }))}.forged-signature`;
-  const result = await rejection(() => authorizeScanRequest(request(`Bearer ${serviceToken}`), {
-    getEnv, fetcher: () => Promise.resolve(new Response("invalid jwt", { status: 401 })),
-  }));
-  assertEquals(result.status, 401);
-  assertEquals(result.body?.code, "EDGE_AUTH_REJECTED");
+Deno.test("no admite credenciales de servicio en lugar de sesiones", async () => {
+  for (const sub of [undefined, actor]) {
+    const service = "header." + btoa(JSON.stringify({ sub, role: "service_role" })) + ".signature";
+    const result = await rejection(() => authorizeScanRequest(request("Bearer " + service), {
+      getEnv, fetcher: () => { throw new Error("No consultar perfiles"); },
+    }));
+    assertEquals(result.status, 401);
+  }
 });
 
 Deno.test("error de red autenticando es recuperable y no se confunde con cuota Gemini", async () => {

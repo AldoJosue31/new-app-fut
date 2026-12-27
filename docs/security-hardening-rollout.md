@@ -10,7 +10,7 @@
 | Bucket `logos` | Lectura del bucket publico | Escritura limitada por ruta y RLS | Acceso interno |
 | Escaneres OCR | No permitido | JWT activo y cuota por usuario | No es un flujo de usuario |
 
-La migracion `20260731120000_harden_public_access_and_edge_rate_limits.sql`
+La migracion `20260731233143_harden_public_access_and_edge_rate_limits.sql`
 mantiene intactos los permisos DML de `authenticated`. Solo elimina la lectura
 anonima directa y sustituye las lecturas publicas incondicionales por alcance de
 liga. Esto evita cambiar las operaciones de administradores y delegados.
@@ -21,22 +21,18 @@ Definir estos secretos antes de desplegar las funciones:
 
 ```text
 EDGE_ALLOWED_ORIGINS=https://preview-estable.example,https://app.example,http://localhost:3000
-EDGE_RATE_LIMIT_MODE=shadow
 ```
 
 `EDGE_ALLOWED_ORIGINS` acepta origenes exactos separados por comas. Si el
 frontend local invoca las Edge Functions remotas, los origenes locales que se
-usen en los puertos 3000, 4173 y 5173 deben agregarse al mismo secreto. El valor
-`*` existe solo como rollback de emergencia; no debe quedar en produccion.
+usen en los puertos 3000, 4173 y 5173 deben agregarse al mismo secreto. Evitar comodines.
 
 Los limites de ventana fija son:
 
 - `procesar-cedula`: 20 solicitudes por usuario activo cada 10 minutos.
 - `procesar-rol-juego`: 10 solicitudes por usuario activo cada 10 minutos.
 
-`shadow` registra fallas y excesos sin interrumpir escaneos. `enforce` devuelve
-429 con `Retry-After`. `off` omite temporalmente el contador y se reserva para
-rollback.
+Las cuotas se aplican siempre. Si falla la comprobación, se deniega la lectura remota. Al excederlas, se devuelve 429 con Retry-After.
 
 ## Orden de despliegue
 
@@ -48,22 +44,13 @@ rollback.
    que las consultas REST directas a tablas respondan 401/403.
 5. Configurar un alias Preview estable en `EDGE_ALLOWED_ORIGINS` y desplegar las
    tres Edge Functions con `verify_jwt = true`.
-6. Mantener `EDGE_RATE_LIMIT_MODE=shadow` durante el canary y revisar 401, 403,
-   429, 5xx, latencia y volumen de llamadas.
-7. Cambiar a `enforce`; despues aplicar la migracion y las funciones al proyecto
-   activo.
+6. Comprobar respuestas 401, 403, 429, 5xx y volumen de llamadas en pruebas aisladas.
+7. Autorizar por separado cualquier despliegue a producción.
 8. Ejecutar los asesores de seguridad y rendimiento de Supabase.
 
-## Rollback sin reabrir datos anonimos
+## Reversión
 
-- Limitador: cambiar `EDGE_RATE_LIMIT_MODE=off` y conservar JWT obligatorio.
-- CORS: agregar temporalmente el origen faltante. Usar `*` solo si el incidente
-  impide identificar el origen y retirarlo inmediatamente despues.
-- Lecturas autenticadas: aplicar
-  `supabase/rollback/20260731120000_authenticated_compatibility_read.sql`. Este
-  rollback abre lectura entre usuarios autenticados, pero nunca restaura acceso
-  anonimo a tablas base.
-- Acceso publico: no requiere rollback de tablas; permanece en el RPC seguro.
+Usar solo versiones compatibles con las claves modernas y el almacenamiento privado. Nunca abrir acceso entre ligas ni desactivar cuotas para revertir.
 
 ## Retiro de la funcion heredada
 

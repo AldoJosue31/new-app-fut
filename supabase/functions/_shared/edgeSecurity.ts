@@ -1,3 +1,5 @@
+import { edgeKey } from "./apiKeys.ts";
+
 const DEFAULT_ALLOWED_HEADERS =
   "authorization, x-client-info, apikey, content-type, x-request-id";
 const DEFAULT_ALLOWED_METHODS = "POST, OPTIONS";
@@ -31,8 +33,7 @@ export const resolveCors = (
   const getEnv = options.getEnv || readEnvironment;
   const origin = req.headers.get("Origin");
   const allowedOrigins = configuredOrigins(getEnv);
-  const wildcardEnabled = allowedOrigins.has("*");
-  const allowed = !origin || wildcardEnabled || allowedOrigins.has(origin);
+  const allowed = !origin || (origin !== "*" && origin !== "null" && allowedOrigins.has(origin));
   const headers: Record<string, string> = {
     "Access-Control-Allow-Headers": DEFAULT_ALLOWED_HEADERS,
     "Access-Control-Allow-Methods": DEFAULT_ALLOWED_METHODS,
@@ -43,7 +44,7 @@ export const resolveCors = (
     headers["Access-Control-Expose-Headers"] = options.exposeHeaders;
   }
   if (origin && allowed) {
-    headers["Access-Control-Allow-Origin"] = wildcardEnabled ? "*" : origin;
+    headers["Access-Control-Allow-Origin"] = origin;
   }
 
   return { allowed, headers };
@@ -88,56 +89,18 @@ const rejected = (
   headers,
 });
 
-const bearerRole = (authorization: string) => {
-  const payload = authorization.replace(/^Bearer\s+/i, "").split(".")[1];
-  if (!payload) return "";
-  try {
-    const normalized = payload.replace(/-/g, "+").replace(/_/g, "/")
-      .padEnd(Math.ceil(payload.length / 4) * 4, "=");
-    return String((JSON.parse(atob(normalized)) as { role?: unknown }).role || "");
-  } catch {
-    return "";
-  }
-};
-
-export const isServiceRoleRequest = (
-  req: Request,
-  getEnv: EnvironmentReader = readEnvironment,
-) => {
-  const authorization = req.headers.get("Authorization") || "";
-  const serviceRoleKey = getEnv("SUPABASE_SERVICE_ROLE_KEY");
-  return Boolean(
-    (serviceRoleKey && authorization === `Bearer ${serviceRoleKey}`) ||
-      bearerRole(authorization) === "service_role",
-  );
-};
-
 export const authorizeRateLimitedRequest = async (
   req: Request,
   options: RateLimitOptions,
 ): Promise<RateLimitDecision> => {
   const getEnv = options.getEnv || readEnvironment;
-  const mode = String(getEnv("EDGE_RATE_LIMIT_MODE") || "enforce")
-    .trim()
-    .toLowerCase();
-  if (mode === "off") return { allowed: true };
-
   const authorization = req.headers.get("Authorization") || "";
   if (!authorization.startsWith("Bearer ")) {
     return rejected(401, "No autorizado.", "EDGE_AUTH_REQUIRED");
   }
 
-  // Las verificaciones operativas usan la service role desde un entorno de
-  // servidor. El gateway de estas funciones valida primero la firma JWT
-  // (verify_jwt=true); aqui solo distinguimos el rol ya autenticado para no
-  // consumir la cuota de un usuario final.
-  if (isServiceRoleRequest(req, getEnv)) {
-    return { allowed: true };
-  }
-
   const supabaseUrl = getEnv("SUPABASE_URL");
-  const publishableKey = getEnv("SUPABASE_ANON_KEY") ||
-    getEnv("SUPABASE_PUBLISHABLE_KEY");
+  const publishableKey = edgeKey(getEnv, "PUBLISHABLE");
   if (!supabaseUrl || !publishableKey) {
     return rejected(
       500,
@@ -160,11 +123,7 @@ export const authorizeRateLimitedRequest = async (
         body: JSON.stringify({ p_scope: options.scope }),
       },
     );
-  } catch (error) {
-    if (mode === "shadow") {
-      console.warn("edge-rate-limit: shadow RPC failure", error);
-      return { allowed: true };
-    }
+  } catch {
     return rejected(
       503,
       "No se pudo validar temporalmente el limite de solicitudes.",
@@ -181,13 +140,6 @@ export const authorizeRateLimitedRequest = async (
         "EDGE_AUTH_REJECTED",
       );
     }
-    if (mode === "shadow") {
-      console.warn(
-        "edge-rate-limit: shadow RPC rejection",
-        JSON.stringify({ scope: options.scope, status: response.status }),
-      );
-      return { allowed: true };
-    }
     return rejected(
       503,
       "No se pudo validar temporalmente el limite de solicitudes.",
@@ -202,7 +154,6 @@ export const authorizeRateLimitedRequest = async (
     | null;
   const result = Array.isArray(payload) ? payload[0] : payload;
   if (!result || typeof result.allowed !== "boolean") {
-    if (mode === "shadow") return { allowed: true };
     return rejected(
       503,
       "El servicio de limites devolvio una respuesta invalida.",
@@ -211,7 +162,7 @@ export const authorizeRateLimitedRequest = async (
     );
   }
 
-  if (result.allowed || mode === "shadow") return { allowed: true };
+  if (result.allowed) return { allowed: true };
 
   const retryAfter = Math.max(1, Number(result.retry_after_seconds) || 1);
   return rejected(

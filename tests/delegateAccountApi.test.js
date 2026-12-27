@@ -243,7 +243,7 @@ test("action update conserva las validaciones congeladas", async () => {
         fullName: "Delegado Uno",
         password: "12345",
       },
-      "La nueva contrasena debe tener al menos 6 caracteres.",
+      "La nueva contrasena debe tener al menos 8 caracteres.",
     ],
     [
       {

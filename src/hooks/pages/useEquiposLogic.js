@@ -538,14 +538,16 @@ export const useEquiposLogic = ({ routeDivisionId } = {}) => {
     setPreview(genPreview);
   };
 
-  const handleRemoveBg = async () => {
+  const handleRemoveBg = async (options) => {
     if (!file) {
       throw new Error("Sube una imagen primero.");
     }
 
     const sourceFile = originalFile || file;
     const { file: cleanFile, preview: cleanPreview } = await removeBackground(
-      sourceFile
+      sourceFile,
+      "person",
+      options,
     );
 
     if (preview && preview.startsWith("blob:")) {

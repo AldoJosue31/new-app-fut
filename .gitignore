@@ -62,6 +62,7 @@ Thumbs.db
 Desktop.ini
 
 # Local AI/analysis tools and generated previews
+/public/ort/
 /.agents/
 /.gemini/
 /.claude/

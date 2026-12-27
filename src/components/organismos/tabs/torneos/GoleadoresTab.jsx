@@ -14,17 +14,19 @@ import { updateTournamentFieldsService } from '../../../../services/torneos';
 const DEFAULT_SKELETON_ROW_COUNT = 6;
 
 const PlayerAvatar = ({ src, alt }) => {
-  const [hasError, setHasError] = useState(false);
-  const hasImage = Boolean(src) && !hasError;
+  const [failedSrc, setFailedSrc] = useState(null);
+  const safeSrc = typeof src === 'string' && !src.startsWith('/api/player-photos/original/') ? src : null;
+  const isMediated = Boolean(safeSrc?.startsWith('/api/player-photos/'));
+  const hasImage = Boolean(safeSrc) && failedSrc !== safeSrc;
 
   return (
     <AvatarCircle $hasImage={hasImage}>
       {hasImage ? (
         <img
-          src={src}
+          src={safeSrc}
           alt={alt}
-          crossOrigin="anonymous"
-          onError={() => setHasError(true)}
+          crossOrigin={isMediated ? undefined : 'anonymous'}
+          onError={() => setFailedSrc(safeSrc)}
         />
       ) : (
         <RiUser3Line size={18} />

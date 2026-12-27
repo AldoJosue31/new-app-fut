@@ -71,7 +71,7 @@ export const getServerAuthSnapshot = async ({
     };
   }
 
-  if (!profile || !AUTHORIZED_ROLES.includes(profile.role)) {
+  if (!profile || profile.is_deleted || !AUTHORIZED_ROLES.includes(profile.role)) {
     return {
       profile: null,
       reason: "unauthorized-role",

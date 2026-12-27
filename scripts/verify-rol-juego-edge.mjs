@@ -9,26 +9,11 @@ if (!imagePath || !rawContext) {
   process.exit(2);
 }
 
-const parseEnvFile = (contents) => Object.fromEntries(
-  contents
-    .split(/\r?\n/)
-    .filter((line) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(line))
-    .map((line) => {
-      const separator = line.indexOf("=");
-      const key = line.slice(0, separator);
-      const value = line.slice(separator + 1).trim()
-        .replace(/^(['"])(.*)\1$/, "$2");
-      return [key, value];
-    }),
-);
-
-const localEnv = parseEnvFile(await readFile(".env", "utf8"));
-const supabaseUrl = process.env.VITE_APP_SUPABASE_URL || localEnv.VITE_APP_SUPABASE_URL;
-const authKey = process.env.SUPABASE_SERVICE_ROLE_KEY ||
-  localEnv.SUPABASE_SERVICE_ROLE_KEY ||
-  localEnv.VITE_APP_SUPABASE_ANON_KEY;
-if (!supabaseUrl || !authKey) {
-  throw new Error("Faltan URL o credenciales de Supabase en .env");
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const apiKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+const authKey = process.env.EDGE_VERIFY_ACCESS_TOKEN;
+if (!supabaseUrl || !apiKey?.startsWith("sb_publishable_") || !authKey || authKey.split(".").length !== 3) {
+  throw new Error("Se requieren URL, clave publicable y sesión efímera de usuario.");
 }
 
 const smokePng = Buffer.from(
@@ -59,7 +44,7 @@ const response = await fetch(
   {
     method: "POST",
     headers: {
-      apikey: authKey,
+      apikey: apiKey,
       Authorization: `Bearer ${authKey}`,
     },
     body: formData,
@@ -77,8 +62,6 @@ console.log(JSON.stringify({
   status: response.status,
   requestId: response.headers.get("x-request-id") || body?.requestId || "",
   code: body?.code || "",
-  error: body?.error || "",
-  diagnostic: body?.diagnostic || null,
-  scan: body?.scan || null,
+  hasScan: Boolean(body?.scan),
 }, null, 2));
 if (!response.ok) process.exitCode = 1;
