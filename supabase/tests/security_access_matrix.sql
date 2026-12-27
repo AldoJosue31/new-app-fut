@@ -65,6 +65,68 @@ begin
     raise exception 'public tournament RPC is no longer available to anon';
   end if;
 
+  if not has_function_privilege(
+    'authenticated',
+    'public.get_public_tournament_bundle(bigint)',
+    'EXECUTE'
+  ) then
+    raise exception 'public tournament RPC is no longer available to authenticated';
+  end if;
+
+  if has_function_privilege(
+    'public',
+    'public.get_public_tournament_bundle(bigint)',
+    'EXECUTE'
+  ) or has_function_privilege(
+    'service_role',
+    'public.get_public_tournament_bundle(bigint)',
+    'EXECUTE'
+  ) then
+    raise exception 'public.get_public_tournament_bundle must not grant EXECUTE to PUBLIC or service_role';
+  end if;
+
+  select p.prosecdef, p.proconfig, pg_get_functiondef(p.oid)
+  into strict v_is_security_definer, v_function_config, v_function_definition
+  from pg_proc p
+  where p.oid = 'public.get_public_tournament_bundle(bigint)'::regprocedure;
+
+  if v_is_security_definer is distinct from false
+     or not coalesce('search_path=""' = any(v_function_config), false)
+     or position('app_private.get_public_tournament_bundle(' in lower(v_function_definition)) = 0 then
+    raise exception 'public.get_public_tournament_bundle must be SECURITY INVOKER with empty search_path delegating to app_private';
+  end if;
+
+  select p.prosecdef, p.proconfig, pg_get_functiondef(p.oid)
+  into strict v_is_security_definer, v_function_config, v_function_definition
+  from pg_proc p
+  where p.oid = 'app_private.get_public_tournament_bundle(bigint)'::regprocedure;
+
+  if v_is_security_definer is distinct from true
+     or not coalesce('search_path=""' = any(v_function_config), false)
+     or has_function_privilege('public', 'app_private.get_public_tournament_bundle(bigint)', 'EXECUTE')
+     or has_function_privilege('service_role', 'app_private.get_public_tournament_bundle(bigint)', 'EXECUTE')
+     or not has_function_privilege('anon', 'app_private.get_public_tournament_bundle(bigint)', 'EXECUTE')
+     or not has_function_privilege('authenticated', 'app_private.get_public_tournament_bundle(bigint)', 'EXECUTE')
+     or position('is_public is true' in lower(v_function_definition)) = 0
+     or position('el acceso publico esta desactivado' in lower(v_function_definition)) > 0
+     or position('''locked''' in lower(v_function_definition)) > 0 then
+    raise exception 'app_private.get_public_tournament_bundle violates SEC-RPC-01 anti-enumeration or ACL invariants';
+  end if;
+
+  select p.prosecdef, p.proconfig
+  into strict v_is_security_definer, v_function_config
+  from pg_proc p
+  where p.oid = 'app_private.published_player_photo_url(bigint,bigint)'::regprocedure;
+
+  if v_is_security_definer is distinct from true
+     or not coalesce('search_path=""' = any(v_function_config), false)
+     or has_function_privilege('public', 'app_private.published_player_photo_url(bigint,bigint)', 'EXECUTE')
+     or has_function_privilege('anon', 'app_private.published_player_photo_url(bigint,bigint)', 'EXECUTE')
+     or has_function_privilege('authenticated', 'app_private.published_player_photo_url(bigint,bigint)', 'EXECUTE')
+     or has_function_privilege('service_role', 'app_private.published_player_photo_url(bigint,bigint)', 'EXECUTE') then
+    raise exception 'app_private.published_player_photo_url must remain restricted to owner with empty search_path';
+  end if;
+
   if has_function_privilege(
     'anon',
     'app_private.can_read_match_event(bigint)',
