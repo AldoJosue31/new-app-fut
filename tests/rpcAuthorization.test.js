@@ -68,6 +68,7 @@ test("I5-A atomic result RPC authorization matrix, integrity, approval flow and 
     "20261215234233",
     "20261223090000",
     "20261226120000",
+    "20261227215804",
   ]) {
     await db.exec(migration(version));
   }

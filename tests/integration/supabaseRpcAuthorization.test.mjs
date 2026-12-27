@@ -5,6 +5,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { performance } from "node:perf_hooks";
 import { createClient } from "@supabase/supabase-js";
 
 const SUPABASE_URL = process.env.SUPABASE_INTEGRATION_URL;
@@ -48,19 +51,27 @@ async function callRpcHttp(name, body, apiKey, bearerToken, extraHeaders = {}) {
   if (bearerToken) {
     headers.Authorization = `Bearer ${bearerToken}`;
   }
+  const t0 = performance.now();
   const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, {
     method: "POST",
     headers,
     body: JSON.stringify(body),
   });
   const text = await response.text();
+  const durationMs = performance.now() - t0;
   let json = null;
   try {
     json = text ? JSON.parse(text) : null;
   } catch {
     json = { raw: text };
   }
-  return { status: response.status, json };
+  return {
+    status: response.status,
+    json,
+    text,
+    headers: Object.fromEntries(response.headers.entries()),
+    durationMs,
+  };
 }
 
 async function createSyntheticUser(label, role) {
@@ -427,5 +438,191 @@ test("I5-A real Supabase PostgREST + GoTrue RPC authorization matrix", async (t)
     assert.equal(resolveProp.json?.match?.goals2, 1);
 
     execLocalDbSql(`select result_approval.set_enabled(${seedIds.tourn1}, false);`);
+  });
+
+  await t.test("SEC-RPC-01: get_public_tournament_bundle neutralizes private vs missing tournaments across roles", async () => {
+    const expectedNeutral = { success: false, message: "Torneo no encontrado." };
+
+    const anonPrivate = await callRpcHttp(
+      "get_public_tournament_bundle",
+      { p_tournament_id: seedIds.tourn1 },
+      PUBLISHABLE_KEY,
+      null,
+    );
+    const anonMissing = await callRpcHttp(
+      "get_public_tournament_bundle",
+      { p_tournament_id: 999999999 },
+      PUBLISHABLE_KEY,
+      null,
+    );
+    const anonInvalid = await callRpcHttp(
+      "get_public_tournament_bundle",
+      { p_tournament_id: 0 },
+      PUBLISHABLE_KEY,
+      null,
+    );
+    assert.equal(anonPrivate.status, 200);
+    assert.equal(anonMissing.status, 200);
+    assert.equal(anonInvalid.status, 200);
+    assert.deepEqual(anonPrivate.json, expectedNeutral);
+    assert.deepEqual(anonMissing.json, expectedNeutral);
+    assert.deepEqual(anonInvalid.json, expectedNeutral);
+    assert.equal(Object.hasOwn(anonPrivate.json, "locked"), false);
+    assert.equal(anonPrivate.text, anonMissing.text);
+    assert.equal(anonPrivate.headers["content-type"], anonMissing.headers["content-type"]);
+    if ("content-length" in anonPrivate.headers || "content-length" in anonMissing.headers) {
+      assert.equal(anonPrivate.headers["content-length"], anonMissing.headers["content-length"]);
+    }
+    assert.equal(anonPrivate.headers["cache-control"], anonMissing.headers["cache-control"]);
+
+    // Synthetic timing side-channel evaluation (n=20 alternating pairs as anon over real PostgREST).
+    const calcStats = (arr) => {
+      const sorted = [...arr].sort((a, b) => a - b);
+      const sum = sorted.reduce((acc, v) => acc + v, 0);
+      const mid = Math.floor(sorted.length / 2);
+      const median = sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+      const round = (n) => Number(n.toFixed(3));
+      return {
+        min: round(sorted[0]),
+        median: round(median),
+        mean: round(sum / sorted.length),
+        max: round(sorted[sorted.length - 1]),
+      };
+    };
+    const privTimes = [];
+    const missTimes = [];
+    for (let i = 0; i < 20; i += 1) {
+      const p = await callRpcHttp("get_public_tournament_bundle", { p_tournament_id: seedIds.tourn1 }, PUBLISHABLE_KEY, null);
+      assert.equal(p.status, 200);
+      assert.deepEqual(p.json, expectedNeutral);
+      privTimes.push(p.durationMs);
+
+      const m = await callRpcHttp("get_public_tournament_bundle", { p_tournament_id: 999999999 }, PUBLISHABLE_KEY, null);
+      assert.equal(m.status, 200);
+      assert.deepEqual(m.json, expectedNeutral);
+      missTimes.push(m.durationMs);
+    }
+    const privateStats = calcStats(privTimes);
+    const missingStats = calcStats(missTimes);
+    const timingSummary = {
+      source: "ci-docker-postgrest",
+      samples: 20,
+      privateMs: privateStats,
+      missingMs: missingStats,
+      deltaMedianMs: Number((privateStats.median - missingStats.median).toFixed(3)),
+      deltaMeanMs: Number((privateStats.mean - missingStats.mean).toFixed(3)),
+    };
+    console.log(`SEC_RPC_01_TIMING_JSON=${JSON.stringify(timingSummary)}`);
+
+    for (const user of [users.mgrL1, users.mgrL2, users.delT1, users.globalAdmin, users.suspendedMgr]) {
+      const privRes = await callRpcHttp(
+        "get_public_tournament_bundle",
+        { p_tournament_id: seedIds.tourn1 },
+        PUBLISHABLE_KEY,
+        user.token,
+      );
+      const missRes = await callRpcHttp(
+        "get_public_tournament_bundle",
+        { p_tournament_id: 999999999 },
+        PUBLISHABLE_KEY,
+        user.token,
+      );
+      assert.equal(privRes.status, 200);
+      assert.deepEqual(privRes.json, expectedNeutral);
+      assert.deepEqual(missRes.json, expectedNeutral);
+      assert.equal(JSON.stringify(privRes.json), JSON.stringify(missRes.json));
+    }
+
+    // service_role must no longer have EXECUTE on public or app_private bundle RPCs.
+    const svcBundle = await callRpcHttp(
+      "get_public_tournament_bundle",
+      { p_tournament_id: seedIds.tourn1 },
+      SECRET_KEY,
+      SECRET_KEY,
+    );
+    assert.ok([401, 403].includes(svcBundle.status), `Expected 401/403 for service_role bundle, got ${svcBundle.status}`);
+
+    // Unexposed app_private schema must reject PostgREST access.
+    const appPrivHeaders = { "Content-Profile": "app_private", "Accept-Profile": "app_private" };
+    const appPrivRes = await callRpcHttp(
+      "get_public_tournament_bundle",
+      { p_tournament_id: seedIds.tourn1 },
+      PUBLISHABLE_KEY,
+      null,
+      appPrivHeaders,
+    );
+    assert.ok(appPrivRes.status >= 400, `Expected app_private to be unexposed, got ${appPrivRes.status}`);
+
+    // Public tournament remains readable for anon and never exposes raw player photo URLs.
+    execLocalDbSql(`
+      update public.tournaments set is_public = true, is_goleadores_public = true where id = ${seedIds.tourn1};
+      update public.players set photo_url = 'https://example.invalid/raw-storage-object.jpg' where id = ${seedIds.player1};
+    `);
+    try {
+      const pubRes = await callRpcHttp(
+        "get_public_tournament_bundle",
+        { p_tournament_id: seedIds.tourn1 },
+        PUBLISHABLE_KEY,
+        null,
+      );
+      assert.equal(pubRes.status, 200);
+      assert.equal(pubRes.json?.success, true);
+      assert.equal(Object.hasOwn(pubRes.json, "locked"), false);
+      assert.equal(pubRes.json?.tournament?.id, seedIds.tourn1);
+      const serialized = JSON.stringify(pubRes.json);
+      assert.equal(serialized.includes("example.invalid"), false);
+      assert.equal(serialized.includes("raw-storage-object"), false);
+
+      // Verify idempotent re-apply, emergency rollback photo privacy, re-apply, and matrix SQL on real PostgreSQL 17.
+      const migrationSql = readFileSync(
+        resolve("supabase/migrations/20261227215804_neutralize_public_tournament_bundle_enum.sql"),
+        "utf8",
+      );
+      const rollbackSql = readFileSync(
+        resolve("supabase/rollback/20261227215804_neutralize_public_tournament_bundle_enum.sql"),
+        "utf8",
+      );
+      const matrixSql = readFileSync(resolve("supabase/tests/security_access_matrix.sql"), "utf8");
+
+      execLocalDbSql(migrationSql);
+      execLocalDbSql(rollbackSql);
+
+      const rollbackDef = queryLocalDbValue(
+        "select pg_get_functiondef('app_private.get_public_tournament_bundle(bigint)'::regprocedure);",
+      );
+      assert.equal(rollbackDef.includes("published_player_photo_url"), true);
+      assert.equal(rollbackDef.includes("20260711211528"), false);
+
+      const pubAfterRollback = await callRpcHttp(
+        "get_public_tournament_bundle",
+        { p_tournament_id: seedIds.tourn1 },
+        PUBLISHABLE_KEY,
+        null,
+      );
+      assert.equal(pubAfterRollback.status, 200);
+      assert.equal(pubAfterRollback.json?.success, true);
+      const rollbackSerialized = JSON.stringify(pubAfterRollback.json);
+      assert.equal(rollbackSerialized.includes("example.invalid"), false);
+      assert.equal(rollbackSerialized.includes("raw-storage-object"), false);
+
+      execLocalDbSql(migrationSql);
+      execLocalDbSql(matrixSql);
+    } finally {
+      execLocalDbSql(`
+        update public.players set photo_url = null where id = ${seedIds.player1};
+        update public.tournaments set is_public = false, is_goleadores_public = false where id = ${seedIds.tourn1};
+      `);
+    }
+
+    // Confirm final neutralized response after re-applying migration.
+    const postReapplyPrivate = await callRpcHttp(
+      "get_public_tournament_bundle",
+      { p_tournament_id: seedIds.tourn1 },
+      PUBLISHABLE_KEY,
+      null,
+    );
+    assert.equal(postReapplyPrivate.status, 200);
+    assert.deepEqual(postReapplyPrivate.json, expectedNeutral);
+    assert.equal(Object.hasOwn(postReapplyPrivate.json, "locked"), false);
   });
 });
