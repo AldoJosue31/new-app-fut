@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
 
 import robots from "../../app/robots.js";
@@ -156,4 +158,32 @@ test("loadPublicTournament distingue not_found, locked, unavailable y filtra fot
     okResult.bundle.scorers[0].photo_url,
     `/api/player-photos/published/${playerId}`,
   );
+});
+
+test("share/standings unifica LOCKED y NOT_FOUND en 404 neutro sin exponer torneos privados", () => {
+  const pageSource = fs.readFileSync(
+    path.join(process.cwd(), "app/(public)/share/standings/[torneoId]/page.jsx"),
+    "utf8",
+  );
+  const viewSource = fs.readFileSync(
+    path.join(process.cwd(), "src/views/PublicStandings.jsx"),
+    "utf8",
+  );
+
+  // Ambas ramas (metadata y render) tratan "not_found" y "locked" de forma idéntica.
+  assert.match(pageSource, /result\.status === "not_found" \|\| result\.status === "locked"/);
+  assert.match(pageSource, /status === "not_found" \|\| status === "locked"/);
+  assert.match(pageSource, /notFound\(\)/);
+  assert.equal(/Enlace privado/i.test(pageSource), false);
+
+  // El cliente tampoco distingue un torneo bloqueado de uno inexistente.
+  assert.equal(viewSource.includes("BiLockAlt"), false);
+  assert.equal(/Enlace Privado/i.test(viewSource), false);
+  assert.equal(viewSource.includes('setError("LOCKED")'), false);
+  assert.match(viewSource, /publicBundle\?\.locked/);
+  assert.match(viewSource, /TEMPORARY_ERROR/);
+
+  // TEMPORARY_ERROR permanece sin convertirse en 404 y conserva noindex, nofollow.
+  assert.match(pageSource, /const NOINDEX_ROBOTS = \{ follow: false, index: false \};/);
+  assert.match(pageSource, /Tabla temporalmente no disponible/);
 });

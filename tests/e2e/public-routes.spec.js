@@ -233,3 +233,69 @@ test.describe("reduced motion", () => {
     expect(pageErrors).toEqual([]);
   });
 });
+
+for (const pathname of ["/", "/landing"]) {
+  test(`${pathname} renders verified pricing, workflows tabs, and anonymized demo card`, async ({ page }) => {
+    const response = await page.goto(pathname, { waitUntil: "domcontentloaded" });
+    expect(response?.status()).toBe(200);
+
+    // Sección «Flujos reales de tu liga» con pestañas navegables por clic y teclado
+    const workflowsSection = page.locator("#flujos");
+    await expect(
+      workflowsSection.getByRole("heading", { name: "Flujos reales de tu liga", exact: true }),
+    ).toBeVisible();
+    const tabs = workflowsSection.getByRole("tab");
+    await expect(tabs).toHaveCount(3);
+    await expect(tabs.nth(0)).toHaveAttribute("aria-selected", "true");
+    await tabs.nth(0).focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+    await expect(
+      workflowsSection.getByText("Cédulas arbitrales, resultados y seguimiento de partidos"),
+    ).toBeVisible();
+    await tabs.nth(2).click();
+    await expect(tabs.nth(2)).toHaveAttribute("aria-selected", "true");
+    await expect(
+      workflowsSection.getByText("Tablas públicas, estadísticas y administración de delegados"),
+    ).toBeVisible();
+
+    // Ausencia de testimonios retirados y valoraciones con estrellas
+    const bodyText = await page.locator("body").innerText();
+    for (const removed of ["Felipe Gonzalez", "Leopoldo Rodriguez", "Rafael Cruz", "Aldo García", "AFC Kravitt"]) {
+      expect(bodyText.includes(removed)).toBe(false);
+    }
+    await expect(page.locator('[aria-label*="estrellas"]')).toHaveCount(0);
+
+    // LiveAppPreview anonimizado con etiqueta visible
+    const preview = page.locator("#preview");
+    await expect(preview.getByText("Ejemplo ilustrativo · Datos ficticios")).toBeVisible();
+    await expect(preview.getByText("Equipo Demo Norte")).toBeVisible();
+    await expect(preview.getByText("Delegado de ejemplo")).toBeVisible();
+
+    // Coherencia exacta de precios en Semestral y Anualidad
+    const pricing = page.locator("#planes");
+    await pricing.getByRole("tab", { name: /Semestral/i }).click();
+    const intermedioCard = pricing.locator("article").filter({ hasText: "INTERMEDIO" });
+    await expect(intermedioCard.getByText("5,900")).toBeVisible();
+    await expect(intermedioCard.getByText("Ahorras $400 MXN · 6.3%")).toBeVisible();
+
+    await pricing.getByRole("tab", { name: /Anualidad/i }).click();
+    const eliteCard = pricing.locator("article").filter({ hasText: "ÉLITE" });
+    await expect(eliteCard.getByText("27,000")).toBeVisible();
+    await expect(eliteCard.getByText("Ahorras $4,200 MXN · 13.5%")).toBeVisible();
+
+    // JSON-LD alineado con precios mensuales visibles solo en la raíz canónica (/)
+    const ldJsonScripts = page.locator('script[type="application/ld+json"]');
+    if (pathname === "/") {
+      const ldJsonRaw = await ldJsonScripts.first().textContent();
+      const ldJson = JSON.parse(ldJsonRaw || "{}");
+      const software = ldJson["@graph"]?.find((node) => node["@type"] === "SoftwareApplication");
+      expect(software?.offers?.lowPrice).toBe(600);
+      expect(software?.offers?.highPrice).toBe(2600);
+      expect(software?.offers?.priceCurrency).toBe("MXN");
+      expect(software?.aggregateRating).toBeUndefined();
+    } else {
+      await expect(ldJsonScripts).toHaveCount(0);
+    }
+  });
+}
