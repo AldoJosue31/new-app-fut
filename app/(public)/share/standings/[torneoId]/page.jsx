@@ -58,15 +58,9 @@ export async function generateMetadata({ params }) {
     };
   }
 
-  if (result.status === "locked") {
-    return {
-      description: `Este enlace es privado y requiere autorización del organizador en ${APP_NAME}.`,
-      robots: NOINDEX_ROBOTS,
-      title: "Enlace privado",
-    };
-  }
-
-  if (result.status === "not_found") {
+  // Anti-enumeración: los torneos privados ("locked") e inexistentes ("not_found")
+  // comparten exactamente los mismos metadatos neutros para no revelar existencia.
+  if (result.status === "not_found" || result.status === "locked") {
     return {
       description: "No pudimos encontrar el torneo solicitado.",
       robots: NOINDEX_ROBOTS,
@@ -74,6 +68,8 @@ export async function generateMetadata({ params }) {
     };
   }
 
+  // Deuda técnica documentada: Next.js 16.5.3 App Router no permite emitir HTTP 503
+  // desde page.jsx; TEMPORARY_ERROR se mantiene en HTTP 200 + noindex sin crear falsos 404.
   return {
     description:
       "La tabla pública no está disponible temporalmente. Intenta nuevamente en unos minutos.",
@@ -86,7 +82,7 @@ export default async function PublicStandingsPage({ params }) {
   const { torneoId } = await params;
   const { bundle, error, status } = await getCachedPublicTournament(torneoId);
 
-  if (status === "not_found") {
+  if (status === "not_found" || status === "locked") {
     notFound();
   }
 

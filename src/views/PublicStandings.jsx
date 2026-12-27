@@ -11,7 +11,7 @@ import { useTorneoStandingsLogic } from "../hooks/useTorneoStandingsLogic";
 import { useThemeStore } from "../store/ThemeStore";
 import { GlobalStyles } from "../styles/GlobalStyles";
 import { v } from "../styles/variables";
-import { BiLockAlt, BiErrorCircle, BiTrophy, BiFootball } from "react-icons/bi"; 
+import { BiErrorCircle, BiTrophy, BiFootball } from "react-icons/bi"; 
 import { RiGitBranchLine } from "react-icons/ri";
 
 const parseTournamentConfig = (torneo = {}) => {
@@ -129,12 +129,8 @@ export const PublicStandings = ({
         const publicBundle = publicPhotoBundle(rawBundle);
 
         if (!publicBundle?.success) {
-          if (publicBundle?.locked) {
-            setError("LOCKED");
-            return;
-          }
-
-          if (/no encontrado/i.test(String(publicBundle?.message || ""))) {
+          // Anti-enumeración en cliente: un torneo bloqueado se presenta igual que uno inexistente.
+          if (publicBundle?.locked || /no encontrado/i.test(String(publicBundle?.message || ""))) {
             setError("NOT_FOUND");
             return;
           }
@@ -200,13 +196,7 @@ export const PublicStandings = ({
         <ThemeProvider theme={themeStyle}>
             <GlobalStyles />
             <ErrorContainer>
-                {error === "LOCKED" ? (
-                    <>
-                        <BiLockAlt className="icon lock" />
-                        <h2>Enlace Privado</h2>
-                        <p>El administrador ha desactivado el acceso público.</p>
-                    </>
-                ) : error === "TEMPORARY_ERROR" ? (
+                {error === "TEMPORARY_ERROR" ? (
                     <>
                         <BiErrorCircle className="icon error" />
                         <h2>Tabla temporalmente no disponible</h2>
@@ -441,7 +431,6 @@ const ErrorContainer = styled.div`
     padding: 20px;
     
     .icon { font-size: 4rem; margin-bottom: 20px; opacity: 0.8; }
-    .lock { color: ${v.naranja}; }
     .error { color: ${v.rojo}; }
     h2 { font-size: 2rem; margin-bottom: 10px; }
     p { opacity: 0.6; font-size: 1.1rem; }
