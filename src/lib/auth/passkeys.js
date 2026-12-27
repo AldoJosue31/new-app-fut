@@ -1,12 +1,24 @@
 import { useSyncExternalStore } from "react";
 
-const passkeyOrigin =
-  process.env.NEXT_PUBLIC_PASSKEY_ORIGIN || "https://futbolapp.vercel.app";
+export const canonicalPasskeyOrigin = "https://bracketunity.com";
+const passkeyOrigin = process.env.NEXT_PUBLIC_PASSKEY_ORIGIN || canonicalPasskeyOrigin;
+
+export const matchesPasskeyOrigin = (origin, secure, configured = passkeyOrigin) =>
+  secure === true && origin === configured &&
+  (origin === canonicalPasskeyOrigin || origin === "https://futbolapp.vercel.app" ||
+    origin === "http://localhost:3000");
+
+// Supabase lists credentials across the RP change without exposing their RP ID.
+// Only protect pre-cutover entries in the migration UI. Never infer RP from a name.
+export const isProtectedPasskey = (
+  createdAt,
+  cutoff = process.env.NEXT_PUBLIC_PASSKEY_PROTECT_BEFORE,
+) => Boolean(cutoff) && !(Date.parse(createdAt) >= Date.parse(cutoff));
 
 const subscribe = () => () => {};
 const getServerSnapshot = () => false;
 const isPasskeyOrigin = () =>
-  window.isSecureContext && window.location.origin === passkeyOrigin;
+  matchesPasskeyOrigin(window.location.origin, window.isSecureContext);
 
 export const usePasskeyOrigin = () =>
   useSyncExternalStore(subscribe, isPasskeyOrigin, getServerSnapshot);
