@@ -1,6 +1,9 @@
 import { create } from 'zustand';
 import { supabase } from "../lib/supabase/browserClient.js";
 
+let divisionRequest;
+const playerCountRequests = new Map();
+
 export const useEquiposStore = create((set, get) => ({
   equipos: [],
   loading: false,
@@ -10,10 +13,13 @@ export const useEquiposStore = create((set, get) => ({
     const { cachedDivisionId, equipos } = get();
 
     // Si ya tenemos los datos de esta división en memoria, no recargamos
-    if (divisionId === cachedDivisionId && equipos.length > 0) {
-      return; 
+    if (divisionId === cachedDivisionId && (get().loading || equipos.length > 0)) {
+      return;
     }
 
+    const request = Symbol();
+    divisionRequest = request;
+    playerCountRequests.clear();
     set({
       loading: true,
       cachedDivisionId: divisionId,
@@ -23,28 +29,56 @@ export const useEquiposStore = create((set, get) => ({
     try {
       const { data, error } = await supabase
         .from('teams')
-        .select('*')
+        .select('*, players(count)')
         .eq('division_id', divisionId)
         .order('name', { ascending: true });
 
+      if (divisionRequest !== request) return;
       if (error) throw error;
-      set({ equipos: data });
+      set({
+        equipos: data.map(({ players, ...team }) => ({
+          ...team,
+          playerCount: players?.[0]?.count ?? 0,
+        })),
+      });
     } catch (error) {
+      if (divisionRequest !== request) return;
       console.error("Error fetching equipos:", error);
       // En caso de error, aseguramos que loading sea false
       set({ equipos: [] });
     } finally {
-      set({ loading: false });
+      if (divisionRequest === request) set({ loading: false });
+    }
+  },
+
+  refreshPlayerCount: async (teamId) => {
+    if (!get().equipos.some((team) => team.id === teamId)) return;
+
+    const request = Symbol();
+    playerCountRequests.set(teamId, request);
+    try {
+      const { count, error } = await supabase
+        .from('players')
+        .select('id', { count: 'exact', head: true })
+        .eq('team_id', teamId);
+
+      if (playerCountRequests.get(teamId) !== request) return;
+      if (error) throw error;
+      if (count !== null) get().updateEquipoLocal({ id: teamId, playerCount: count });
+    } catch (error) {
+      console.error("Error al contar jugadores:", error);
+    } finally {
+      if (playerCountRequests.get(teamId) === request) playerCountRequests.delete(teamId);
     }
   },
 
   // ACCIONES LOCALES
-  addEquipoLocal: (team) => set((state) => ({ 
-    equipos: [...state.equipos, team].sort((a, b) => a.name.localeCompare(b.name)) 
+  addEquipoLocal: (team) => set((state) => ({
+    equipos: [...state.equipos, { playerCount: 0, ...team }].sort((a, b) => a.name.localeCompare(b.name))
   })),
 
   updateEquipoLocal: (updatedTeam) => set((state) => ({
-    equipos: state.equipos.map((t) => (t.id === updatedTeam.id ? updatedTeam : t))
+    equipos: state.equipos.map((t) => (t.id === updatedTeam.id ? { ...t, ...updatedTeam } : t))
   })),
 
   deleteEquipoLocal: (id) => set((state) => ({
@@ -52,5 +86,9 @@ export const useEquiposStore = create((set, get) => ({
   })),
 
   // NUEVA FUNCIÓN: Limpieza total del store (para el Logout)
-  resetStore: () => set({ equipos: [], loading: false, cachedDivisionId: null }),
+  resetStore: () => {
+    divisionRequest = undefined;
+    playerCountRequests.clear();
+    set({ equipos: [], loading: false, cachedDivisionId: null });
+  },
 }));

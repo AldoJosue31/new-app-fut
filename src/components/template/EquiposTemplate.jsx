@@ -47,6 +47,7 @@ import {
   reviewDelegateChangeRequest,
 } from "../../services/delegates";
 import { useDivisionStore } from "../../store/DivisionStore";
+import { useEquiposStore } from "../../store/EquiposStore";
 import {
   buildTeamsPath,
   TEAM_DETAIL_VIEWS,
@@ -167,12 +168,24 @@ export const EquiposTemplate = ({
   },
 }) => {
   const shouldReduceMotion = useReducedMotion();
+  const refreshPlayerCount = useEquiposStore((store) => store.refreshPlayerCount);
   const [globalRequests, setGlobalRequests] = useState([]);
   const [loadingGlobalRequests, setLoadingGlobalRequests] = useState(false);
   const [isGlobalRequestsOpen, setIsGlobalRequestsOpen] = useState(false);
   const visibleDivisionId = routeDivisionId || division?.id;
   const isCreateRoute = teamId === "crear";
   const isDelegateView = accessRole === ROLES.DELEGATE;
+  const leagueId = isDelegateView ? null : division?.league_id;
+  const divisionPlayerCount = (equipos || []).reduce(
+    (total, team) => total + (team.playerCount ?? 0),
+    0,
+  );
+  const [leagueCapacity, setLeagueCapacity] = useState(null);
+  const availablePlayerSlots =
+    leagueCapacity?.leagueId === leagueId &&
+    leagueCapacity?.divisionPlayerCount === divisionPlayerCount
+      ? leagueCapacity.availableSlots
+      : null;
   const delegateTeam = isDelegateView ? equipos?.[0] : null;
   const delegateChangesRequireApproval =
     delegateTeam?.league?.delegate_changes_require_approval ?? true;
@@ -183,6 +196,47 @@ export const EquiposTemplate = ({
     ? null
     : equipos?.find((team) => String(team.id) === String(teamId));
   const teamFromUrlDivision = teamFromUrl?.division || division;
+
+  useEffect(() => {
+    if (!leagueId || loading) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let latestRequest = 0;
+
+    const loadLeagueCapacity = async () => {
+      const requestId = ++latestRequest;
+      const storeCapacity = (availableSlots) => {
+        if (!signal.aborted && requestId === latestRequest) {
+          setLeagueCapacity({ leagueId, divisionPlayerCount, availableSlots });
+        }
+      };
+      try {
+        const [league, roster] = await Promise.all([
+          supabase.from("leagues").select("max_players_total").eq("id", leagueId)
+            .single().abortSignal(signal),
+          supabase.from("players")
+            .select("id, teams!inner(divisions!inner(league_id))", { count: "exact", head: true })
+            .eq("teams.divisions.league_id", leagueId).abortSignal(signal),
+        ]);
+        if (league.error || roster.error) throw league.error || roster.error;
+        const limit = league.data?.max_players_total;
+        storeCapacity(Number.isInteger(limit) && Number.isInteger(roster.count)
+          ? Math.max(0, limit - roster.count)
+          : null);
+      } catch (error) {
+        if (signal.aborted || requestId !== latestRequest) return;
+        storeCapacity(null);
+        console.error("Error al cargar el cupo de jugadores:", error);
+      }
+    };
+
+    void loadLeagueCapacity();
+    window.addEventListener("focus", loadLeagueCapacity);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", loadLeagueCapacity);
+    };
+  }, [divisionPlayerCount, leagueId, loading, visibleDivisionId]);
   const hasPendingDelegateRequests = delegateRequestOverview.pendingCount > 0;
 
   const formatPendingTeamsNames = (names) => {
@@ -865,8 +919,7 @@ export const EquiposTemplate = ({
   const loadGlobalRequests = useCallback(async () => {
     setLoadingGlobalRequests(true);
     try {
-      const teamIds = equipos.map((t) => t.id);
-      const reqs = await getTeamsDelegateChangeRequests(teamIds);
+      const reqs = await getTeamsDelegateChangeRequests(visibleTeamIds);
       setGlobalRequests(reqs);
     } catch (e) {
       console.error(e);
@@ -874,18 +927,26 @@ export const EquiposTemplate = ({
     } finally {
       setLoadingGlobalRequests(false);
     }
-  }, [equipos]);
+  }, [visibleTeamIds]);
 
   useEffect(() => {
-    if (isGlobalRequestsOpen && equipos?.length > 0) {
+    if (isGlobalRequestsOpen && visibleTeamIds.length > 0) {
       loadGlobalRequests();
     }
-  }, [equipos?.length, isGlobalRequestsOpen, loadGlobalRequests]);
+  }, [visibleTeamIds.length, isGlobalRequestsOpen, loadGlobalRequests]);
+
+  const handleRequestReviewed = (result, teamId) => {
+    if (teamId && result.status === "applied" && result.player_id) {
+      void refreshPlayerCount(teamId);
+    }
+    onDelegateRequestSubmitted?.(result);
+  };
 
   const handleGlobalRequestReview = async ({ requestId, decision, reviewNotes = null }) => {
+    const request = globalRequests.find((item) => item.id === requestId);
     const result = await reviewDelegateChangeRequest({ requestId, decision, reviewNotes });
     await loadGlobalRequests();
-    onDelegateRequestSubmitted?.(result);
+    handleRequestReviewed(result, request?.team_id);
     return result;
   };
 
@@ -1298,6 +1359,7 @@ export const EquiposTemplate = ({
                               <TeamCardEntrance $isNew={isNewTeam}>
                                 <TeamCard
                                   team={team}
+                                  availablePlayerSlots={availablePlayerSlots}
                                   animateEntrance={false}
                                   hasPendingDelegateInvitation={teamsWithPendingInvitation.has(
                                     String(team.id)
@@ -1422,6 +1484,7 @@ export const EquiposTemplate = ({
             <TabContent>
               <PlayerManager
                 teamId={teamToEdit.id}
+                onRosterChange={refreshPlayerCount}
                 leagueId={teamToEdit?.league?.id || division?.league_id}
                 showToast={showToast}
                 mode={isDelegateView ? "delegate" : "manager"}
@@ -1440,7 +1503,7 @@ export const EquiposTemplate = ({
             division={teamFromUrlDivision}
             initialView={initialView}
             canReviewDelegateRequests={!isDelegateView}
-            onDelegateRequestsUpdated={onDelegateRequestSubmitted}
+            onDelegateRequestsUpdated={(result) => handleRequestReviewed(result, teamFromUrl.id)}
           />
         )}
 
@@ -1848,7 +1911,9 @@ const Grid = styled.div`
 
 const AnimatedTeamCard = styled(motion.div)`
   width: 250px;
+  max-width: 100%;
   flex-shrink: 0;
+  display: flex;
 `;
 
 const popCreatedTeam = keyframes`
@@ -1858,6 +1923,9 @@ const popCreatedTeam = keyframes`
 `;
 
 const TeamCardEntrance = styled.div`
+  display: flex;
+  width: 100%;
+
   ${({ $isNew }) => $isNew && css`
     animation: ${popCreatedTeam} ${NEW_TEAM_POP_DURATION_MS}ms
       cubic-bezier(0.22, 1, 0.36, 1) ${NEW_TEAM_POP_DELAY_MS}ms backwards;

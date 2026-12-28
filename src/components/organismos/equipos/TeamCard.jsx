@@ -1,16 +1,22 @@
 import React, { memo } from "react";
 import styled, { keyframes, css } from "styled-components";
-import { BiBadgeCheck } from "react-icons/bi";
 import {
   RiCheckboxCircleLine,
   RiCloseCircleLine,
-  RiDeleteBinLine,
-  RiExchangeDollarLine,
-  RiPencilLine,
   RiQrCodeLine,
-  RiTrophyLine,
+  RiVerifiedBadgeFill,
 } from "react-icons/ri";
+import {
+  LuCircleUserRound,
+  LuPencil,
+  LuPhone,
+  LuRefreshCw,
+  LuTrash2,
+  LuTrophy,
+  LuUsers,
+} from "react-icons/lu";
 import { v } from "../../../styles/variables";
+import { normalizeHexColor, readableAccent } from "../../../utils/leagueColors.js";
 import { Skeleton } from "../../atomos/Skeleton";
 import { DynamicTeamLogo } from "./DynamicTeamLogo";
 
@@ -42,6 +48,7 @@ const clockHandCycle = keyframes`
 
 function TeamCardComponent({
   team,
+  availablePlayerSlots = null,
   onEdit,
   onDelete,
   onTransfer,
@@ -56,7 +63,12 @@ function TeamCardComponent({
   requestStatusMode = "manager",
 }) {
   const isActive = team.status === "Activo";
-  const hasActions = true;
+  const playerCount = team.playerCount ?? 0;
+  const playerCapacity = availablePlayerSlots === null ? null : playerCount + availablePlayerSlots;
+  const capacityUsed = playerCapacity > 0 ? playerCount / playerCapacity : 0;
+  const capacityTone = availablePlayerSlots === 0 ? "full" : playerCount === 0 ? "empty" : "used";
+  const teamColor = normalizeHexColor(team.color) || "#344656";
+  const phone = team.contact_phone?.trim().replace(/^(\d{3})(\d{3})(\d{4})$/, "$1 $2 $3");
   const requestSummary = team?.delegateRequestSummary || null;
   const isLinkedDelegate = Boolean(team?.delegateAssignment?.delegate_profile_id);
   const delegateLabel = team?.delegate_name || "Sin delegado";
@@ -96,13 +108,11 @@ function TeamCardComponent({
   return (
     <CardContainer
       $animateEntrance={animateEntrance}
+      style={{ "--team-color": readableAccent(teamColor, "#ffffff") }}
       onClick={() => onView(team)}
     >
-      <div
-        className="card-top"
-        style={{ background: `linear-gradient(135deg, ${team.color}cc, ${team.color})` }}
-      >
-        {hasActions && (
+      <div className="card-top">
+        <div className="toolbar">
           <ActionButtons>
             <button type="button"
               aria-label={`Editar ${team.name}`}
@@ -113,7 +123,7 @@ function TeamCardComponent({
               }}
               title="Editar"
             >
-              <RiPencilLine />
+              <LuPencil />
             </button>
 
             {showInviteAction && (
@@ -140,7 +150,7 @@ function TeamCardComponent({
                 }}
                 title="Transferir"
               >
-                <RiExchangeDollarLine />
+                <LuRefreshCw />
               </button>
             )}
 
@@ -154,13 +164,11 @@ function TeamCardComponent({
                 }}
                 title="Eliminar"
               >
-                <RiDeleteBinLine />
+                <LuTrash2 />
               </button>
             )}
           </ActionButtons>
-        )}
 
-        <BadgePosition>
           <BadgeStack>
             <StatusBadge
               className="team-card-continuous-motion"
@@ -178,50 +186,55 @@ function TeamCardComponent({
                 $visible
                 $alternates
               >
-                <RiTrophyLine size={11} />
+                <LuTrophy size={13} />
                 <span>En Torneo</span>
               </TournamentBadge>
             )}
           </BadgeStack>
-        </BadgePosition>
+        </div>
 
         <LogoWrapper>
           {team.logo_url ? (
             <img src={team.logo_url} alt={team.name} />
           ) : (
-            <DynamicTeamLogo name={team.name} color={team.color || "#000000"} size="85px" />
+            <DynamicTeamLogo name={team.name} color={teamColor} size="85px" />
           )}
         </LogoWrapper>
       </div>
 
       <div className="card-body">
-        <h3>{team.name}</h3>
-        <DelegateRow
-          $linked={isLinkedDelegate}
-          $pending={hasPendingDelegateInvitation}
-        >
-          <v.iconoUser className="icon" />
+        <h3>
+          <button
+            type="button"
+            aria-label={`Ver ${team.name}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onView(team);
+            }}
+          >
+            {team.name}
+          </button>
+        </h3>
+        <DelegateInfoRow title={delegateLabel} $hasDelegate={Boolean(team.delegate_name)}>
+          <LuCircleUserRound aria-hidden="true" strokeWidth={2.4} />
+          <span>{delegateLabel}</span>
           {isLinkedDelegate ? (
-            <VerifiedDelegatePill>
-              <span>{delegateLabel}</span>
-              <BiBadgeCheck />
-            </VerifiedDelegatePill>
-          ) : hasPendingDelegateInvitation ? (
-            <PendingDelegatePill title="Invitacion de registro pendiente">
-              <span>{delegateLabel}</span>
-              <PendingInviteClock
-                className="team-card-continuous-motion"
-                role="img"
-                aria-label="Invitacion de registro pendiente"
-              >
-                <span className="clock-hand" />
-              </PendingInviteClock>
-            </PendingDelegatePill>
-          ) : (
-            <ManualDelegateText>{delegateLabel}</ManualDelegateText>
+            <DelegateVerifiedIcon role="img" aria-label="Delegado vinculado" />
+          ) : hasPendingDelegateInvitation && (
+            <PendingInviteClock
+              className="team-card-continuous-motion"
+              role="img"
+              title="Invitación de registro pendiente"
+              aria-label="Invitación de registro pendiente"
+            >
+              <span className="clock-hand" />
+            </PendingInviteClock>
           )}
-        </DelegateRow>
-        <div className="info-row"><span>Telefono: {team.contact_phone || "--"}</span></div>
+        </DelegateInfoRow>
+        <InfoRow title={phone || undefined} $muted={!phone}>
+          <LuPhone aria-label={phone ? "Teléfono" : undefined} aria-hidden={!phone} />
+          <span>{phone || "Sin teléfono"}</span>
+        </InfoRow>
         {requestBadges.length > 0 && (
           <RequestBadgeRow>
             {requestBadges.map((badge) => (
@@ -232,6 +245,28 @@ function TeamCardComponent({
           </RequestBadgeRow>
         )}
       </div>
+      <PlayerBar
+        $tone={playerCapacity === null ? null : capacityTone}
+        title={playerCapacity === null ? undefined : `${availablePlayerSlots} lugares disponibles para toda la liga`}
+      >
+        <PlayerTotal>
+          <LuUsers aria-hidden="true" />
+          <span>
+            <strong>{playerCount}</strong>
+            {playerCapacity === null ? null : ` / ${playerCapacity}`}
+            {" "}
+            {playerCapacity === null && playerCount === 1 ? "Jugador" : "Jugadores"}
+          </span>
+        </PlayerTotal>
+        {playerCapacity !== null && (
+          <>
+            {availablePlayerSlots === 0 && <CapacityCaption>Liga sin cupo</CapacityCaption>}
+            <CapacityTrack aria-hidden="true">
+              <CapacityFill $ratio={availablePlayerSlots === 0 ? 1 : capacityUsed} />
+            </CapacityTrack>
+          </>
+        )}
+      </PlayerBar>
     </CardContainer>
   );
 }
@@ -254,104 +289,240 @@ export const TeamCardSkeleton = () => (
       </div>
       <Skeleton width="62%" height="12px" />
     </div>
+    <div className="footer-sk">
+      <Skeleton width="38%" height="13px" />
+    </div>
   </SkeletonContainer>
 );
 
 const CardContainer = styled.div`
-  width: 250px;
-  flex-shrink: 0;
-  background-color: ${({ theme }) => theme.bgtotal};
-  border: 1px solid ${({ theme }) => theme.bg4};
-  border-radius: 16px;
-  overflow: hidden;
-  transition: transform 0.2s, box-shadow 0.2s;
+  --team-card-title-color: #fff;
+  --team-card-info: #c4ced8;
+  --team-card-icon: #9aa8b8;
+  --team-card-footer: #1b2631;
+  --team-card-footer-border: rgba(255, 255, 255, 0.12);
+  --team-card-footer-text: #a1afbf;
+  --team-card-footer-icon: #bdc9d6;
+  --team-card-verified: #45c7ff;
+  --team-card-verified-glow: rgba(20, 153, 255, 0.55);
+  --team-card-action: rgba(255, 255, 255, 0.92);
+  --team-card-action-bg: rgba(255, 255, 255, 0.14);
+  --team-card-action-border: rgba(255, 255, 255, 0.2);
+  --team-card-request-success: #69df99;
+  --team-card-request-danger: #ff9288;
+  --team-card-request-warning: #ffc46b;
+  --team-card-clock: #f5a623;
+  --team-card-title-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
+  --team-card-capacity-empty: #ff9898;
+  --team-card-capacity-used: #ffca53;
+  --team-card-capacity-full: #59d9ac;
+  width: 100%;
+  min-height: 260px;
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.19);
+  color: var(--team-card-title-color);
+  background-color: var(--team-color);
+  background-origin: border-box;
+  background-image:
+    linear-gradient(transparent 40px, #0c141b 175px),
+    linear-gradient(115deg, rgba(0, 0, 0, 0.1) 10%, rgba(0, 0, 0, 0.5) 85%);
+
+  ${({ theme }) => theme.bodyRgba === "255, 255, 255" && css`
+    --team-card-title-color: #172639;
+    --team-card-info: #465568;
+    --team-card-icon: #52657a;
+    --team-card-footer: #edf3fb;
+    --team-card-footer-border: #d8e1ec;
+    --team-card-footer-text: #465568;
+    --team-card-footer-icon: #52657a;
+    --team-card-verified: #0075c8;
+    --team-card-verified-glow: rgba(0, 117, 200, 0.26);
+    --team-card-action: #26374a;
+    --team-card-action-bg: rgba(255, 255, 255, 0.7);
+    --team-card-action-border: rgba(38, 55, 74, 0.2);
+    --team-card-request-success: #12643b;
+    --team-card-request-danger: #9c3025;
+    --team-card-request-warning: #80500a;
+    --team-card-clock: #966006;
+    --team-card-title-shadow: none;
+    --team-card-capacity-empty: #b8404b;
+    --team-card-capacity-used: #80530b;
+    --team-card-capacity-full: #147459;
+    border-color: #d8e1ec;
+    background-color: ${theme.bgcards};
+    background-image: linear-gradient(
+      165deg,
+      color-mix(in srgb, var(--team-color) 34%, ${theme.bgcards}),
+      ${theme.bgcards} 175px
+    );
+  `}
+
   cursor: pointer;
+  transition: transform 0.2s, box-shadow 0.2s;
   ${({ $animateEntrance }) =>
     $animateEntrance &&
     css`
-      animation: ${fadeIn} 0.5s ease-out forwards;
+      animation: ${fadeIn} 0.5s ease-out;
     `}
 
-  &:hover {
-    transform: translateY(-5px);
-    box-shadow: 0 10px 20px rgba(0, 0, 0, 0.15);
+  @media (hover: hover) {
+    &:hover {
+      transform: translateY(-4px);
+      box-shadow: 0 10px 20px rgba(0, 0, 0, 0.18);
+    }
+  }
+
+  button:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
   }
 
   .card-top {
-    height: 110px;
-    position: relative;
+    padding: 10px 10px 0;
+  }
+
+  .toolbar {
     display: flex;
-    justify-content: center;
-    align-items: flex-end;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
   }
 
   .card-body {
-    padding: 35px 15px 20px;
+    padding: 11px 12px 10px;
     text-align: center;
     flex: 1;
+  }
 
-    h3 {
-      margin: 0 0 10px 0;
-      color: ${({ theme }) => theme.text};
-      font-size: 1.1rem;
-      font-weight: 700;
+  h3 {
+    margin: 0 0 8px;
+    font-size: 1.125rem;
+    font-weight: 700;
+    line-height: 24px;
+    text-shadow: var(--team-card-title-shadow);
+
+    button {
+      display: block;
+      width: 100%;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: inherit;
+      font: inherit;
+      text-shadow: inherit;
+      overflow-wrap: anywhere;
+      cursor: pointer;
     }
+  }
 
-    .info-row {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      color: ${({ theme }) => theme.text};
-      opacity: 0.7;
-      font-size: 0.85rem;
-      margin-bottom: 6px;
+  @media (prefers-reduced-motion: reduce) {
+    &, &:hover {
+      animation: none;
+      transition: none;
+      transform: none;
     }
   }
 `;
 
-const DelegateRow = styled.div`
+const InfoRow = styled.div`
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  margin-bottom: 8px;
+  color: var(--team-card-info);
+  font-size: 0.8125rem;
+  line-height: 16px;
 
-  .icon {
-    color: ${({ $linked, $pending, theme }) =>
-      $linked ? "#8bd6ff" : $pending ? "#f5a623" : theme.text};
-    opacity: ${({ $linked, $pending }) => ($linked || $pending ? 1 : 0.55)};
+  & + & {
+    margin-top: 6px;
   }
-`;
-
-const ManualDelegateText = styled.span`
-  color: #8b95a7;
-  font-size: 0.85rem;
-  font-weight: 600;
-`;
-
-const VerifiedDelegatePill = styled.div`
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  color: ${({ theme }) => theme.text};
-  font-size: 0.85rem;
-  font-weight: 700;
 
   svg {
-    flex-shrink: 0;
-    color: #1cb0f6;
-    font-size: 1rem;
+    flex: none;
+    font-size: 14px;
   }
 
-  span {
+  svg:first-child {
+    color: var(--team-card-icon);
+  }
+
+  > span:first-of-type {
+    opacity: ${({ $muted }) => ($muted ? 0.83 : 1)};
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+`;
+
+const DelegateInfoRow = styled(InfoRow)`
+  font-weight: ${({ $hasDelegate }) => ($hasDelegate ? 600 : 400)};
+
+  svg {
+    display: block;
+    width: 16px;
+    height: 16px;
+  }
+`;
+
+const DelegateVerifiedIcon = styled(RiVerifiedBadgeFill)`
+  color: var(--team-card-verified);
+  filter: drop-shadow(0 0 3px var(--team-card-verified-glow));
+`;
+
+const PlayerBar = styled.div`
+  --capacity-accent: ${({ $tone }) =>
+    $tone ? `var(--team-card-capacity-${$tone})` : "var(--team-card-title-color)"};
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  position: relative;
+  padding: ${({ $tone }) => ($tone ? "4px 8px 7px" : "0 8px")};
+  background: var(--team-card-footer);
+  border-top: 1px solid var(--team-card-footer-border);
+  font-size: 0.8125rem;
+  color: var(--team-card-footer-text);
+`;
+
+const PlayerTotal = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  svg {
+    font-size: 14px;
+    color: var(--capacity-accent, var(--team-card-footer-icon));
+  }
+
+  strong {
+    color: var(--capacity-accent);
+    font-variant-numeric: tabular-nums;
+  }
+`;
+
+const CapacityCaption = styled.span`
+  font-size: 10px;
+  line-height: 12px;
+`;
+
+const CapacityTrack = styled.span`
+  position: absolute;
+  inset: auto 0 0;
+  height: 4px;
+  background: var(--team-card-footer-border);
+`;
+
+const CapacityFill = styled.span`
+  display: block;
+  width: ${({ $ratio }) => `${$ratio * 100}%`};
+  height: 100%;
+  background: var(--capacity-accent);
 `;
 
 const RequestBadgeRow = styled.div`
@@ -379,9 +550,9 @@ const RequestBadge = styled.div`
     return "rgba(243, 156, 18, 0.14)";
   }};
   color: ${({ $tone }) => {
-    if ($tone === "success") return "#27ae60";
-    if ($tone === "danger") return "#c0392b";
-    return "#d68910";
+    if ($tone === "success") return "var(--team-card-request-success)";
+    if ($tone === "danger") return "var(--team-card-request-danger)";
+    return "var(--team-card-request-warning)";
   }};
   border-color: ${({ $tone }) => {
     if ($tone === "success") return "rgba(39, 174, 96, 0.28)";
@@ -393,13 +564,15 @@ const RequestBadge = styled.div`
 const LogoWrapper = styled.div`
   width: 85px;
   height: 85px;
-  position: absolute;
-  bottom: -25px;
-  filter: drop-shadow(0 6px 6px rgba(0, 0, 0, 0.3));
-  transition: transform 0.3s;
+  margin: 12px auto 0;
+  filter: drop-shadow(0 0 9px color-mix(in srgb, var(--team-color) 75%, white));
 
-  ${CardContainer}:hover & {
-    transform: scale(1.1);
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    transition: transform 0.3s;
+
+    ${CardContainer}:hover & {
+      transform: scale(1.06);
+    }
   }
 
   img {
@@ -412,32 +585,24 @@ const LogoWrapper = styled.div`
 `;
 
 const ActionButtons = styled.div`
-  position: absolute;
-  top: 10px;
-  left: 10px;
   display: flex;
-  gap: 8px;
-  z-index: 10;
+  gap: 7px;
 
   button {
     width: 28px;
     height: 28px;
+    padding: 0;
     border-radius: 50%;
-    border: none;
+    border: 1px solid var(--team-card-action-border);
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
     font-size: 14px;
-    transition: 0.2s;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
-    color: white;
-  }
-
-  .btn-edit,
-  .btn-invite {
-    background: rgba(255, 255, 255, 0.25);
-    backdrop-filter: blur(4px);
+    color: var(--team-card-action);
+    background: var(--team-card-action-bg);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.18);
+    transition: background 0.2s;
   }
 
   .btn-edit:hover {
@@ -448,12 +613,6 @@ const ActionButtons = styled.div`
     background: #1cb0f6;
   }
 
-  .btn-delete,
-  .btn-transfer {
-    background: rgba(0, 0, 0, 0.25);
-    backdrop-filter: blur(4px);
-  }
-
   .btn-delete:hover {
     background: #ff4757;
   }
@@ -461,13 +620,6 @@ const ActionButtons = styled.div`
   .btn-transfer:hover {
     background: #f39c12;
   }
-`;
-
-const BadgePosition = styled.div`
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  z-index: 10;
 `;
 
 const BadgeStack = styled.div`
@@ -485,7 +637,8 @@ const sharedBadgeStyles = css`
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 10px;
+  min-height: 27px;
+  padding: 4px 9px;
   border-radius: 20px;
   font-size: 10px;
   font-weight: 700;
@@ -524,6 +677,7 @@ const StatusBadge = styled.div`
 
 const SkeletonContainer = styled.div`
   width: 250px;
+  max-width: 100%;
   height: 260px;
   background-color: ${({ theme }) => theme.bgtotal};
   border: 1px solid ${({ theme }) => theme.bg4};
@@ -545,11 +699,18 @@ const SkeletonContainer = styled.div`
   }
 
   .body-sk {
-    padding: 40px 15px 20px;
+    padding: 38px 15px 12px;
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 10px;
+  }
+
+  .footer-sk {
+    display: grid;
+    place-items: center;
+    height: 32px;
+    border-top: 1px solid ${({ theme }) => theme.bg4};
   }
 
   .delegate-sk {
@@ -561,30 +722,13 @@ const SkeletonContainer = styled.div`
   }
 `;
 
-const PendingDelegatePill = styled.div`
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-  color: #8b95a7;
-  font-size: 0.85rem;
-  font-weight: 600;
-
-  > span:first-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-`;
-
 const PendingInviteClock = styled.span`
   position: relative;
   width: 1em;
   height: 1em;
   flex: 0 0 1em;
   box-sizing: border-box;
-  color: #f5a623;
+  color: var(--team-card-clock);
   border: 1.4px solid currentColor;
   border-radius: 50%;
 
@@ -624,8 +768,9 @@ const PendingInviteClock = styled.span`
 
 const TournamentBadge = styled.div`
   ${sharedBadgeStyles}
-  background: linear-gradient(135deg, #b45309, #9a3412);
-  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.2);
+  background: linear-gradient(115deg, #f2a80b, #cf6504);
+  border-color: rgba(255, 222, 148, 0.5);
+  color: #211304;
   ${({ $alternates }) =>
     $alternates &&
     css`
