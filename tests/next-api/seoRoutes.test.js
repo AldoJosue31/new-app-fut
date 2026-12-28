@@ -133,6 +133,24 @@ test("loadPublicTournament distingue not_found, locked, unavailable y filtra fot
     { bundle: null, error: "NOT_FOUND", status: "not_found" },
   );
 
+  // SEC-RPC-01: neutralized response without 'locked' field maps cleanly to NOT_FOUND (HTTP 404).
+  assert.deepEqual(
+    classifyPublicTournamentResult({
+      data: { message: "Torneo no encontrado.", success: false },
+      error: null,
+    }),
+    { bundle: null, error: "NOT_FOUND", status: "not_found" },
+  );
+
+  // SEC-RPC-01: generic SQL exception payload stays distinct as TEMPORARY_ERROR (never 404).
+  assert.deepEqual(
+    classifyPublicTournamentResult({
+      data: { message: "No se pudo cargar el torneo.", success: false },
+      error: null,
+    }),
+    { bundle: null, error: "TEMPORARY_ERROR", status: "unavailable" },
+  );
+
   assert.deepEqual(
     classifyPublicTournamentResult({ data: null, error: new Error("timeout") }),
     { bundle: null, error: "TEMPORARY_ERROR", status: "unavailable" },
