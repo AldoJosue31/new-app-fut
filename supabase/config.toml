@@ -245,12 +245,12 @@ otp_expiry = 3600
 # Use a production-ready SMTP server
 # [auth.email.smtp]
 # enabled = true
-# host = "smtp.sendgrid.net"
-# port = 587
-# user = "apikey"
-# pass = "env(SENDGRID_API_KEY)"
-# admin_email = "admin@email.com"
-# sender_name = "Admin"
+# host = "smtp.resend.com"
+# port = 465
+# user = "resend"
+# pass = "env(RESEND_API_KEY)"
+# admin_email = "no-reply@bracketunity.com"
+# sender_name = "Bracket Unity"
 
 # Uncomment to customize email template
 # [auth.email.template.invite]
@@ -258,7 +258,7 @@ otp_expiry = 3600
 # content_path = "./supabase/templates/invite.html"
 
 [auth.email.template.recovery]
-subject = "Restablece tu contraseña de Bracket App"
+subject = "Restablece tu contraseña de Bracket Unity"
 content_path = "./supabase/templates/recovery.html"
 
 # Uncomment to customize notification email template
