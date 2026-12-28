@@ -9,11 +9,26 @@ La nueva contraseña requiere una sesión validada por `getUser`, ocho caractere
 ## Configuración del proyecto alojado
 
 1. En Authentication → URL Configuration, conservar la URL de producción en Site URL y permitir los destinos de recuperación de producción y de los entornos que se utilicen. La aplicación genera el destino en su origen actual. Para localhost, autorizar ese origen y puerto; no usar la configuración local como reemplazo de la remota.
-2. En Authentication → Emails → Reset password, usar `supabase/templates/recovery.html`. La plantilla usa `{{ .RedirectTo }}` (que ya incluye `?next=...`), `{{ .TokenHash }}` y `type=recovery`. Asunto: «Restablece tu contraseña de Bracket App». No cambiar las plantillas de OAuth, invitación o alta.
+2. En Authentication → Emails → Reset password, usar `supabase/templates/recovery.html`. La plantilla usa `{{ .RedirectTo }}` (que ya incluye `?next=...`), `{{ .TokenHash }}` y `type=recovery`. Asunto: «Restablece tu contraseña de Bracket Unity». No cambiar las plantillas de OAuth, invitación o alta.
 3. Comprobar SMTP, remitente y dominio verificado. El SMTP predeterminado de Supabase restringe el envío a miembros del equipo del proyecto y tiene límites bajos; para usuarios reales hace falta un SMTP propio o un Send Email Hook configurado. No se incluyen credenciales SMTP en el código.
-4. Revisar expiración, frecuencia de envío y política de contraseñas. La interfaz espera 60 segundos entre solicitudes y gestiona también los rechazos de frecuencia del servidor. Su mínimo de ocho caracteres es deliberadamente más estricto que el mínimo local previo de seis; una política remota adicional sigue siendo autoritativa.
+4. Revisar expiración, frecuencia de envío y política de contraseñas. La interfaz espera 60 segundos entre solicitudes y gestiona los rechazos de frecuencia del servidor. El formulario requiere ocho caracteres como mínimo y Supabase aplica la política del proyecto.
+
+### SMTP propio con dominio
+
+Para reemplazar el remitente de Supabase (`Supabase Auth <noreply@mail.app.supabase.io>`) y permitir envíos a todos los usuarios, configurar Resend con el dominio `bracketunity.com` verificado mediante DNS (SPF/DKIM):
+
+- Remitente: `no-reply@bracketunity.com` con nombre `Bracket Unity`.
+- Servidor SMTP: `smtp.resend.com`, puerto `465`, usuario `resend`, contraseña = API key de Resend (`Sending access`).
+- Ubicación: Supabase Dashboard → Authentication → Emails → SMTP Settings → Enable custom SMTP.
+- Límite de envío: ajustar el máximo de correos por hora en Authentication → Rate Limits.
+- En Authentication → URL Configuration, usar `https://bracketunity.com` como Site URL y comprobar que Redirect URLs permita `https://bracketunity.com/auth/confirm?next=%2Frestablecer-contrasena`.
+- Desactivar el seguimiento de clics del proveedor SMTP para evitar que reescriba el enlace de recuperación.
 
 La plantilla y configuración local están versionadas. Modificar estos archivos no aplica cambios al proyecto alojado. No ejecutar `supabase config push` con toda la configuración local sobre producción: contiene opciones locales que no deben sustituir los ajustes existentes.
+
+### Estado remoto verificado el 28 de diciembre de 2026 (UTC)
+
+El proyecto usa `https://bracketunity.com` como Site URL y permite el destino de recuperación indicado arriba. La plantilla alojada usa `TokenHash`. El enlace caduca tras 3600 segundos y Supabase exige un mínimo de seis caracteres. El nuevo asunto está versionado para uso local. En el proyecto alojado todavía está configurado otro asunto y no hay SMTP propio.
 
 ### Estado remoto verificado el 7 de octubre de 2026 (UTC)
 

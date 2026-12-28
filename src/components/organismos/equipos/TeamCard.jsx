@@ -4,13 +4,19 @@ import { BiBadgeCheck } from "react-icons/bi";
 import {
   RiCheckboxCircleLine,
   RiCloseCircleLine,
-  RiDeleteBinLine,
-  RiExchangeDollarLine,
-  RiPencilLine,
   RiQrCodeLine,
-  RiTrophyLine,
 } from "react-icons/ri";
+import {
+  LuCircleUserRound,
+  LuPencil,
+  LuPhone,
+  LuRefreshCw,
+  LuTrash2,
+  LuTrophy,
+  LuUsers,
+} from "react-icons/lu";
 import { v } from "../../../styles/variables";
+import { normalizeHexColor, readableAccent } from "../../../utils/leagueColors.js";
 import { Skeleton } from "../../atomos/Skeleton";
 import { DynamicTeamLogo } from "./DynamicTeamLogo";
 
@@ -56,7 +62,9 @@ function TeamCardComponent({
   requestStatusMode = "manager",
 }) {
   const isActive = team.status === "Activo";
-  const hasActions = true;
+  const playerCount = team.playerCount ?? 0;
+  const teamColor = normalizeHexColor(team.color) || "#344656";
+  const phone = team.contact_phone?.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1 $2 $3") || "--";
   const requestSummary = team?.delegateRequestSummary || null;
   const isLinkedDelegate = Boolean(team?.delegateAssignment?.delegate_profile_id);
   const delegateLabel = team?.delegate_name || "Sin delegado";
@@ -96,13 +104,11 @@ function TeamCardComponent({
   return (
     <CardContainer
       $animateEntrance={animateEntrance}
+      style={{ "--team-color": readableAccent(teamColor, "#ffffff") }}
       onClick={() => onView(team)}
     >
-      <div
-        className="card-top"
-        style={{ background: `linear-gradient(135deg, ${team.color}cc, ${team.color})` }}
-      >
-        {hasActions && (
+      <div className="card-top">
+        <div className="toolbar">
           <ActionButtons>
             <button type="button"
               aria-label={`Editar ${team.name}`}
@@ -113,7 +119,7 @@ function TeamCardComponent({
               }}
               title="Editar"
             >
-              <RiPencilLine />
+              <LuPencil />
             </button>
 
             {showInviteAction && (
@@ -140,7 +146,7 @@ function TeamCardComponent({
                 }}
                 title="Transferir"
               >
-                <RiExchangeDollarLine />
+                <LuRefreshCw />
               </button>
             )}
 
@@ -154,13 +160,11 @@ function TeamCardComponent({
                 }}
                 title="Eliminar"
               >
-                <RiDeleteBinLine />
+                <LuTrash2 />
               </button>
             )}
           </ActionButtons>
-        )}
 
-        <BadgePosition>
           <BadgeStack>
             <StatusBadge
               className="team-card-continuous-motion"
@@ -178,50 +182,55 @@ function TeamCardComponent({
                 $visible
                 $alternates
               >
-                <RiTrophyLine size={11} />
+                <LuTrophy size={13} />
                 <span>En Torneo</span>
               </TournamentBadge>
             )}
           </BadgeStack>
-        </BadgePosition>
+        </div>
 
         <LogoWrapper>
           {team.logo_url ? (
             <img src={team.logo_url} alt={team.name} />
           ) : (
-            <DynamicTeamLogo name={team.name} color={team.color || "#000000"} size="85px" />
+            <DynamicTeamLogo name={team.name} color={teamColor} size="85px" />
           )}
         </LogoWrapper>
       </div>
 
       <div className="card-body">
-        <h3>{team.name}</h3>
-        <DelegateRow
-          $linked={isLinkedDelegate}
-          $pending={hasPendingDelegateInvitation}
-        >
-          <v.iconoUser className="icon" />
+        <h3>
+          <button
+            type="button"
+            aria-label={`Ver ${team.name}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onView(team);
+            }}
+          >
+            {team.name}
+          </button>
+        </h3>
+        <InfoRow title={delegateLabel}>
+          <LuCircleUserRound aria-hidden="true" />
+          <span>{delegateLabel}</span>
           {isLinkedDelegate ? (
-            <VerifiedDelegatePill>
-              <span>{delegateLabel}</span>
-              <BiBadgeCheck />
-            </VerifiedDelegatePill>
-          ) : hasPendingDelegateInvitation ? (
-            <PendingDelegatePill title="Invitacion de registro pendiente">
-              <span>{delegateLabel}</span>
-              <PendingInviteClock
-                className="team-card-continuous-motion"
-                role="img"
-                aria-label="Invitacion de registro pendiente"
-              >
-                <span className="clock-hand" />
-              </PendingInviteClock>
-            </PendingDelegatePill>
-          ) : (
-            <ManualDelegateText>{delegateLabel}</ManualDelegateText>
+            <BiBadgeCheck color="#1cb0f6" aria-label="Delegado vinculado" />
+          ) : hasPendingDelegateInvitation && (
+            <PendingInviteClock
+              className="team-card-continuous-motion"
+              role="img"
+              title="Invitación de registro pendiente"
+              aria-label="Invitación de registro pendiente"
+            >
+              <span className="clock-hand" />
+            </PendingInviteClock>
           )}
-        </DelegateRow>
-        <div className="info-row"><span>Telefono: {team.contact_phone || "--"}</span></div>
+        </InfoRow>
+        <InfoRow title={phone}>
+          <LuPhone aria-label="Teléfono" />
+          <span>{phone}</span>
+        </InfoRow>
         {requestBadges.length > 0 && (
           <RequestBadgeRow>
             {requestBadges.map((badge) => (
@@ -232,6 +241,10 @@ function TeamCardComponent({
           </RequestBadgeRow>
         )}
       </div>
+      <PlayerBar>
+        <LuUsers aria-hidden="true" />
+        <span><strong>{playerCount}</strong> {playerCount === 1 ? "Jugador" : "Jugadores"}</span>
+      </PlayerBar>
     </CardContainer>
   );
 }
@@ -254,103 +267,143 @@ export const TeamCardSkeleton = () => (
       </div>
       <Skeleton width="62%" height="12px" />
     </div>
+    <div className="footer-sk">
+      <Skeleton width="38%" height="13px" />
+    </div>
   </SkeletonContainer>
 );
 
 const CardContainer = styled.div`
-  width: 250px;
-  flex-shrink: 0;
-  background-color: ${({ theme }) => theme.bgtotal};
-  border: 1px solid ${({ theme }) => theme.bg4};
-  border-radius: 16px;
-  overflow: hidden;
-  transition: transform 0.2s, box-shadow 0.2s;
+  width: 100%;
+  min-height: 260px;
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.19);
+  color: #fff;
+  background-color: var(--team-color);
+  background-origin: border-box;
+  background-image:
+    linear-gradient(transparent 40px, #0c141b 175px),
+    linear-gradient(115deg, rgba(0, 0, 0, 0.1) 10%, rgba(0, 0, 0, 0.5) 85%);
   cursor: pointer;
+  transition: transform 0.2s, box-shadow 0.2s;
   ${({ $animateEntrance }) =>
     $animateEntrance &&
     css`
-      animation: ${fadeIn} 0.5s ease-out forwards;
+      animation: ${fadeIn} 0.5s ease-out;
     `}
 
-  &:hover {
-    transform: translateY(-5px);
-    box-shadow: 0 10px 20px rgba(0, 0, 0, 0.15);
+  @media (hover: hover) {
+    &:hover {
+      transform: translateY(-4px);
+      box-shadow: 0 10px 20px rgba(0, 0, 0, 0.18);
+    }
+  }
+
+  button:focus-visible {
+    outline: 2px solid white;
+    outline-offset: 2px;
   }
 
   .card-top {
-    height: 110px;
-    position: relative;
+    padding: 10px 10px 0;
+  }
+
+  .toolbar {
     display: flex;
-    justify-content: center;
-    align-items: flex-end;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
   }
 
   .card-body {
-    padding: 35px 15px 20px;
+    padding: 11px 12px 10px;
     text-align: center;
     flex: 1;
+  }
 
-    h3 {
-      margin: 0 0 10px 0;
-      color: ${({ theme }) => theme.text};
-      font-size: 1.1rem;
-      font-weight: 700;
+  h3 {
+    margin: 0 0 8px;
+    font-size: 1.125rem;
+    font-weight: 700;
+    line-height: 24px;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
+
+    button {
+      display: block;
+      width: 100%;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: inherit;
+      font: inherit;
+      text-shadow: inherit;
+      overflow-wrap: anywhere;
+      cursor: pointer;
     }
+  }
 
-    .info-row {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      color: ${({ theme }) => theme.text};
-      opacity: 0.7;
-      font-size: 0.85rem;
-      margin-bottom: 6px;
+  @media (prefers-reduced-motion: reduce) {
+    &, &:hover {
+      animation: none;
+      transition: none;
+      transform: none;
     }
   }
 `;
 
-const DelegateRow = styled.div`
+const InfoRow = styled.div`
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  margin-bottom: 8px;
+  color: #c4ced8;
+  font-size: 0.8125rem;
+  line-height: 16px;
 
-  .icon {
-    color: ${({ $linked, $pending, theme }) =>
-      $linked ? "#8bd6ff" : $pending ? "#f5a623" : theme.text};
-    opacity: ${({ $linked, $pending }) => ($linked || $pending ? 1 : 0.55)};
+  & + & {
+    margin-top: 6px;
   }
-`;
-
-const ManualDelegateText = styled.span`
-  color: #8b95a7;
-  font-size: 0.85rem;
-  font-weight: 600;
-`;
-
-const VerifiedDelegatePill = styled.div`
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  color: ${({ theme }) => theme.text};
-  font-size: 0.85rem;
-  font-weight: 700;
 
   svg {
-    flex-shrink: 0;
-    color: #1cb0f6;
-    font-size: 1rem;
+    flex: none;
+    font-size: 14px;
   }
 
-  span {
+  svg:first-child {
+    color: #9aa8b8;
+  }
+
+  > span:first-of-type {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+`;
+
+const PlayerBar = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  background: #1b2631;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 0.8125rem;
+  color: #a1afbf;
+
+  svg {
+    font-size: 14px;
+    color: #bdc9d6;
+  }
+
+  strong {
+    color: white;
+    font-variant-numeric: tabular-nums;
   }
 `;
 
@@ -379,9 +432,9 @@ const RequestBadge = styled.div`
     return "rgba(243, 156, 18, 0.14)";
   }};
   color: ${({ $tone }) => {
-    if ($tone === "success") return "#27ae60";
-    if ($tone === "danger") return "#c0392b";
-    return "#d68910";
+    if ($tone === "success") return "#69df99";
+    if ($tone === "danger") return "#ff9288";
+    return "#ffc46b";
   }};
   border-color: ${({ $tone }) => {
     if ($tone === "success") return "rgba(39, 174, 96, 0.28)";
@@ -393,13 +446,15 @@ const RequestBadge = styled.div`
 const LogoWrapper = styled.div`
   width: 85px;
   height: 85px;
-  position: absolute;
-  bottom: -25px;
-  filter: drop-shadow(0 6px 6px rgba(0, 0, 0, 0.3));
-  transition: transform 0.3s;
+  margin: 12px auto 0;
+  filter: drop-shadow(0 0 9px color-mix(in srgb, var(--team-color) 75%, white));
 
-  ${CardContainer}:hover & {
-    transform: scale(1.1);
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    transition: transform 0.3s;
+
+    ${CardContainer}:hover & {
+      transform: scale(1.06);
+    }
   }
 
   img {
@@ -412,32 +467,24 @@ const LogoWrapper = styled.div`
 `;
 
 const ActionButtons = styled.div`
-  position: absolute;
-  top: 10px;
-  left: 10px;
   display: flex;
-  gap: 8px;
-  z-index: 10;
+  gap: 7px;
 
   button {
     width: 28px;
     height: 28px;
+    padding: 0;
     border-radius: 50%;
-    border: none;
+    border: 1px solid rgba(255, 255, 255, 0.2);
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
     font-size: 14px;
-    transition: 0.2s;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
-    color: white;
-  }
-
-  .btn-edit,
-  .btn-invite {
-    background: rgba(255, 255, 255, 0.25);
-    backdrop-filter: blur(4px);
+    color: rgba(255, 255, 255, 0.92);
+    background: rgba(255, 255, 255, 0.14);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.18);
+    transition: background 0.2s;
   }
 
   .btn-edit:hover {
@@ -448,12 +495,6 @@ const ActionButtons = styled.div`
     background: #1cb0f6;
   }
 
-  .btn-delete,
-  .btn-transfer {
-    background: rgba(0, 0, 0, 0.25);
-    backdrop-filter: blur(4px);
-  }
-
   .btn-delete:hover {
     background: #ff4757;
   }
@@ -461,13 +502,6 @@ const ActionButtons = styled.div`
   .btn-transfer:hover {
     background: #f39c12;
   }
-`;
-
-const BadgePosition = styled.div`
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  z-index: 10;
 `;
 
 const BadgeStack = styled.div`
@@ -485,7 +519,8 @@ const sharedBadgeStyles = css`
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 10px;
+  min-height: 27px;
+  padding: 4px 9px;
   border-radius: 20px;
   font-size: 10px;
   font-weight: 700;
@@ -524,6 +559,7 @@ const StatusBadge = styled.div`
 
 const SkeletonContainer = styled.div`
   width: 250px;
+  max-width: 100%;
   height: 260px;
   background-color: ${({ theme }) => theme.bgtotal};
   border: 1px solid ${({ theme }) => theme.bg4};
@@ -545,11 +581,18 @@ const SkeletonContainer = styled.div`
   }
 
   .body-sk {
-    padding: 40px 15px 20px;
+    padding: 38px 15px 12px;
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 10px;
+  }
+
+  .footer-sk {
+    display: grid;
+    place-items: center;
+    height: 32px;
+    border-top: 1px solid ${({ theme }) => theme.bg4};
   }
 
   .delegate-sk {
@@ -558,23 +601,6 @@ const SkeletonContainer = styled.div`
     align-items: center;
     justify-content: center;
     gap: 7px;
-  }
-`;
-
-const PendingDelegatePill = styled.div`
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-  color: #8b95a7;
-  font-size: 0.85rem;
-  font-weight: 600;
-
-  > span:first-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 `;
 
@@ -624,8 +650,9 @@ const PendingInviteClock = styled.span`
 
 const TournamentBadge = styled.div`
   ${sharedBadgeStyles}
-  background: linear-gradient(135deg, #b45309, #9a3412);
-  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.2);
+  background: linear-gradient(115deg, #f2a80b, #cf6504);
+  border-color: rgba(255, 222, 148, 0.5);
+  color: #211304;
   ${({ $alternates }) =>
     $alternates &&
     css`

@@ -47,6 +47,7 @@ import {
   reviewDelegateChangeRequest,
 } from "../../services/delegates";
 import { useDivisionStore } from "../../store/DivisionStore";
+import { useEquiposStore } from "../../store/EquiposStore";
 import {
   buildTeamsPath,
   TEAM_DETAIL_VIEWS,
@@ -167,6 +168,7 @@ export const EquiposTemplate = ({
   },
 }) => {
   const shouldReduceMotion = useReducedMotion();
+  const refreshPlayerCount = useEquiposStore((store) => store.refreshPlayerCount);
   const [globalRequests, setGlobalRequests] = useState([]);
   const [loadingGlobalRequests, setLoadingGlobalRequests] = useState(false);
   const [isGlobalRequestsOpen, setIsGlobalRequestsOpen] = useState(false);
@@ -865,8 +867,7 @@ export const EquiposTemplate = ({
   const loadGlobalRequests = useCallback(async () => {
     setLoadingGlobalRequests(true);
     try {
-      const teamIds = equipos.map((t) => t.id);
-      const reqs = await getTeamsDelegateChangeRequests(teamIds);
+      const reqs = await getTeamsDelegateChangeRequests(visibleTeamIds);
       setGlobalRequests(reqs);
     } catch (e) {
       console.error(e);
@@ -874,18 +875,26 @@ export const EquiposTemplate = ({
     } finally {
       setLoadingGlobalRequests(false);
     }
-  }, [equipos]);
+  }, [visibleTeamIds]);
 
   useEffect(() => {
-    if (isGlobalRequestsOpen && equipos?.length > 0) {
+    if (isGlobalRequestsOpen && visibleTeamIds.length > 0) {
       loadGlobalRequests();
     }
-  }, [equipos?.length, isGlobalRequestsOpen, loadGlobalRequests]);
+  }, [visibleTeamIds.length, isGlobalRequestsOpen, loadGlobalRequests]);
+
+  const handleRequestReviewed = (result, teamId) => {
+    if (teamId && result.status === "applied" && result.player_id) {
+      void refreshPlayerCount(teamId);
+    }
+    onDelegateRequestSubmitted?.(result);
+  };
 
   const handleGlobalRequestReview = async ({ requestId, decision, reviewNotes = null }) => {
+    const request = globalRequests.find((item) => item.id === requestId);
     const result = await reviewDelegateChangeRequest({ requestId, decision, reviewNotes });
     await loadGlobalRequests();
-    onDelegateRequestSubmitted?.(result);
+    handleRequestReviewed(result, request?.team_id);
     return result;
   };
 
@@ -1422,6 +1431,7 @@ export const EquiposTemplate = ({
             <TabContent>
               <PlayerManager
                 teamId={teamToEdit.id}
+                onRosterChange={refreshPlayerCount}
                 leagueId={teamToEdit?.league?.id || division?.league_id}
                 showToast={showToast}
                 mode={isDelegateView ? "delegate" : "manager"}
@@ -1440,7 +1450,7 @@ export const EquiposTemplate = ({
             division={teamFromUrlDivision}
             initialView={initialView}
             canReviewDelegateRequests={!isDelegateView}
-            onDelegateRequestsUpdated={onDelegateRequestSubmitted}
+            onDelegateRequestsUpdated={(result) => handleRequestReviewed(result, teamFromUrl.id)}
           />
         )}
 
@@ -1848,7 +1858,9 @@ const Grid = styled.div`
 
 const AnimatedTeamCard = styled(motion.div)`
   width: 250px;
+  max-width: 100%;
   flex-shrink: 0;
+  display: flex;
 `;
 
 const popCreatedTeam = keyframes`
@@ -1858,6 +1870,9 @@ const popCreatedTeam = keyframes`
 `;
 
 const TeamCardEntrance = styled.div`
+  display: flex;
+  width: 100%;
+
   ${({ $isNew }) => $isNew && css`
     animation: ${popCreatedTeam} ${NEW_TEAM_POP_DURATION_MS}ms
       cubic-bezier(0.22, 1, 0.36, 1) ${NEW_TEAM_POP_DELAY_MS}ms backwards;
