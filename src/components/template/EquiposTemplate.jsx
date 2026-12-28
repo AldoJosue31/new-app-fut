@@ -175,6 +175,17 @@ export const EquiposTemplate = ({
   const visibleDivisionId = routeDivisionId || division?.id;
   const isCreateRoute = teamId === "crear";
   const isDelegateView = accessRole === ROLES.DELEGATE;
+  const leagueId = isDelegateView ? null : division?.league_id;
+  const divisionPlayerCount = (equipos || []).reduce(
+    (total, team) => total + (team.playerCount ?? 0),
+    0,
+  );
+  const [leagueCapacity, setLeagueCapacity] = useState(null);
+  const availablePlayerSlots =
+    leagueCapacity?.leagueId === leagueId &&
+    leagueCapacity?.divisionPlayerCount === divisionPlayerCount
+      ? leagueCapacity.availableSlots
+      : null;
   const delegateTeam = isDelegateView ? equipos?.[0] : null;
   const delegateChangesRequireApproval =
     delegateTeam?.league?.delegate_changes_require_approval ?? true;
@@ -185,6 +196,47 @@ export const EquiposTemplate = ({
     ? null
     : equipos?.find((team) => String(team.id) === String(teamId));
   const teamFromUrlDivision = teamFromUrl?.division || division;
+
+  useEffect(() => {
+    if (!leagueId || loading) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let latestRequest = 0;
+
+    const loadLeagueCapacity = async () => {
+      const requestId = ++latestRequest;
+      const storeCapacity = (availableSlots) => {
+        if (!signal.aborted && requestId === latestRequest) {
+          setLeagueCapacity({ leagueId, divisionPlayerCount, availableSlots });
+        }
+      };
+      try {
+        const [league, roster] = await Promise.all([
+          supabase.from("leagues").select("max_players_total").eq("id", leagueId)
+            .single().abortSignal(signal),
+          supabase.from("players")
+            .select("id, teams!inner(divisions!inner(league_id))", { count: "exact", head: true })
+            .eq("teams.divisions.league_id", leagueId).abortSignal(signal),
+        ]);
+        if (league.error || roster.error) throw league.error || roster.error;
+        const limit = league.data?.max_players_total;
+        storeCapacity(Number.isInteger(limit) && Number.isInteger(roster.count)
+          ? Math.max(0, limit - roster.count)
+          : null);
+      } catch (error) {
+        if (signal.aborted || requestId !== latestRequest) return;
+        storeCapacity(null);
+        console.error("Error al cargar el cupo de jugadores:", error);
+      }
+    };
+
+    void loadLeagueCapacity();
+    window.addEventListener("focus", loadLeagueCapacity);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", loadLeagueCapacity);
+    };
+  }, [divisionPlayerCount, leagueId, loading, visibleDivisionId]);
   const hasPendingDelegateRequests = delegateRequestOverview.pendingCount > 0;
 
   const formatPendingTeamsNames = (names) => {
@@ -1307,6 +1359,7 @@ export const EquiposTemplate = ({
                               <TeamCardEntrance $isNew={isNewTeam}>
                                 <TeamCard
                                   team={team}
+                                  availablePlayerSlots={availablePlayerSlots}
                                   animateEntrance={false}
                                   hasPendingDelegateInvitation={teamsWithPendingInvitation.has(
                                     String(team.id)
