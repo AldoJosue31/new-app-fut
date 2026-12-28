@@ -107,6 +107,216 @@ test("las ocho rutas conservan el gate del metodo y su JSON 405", async () => {
   }
 });
 
+test("workspace lee el perfil y el torneo con la sesión del propietario sin clave administrativa", async (t) => {
+  const originalSecret = process.env.SUPABASE_SECRET_KEY;
+  delete process.env.SUPABASE_SECRET_KEY;
+  t.after(() => { process.env.SUPABASE_SECRET_KEY = originalSecret; });
+
+  const profile = { id: "owner", role: "manager", is_deleted: false, is_suspended: false };
+  const replies = {
+    "/auth/v1/user": { id: profile.id },
+    "/rest/v1/profiles": profile,
+    "/rest/v1/divisions": [{ id: 3, leagues: { id: 2 } }],
+    "/rest/v1/tournaments": [{ id: 7, division_id: 3 }],
+    "/rest/v1/teams": [],
+    "/rest/v1/view_clasificacion": [],
+    "/rest/v1/matches": [],
+  };
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const request = new Request(url, init);
+    const { pathname } = new URL(request.url);
+    calls.push(pathname);
+    assert.equal(request.headers.get("authorization"), authorization);
+    return Response.json(replies[pathname]);
+  });
+
+  const { GET } = await import("../../app/api/divisions/[divisionId]/workspace/route.js");
+  const load = () => GET(createRequest("/api/divisions/3/workspace", "GET"), {
+    params: Promise.resolve({ divisionId: "3" }),
+  });
+  const response = await load();
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).activeTournament.id, 7);
+  assert.deepEqual(calls.sort(), Object.keys(replies).sort());
+
+  profile.is_suspended = true;
+  calls.length = 0;
+  assert.equal((await load()).status, 403);
+  assert.deepEqual(calls, ["/auth/v1/user", "/rest/v1/profiles"]);
+});
+
+const withoutSecretKey = (t) => {
+  const originalSecret = process.env.SUPABASE_SECRET_KEY;
+  delete process.env.SUPABASE_SECRET_KEY;
+  t.after(() => {
+    if (originalSecret === undefined) delete process.env.SUPABASE_SECRET_KEY;
+    else process.env.SUPABASE_SECRET_KEY = originalSecret;
+  });
+};
+
+const createSessionCookie = (accessToken, userId) => {
+  const payload = `base64-${Buffer.from(JSON.stringify({
+    access_token: accessToken,
+    refresh_token: "cookie-refresh-token",
+    token_type: "bearer",
+    expires_in: 3600,
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    user: { id: userId },
+  })).toString("base64url")}`;
+  return `sb-127-auth-token=${payload}`;
+};
+
+test("workspace autentica por cookie SSR sin SUPABASE_SECRET_KEY", async (t) => {
+  withoutSecretKey(t);
+  const accessToken = "cookie-session-token";
+  const profile = { id: "owner", role: "manager", is_deleted: false, is_suspended: false };
+  const replies = {
+    "/auth/v1/user": { id: profile.id },
+    "/rest/v1/profiles": profile,
+    "/rest/v1/divisions": [{ id: 3, leagues: { id: 2 } }],
+    "/rest/v1/tournaments": [{ id: 7, division_id: 3 }],
+    "/rest/v1/teams": [],
+    "/rest/v1/view_clasificacion": [],
+    "/rest/v1/matches": [],
+  };
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const request = new Request(url, init);
+    const { pathname } = new URL(request.url);
+    calls.push(pathname);
+    assert.equal(request.headers.get("authorization"), `Bearer ${accessToken}`);
+    return Response.json(replies[pathname]);
+  });
+
+  const { GET } = await import("../../app/api/divisions/[divisionId]/workspace/route.js");
+  const request = new Request("http://localhost/api/divisions/3/workspace", {
+    headers: { Cookie: createSessionCookie(accessToken, profile.id) },
+    method: "GET",
+  });
+  const response = await GET(request, { params: Promise.resolve({ divisionId: "3" }) });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).activeTournament.id, 7);
+  assert.deepEqual(calls.sort(), Object.keys(replies).sort());
+});
+
+test("workspace rechaza delegados con 403 sin SUPABASE_SECRET_KEY", async (t) => {
+  withoutSecretKey(t);
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const request = new Request(url, init);
+    const { pathname } = new URL(request.url);
+    calls.push(pathname);
+    if (pathname === "/auth/v1/user") return Response.json({ id: "delegate-1" });
+    if (pathname === "/rest/v1/profiles") {
+      return Response.json({ id: "delegate-1", role: "delegate", is_deleted: false, is_suspended: false });
+    }
+    throw new Error(`Unexpected request: ${pathname}`);
+  });
+
+  const { GET } = await import("../../app/api/divisions/[divisionId]/workspace/route.js");
+  const response = await GET(createRequest("/api/divisions/3/workspace", "GET"), {
+    params: Promise.resolve({ divisionId: "3" }),
+  });
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: "Forbidden" });
+  assert.deepEqual(calls, ["/auth/v1/user", "/rest/v1/profiles"]);
+});
+
+test("workspace aísla ligas y devuelve 404 ante intento de acceso cruzado sin SUPABASE_SECRET_KEY", async (t) => {
+  withoutSecretKey(t);
+  const calls = [];
+  let divisionQuery = "";
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const request = new Request(url, init);
+    const parsedUrl = new URL(request.url);
+    calls.push(parsedUrl.pathname);
+    if (parsedUrl.pathname === "/auth/v1/user") return Response.json({ id: "owner-a" });
+    if (parsedUrl.pathname === "/rest/v1/profiles") {
+      return Response.json({ id: "owner-a", role: "manager", is_deleted: false, is_suspended: false });
+    }
+    if (parsedUrl.pathname === "/rest/v1/divisions") {
+      divisionQuery = parsedUrl.search;
+      return Response.json([]);
+    }
+    throw new Error(`Unexpected request: ${parsedUrl.pathname}`);
+  });
+
+  const { GET } = await import("../../app/api/divisions/[divisionId]/workspace/route.js");
+  const response = await GET(createRequest("/api/divisions/99/workspace", "GET"), {
+    params: Promise.resolve({ divisionId: "99" }),
+  });
+  assert.equal(response.status, 404);
+  assert.deepEqual(await response.json(), { error: "Division no encontrada." });
+  assert.match(divisionQuery, /(?:^|&)id=eq\.99(?:&|$)/);
+  assert.match(divisionQuery, /(?:^|&)leagues\.owner_id=eq\.owner-a(?:&|$)/);
+  assert.deepEqual(calls, ["/auth/v1/user", "/rest/v1/profiles", "/rest/v1/divisions"]);
+});
+
+test("workspace rechaza manager suspendido o eliminado, perfil inexistente y JWT inválido sin SUPABASE_SECRET_KEY", async (t) => {
+  withoutSecretKey(t);
+  const { GET } = await import("../../app/api/divisions/[divisionId]/workspace/route.js");
+  const cases = [
+    {
+      name: "suspendido",
+      expectedStatus: 403,
+      expectedError: "Forbidden",
+      expectedCalls: ["/auth/v1/user", "/rest/v1/profiles"],
+      handler: (pathname) => pathname === "/auth/v1/user"
+        ? Response.json({ id: "mgr-suspended" })
+        : Response.json({ id: "mgr-suspended", role: "manager", is_deleted: false, is_suspended: true }),
+    },
+    {
+      name: "eliminado",
+      expectedStatus: 403,
+      expectedError: "Forbidden",
+      expectedCalls: ["/auth/v1/user", "/rest/v1/profiles"],
+      handler: (pathname) => pathname === "/auth/v1/user"
+        ? Response.json({ id: "mgr-deleted" })
+        : Response.json({ id: "mgr-deleted", role: "manager", is_deleted: true, is_suspended: false }),
+    },
+    {
+      name: "perfil inexistente",
+      expectedStatus: 403,
+      expectedError: "Forbidden",
+      expectedCalls: ["/auth/v1/user", "/rest/v1/profiles"],
+      handler: (pathname) => pathname === "/auth/v1/user"
+        ? Response.json({ id: "missing-profile" })
+        : Response.json(
+          { code: "PGRST116", message: "JSON object requested, multiple (or no) rows returned" },
+          { status: 406 },
+        ),
+    },
+    {
+      name: "JWT inválido",
+      expectedStatus: 401,
+      expectedError: "Unauthorized",
+      expectedCalls: ["/auth/v1/user"],
+      handler: () => Response.json(
+        { code: "bad_jwt", message: "invalid JWT" },
+        { status: 401 },
+      ),
+    },
+  ];
+
+  for (const scenario of cases) {
+    const calls = [];
+    const mockFetch = t.mock.method(globalThis, "fetch", async (url, init) => {
+      const request = new Request(url, init);
+      const { pathname } = new URL(request.url);
+      calls.push(pathname);
+      return scenario.handler(pathname);
+    });
+    const response = await GET(createRequest("/api/divisions/3/workspace", "GET"), {
+      params: Promise.resolve({ divisionId: "3" }),
+    });
+    mockFetch.mock.restore();
+    assert.equal(response.status, scenario.expectedStatus, scenario.name);
+    assert.deepEqual(await response.json(), { error: scenario.expectedError }, scenario.name);
+    assert.deepEqual(calls, scenario.expectedCalls, scenario.name);
+  }
+});
+
 test("las ocho rutas leen Bearer y preservan sus validaciones de entrada", async () => {
   const adminDependencies = {
     requireAdmin: assertBearer,
@@ -172,7 +382,6 @@ test("las ocho rutas leen Bearer y preservan sus validaciones de entrada", async
     {
       dependencies: {
         requireManager: assertBearer,
-        supabaseAdmin: {},
       },
       error: "divisionId invalido.",
       method: "GET",
