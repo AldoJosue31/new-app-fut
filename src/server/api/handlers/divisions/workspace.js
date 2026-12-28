@@ -30,10 +30,10 @@ const withTournamentAliases = (tournament) => {
   };
 };
 
-const fetchTournamentStandings = async (adminClient, tournamentId) => {
+const fetchTournamentStandings = async (client, tournamentId) => {
   if (!tournamentId) return [];
 
-  const { data, error } = await adminClient
+  const { data, error } = await client
     .from("view_clasificacion")
     .select("*")
     .eq("tournament_id", tournamentId)
@@ -53,7 +53,6 @@ const fetchTournamentStandings = async (adminClient, tournamentId) => {
 export const createHandler = (dependencies = {}) => {
   const authorizeManager = dependencies.requireManager;
   const respondWithError = dependencies.sendError || sendError;
-  const adminClient = dependencies.supabaseAdmin;
 
   return async function handler(req, res) {
     if (req.method !== "GET") {
@@ -61,14 +60,14 @@ export const createHandler = (dependencies = {}) => {
     }
 
     try {
-      const { user } = await authorizeManager(req);
+      const { client, user } = await authorizeManager(req);
       const divisionId = normalizeNumberParam(req.query.divisionId);
 
       if (!divisionId) {
         return res.status(400).json({ error: "divisionId invalido." });
       }
 
-      const { data: divisionData, error: divisionError } = await adminClient
+      const { data: divisionData, error: divisionError } = await client
         .from("divisions")
         .select(`
         id,
@@ -93,7 +92,7 @@ export const createHandler = (dependencies = {}) => {
         { data: tournamentData, error: tournamentError },
         { data: teamsData, error: teamsError },
       ] = await Promise.all([
-        adminClient
+        client
           .from("tournaments")
           .select(`
           *,
@@ -105,7 +104,7 @@ export const createHandler = (dependencies = {}) => {
           .order("id", { ascending: false })
           .limit(1)
           .maybeSingle(),
-        adminClient
+        client
           .from("teams")
           .select("*, players(id)")
           .eq("division_id", divisionId)
@@ -117,9 +116,9 @@ export const createHandler = (dependencies = {}) => {
 
       const activeTournament = withTournamentAliases(tournamentData);
       const [standings, matchesResult] = await Promise.all([
-        fetchTournamentStandings(adminClient, activeTournament?.id),
+        fetchTournamentStandings(client, activeTournament?.id),
         activeTournament?.id
-          ? adminClient
+          ? client
             .from("matches")
             .select("*, jornadas!inner(id, name, tournament_id)")
             .eq("jornadas.tournament_id", activeTournament.id)

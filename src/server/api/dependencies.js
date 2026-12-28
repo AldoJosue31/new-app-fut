@@ -20,7 +20,7 @@ export const adminRouteDependencies = Object.freeze({
 });
 
 export const managerRouteDependencies = Object.freeze({
-  ...sharedDependencies,
+  sendError,
   requireManager,
 });
 

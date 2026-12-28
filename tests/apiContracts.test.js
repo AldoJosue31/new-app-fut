@@ -1040,10 +1040,10 @@ test("workspace devuelve el contrato agregado con aliases estables", async () =>
     matches: { data: matches, error: null },
   };
   const handler = divisionWorkspaceHandler({
-    requireManager: async () => ({ user: { id: "manager-1" } }),
-    supabaseAdmin: {
-      from: (table) => resolvedQuery(tableResults[table]),
-    },
+    requireManager: async () => ({
+      user: { id: "manager-1" },
+      client: { from: (table) => resolvedQuery(tableResults[table]) },
+    }),
   });
   const res = createResponse();
 
@@ -1077,21 +1077,23 @@ test("workspace devuelve el contrato agregado con aliases estables", async () =>
 test("workspace conserva la politica de propietario y oculta otras ligas", async () => {
   const filters = [];
   const handler = divisionWorkspaceHandler({
-    requireManager: async () => ({ user: { id: "manager-owner" } }),
-    supabaseAdmin: {
-      from: () => ({
-        select() {
-          return this;
-        },
-        eq(column, value) {
-          filters.push([column, value]);
-          return this;
-        },
-        async maybeSingle() {
-          return { data: null, error: null };
-        },
-      }),
-    },
+    requireManager: async () => ({
+      user: { id: "manager-owner" },
+      client: {
+        from: () => ({
+          select() {
+            return this;
+          },
+          eq(column, value) {
+            filters.push([column, value]);
+            return this;
+          },
+          async maybeSingle() {
+            return { data: null, error: null };
+          },
+        }),
+      },
+    }),
   });
   const res = createResponse();
 
@@ -1112,14 +1114,11 @@ test("workspace conserva la politica de propietario y oculta otras ligas", async
   ]);
 });
 
-test("workspace rechaza al propietario inactivo antes de usar el cliente privilegiado", async () => {
-  let reads = 0;
+test("workspace rechaza al propietario inactivo", async () => {
   const handler = divisionWorkspaceHandler({
     requireManager: async () => { throw Object.assign(new Error("Forbidden"), { statusCode: 403 }); },
-    supabaseAdmin: { from: () => { reads++; } },
   });
   const res = createResponse();
   await handler({ method: "GET", query: { divisionId: "3" } }, res);
   assert.equal(res.statusCode, 403);
-  assert.equal(reads, 0);
 });
