@@ -1,10 +1,10 @@
 import React, { memo } from "react";
 import styled, { keyframes, css } from "styled-components";
-import { BiBadgeCheck } from "react-icons/bi";
 import {
   RiCheckboxCircleLine,
   RiCloseCircleLine,
   RiQrCodeLine,
+  RiVerifiedBadgeFill,
 } from "react-icons/ri";
 import {
   LuCircleUserRound,
@@ -48,6 +48,7 @@ const clockHandCycle = keyframes`
 
 function TeamCardComponent({
   team,
+  availablePlayerSlots = null,
   onEdit,
   onDelete,
   onTransfer,
@@ -63,8 +64,11 @@ function TeamCardComponent({
 }) {
   const isActive = team.status === "Activo";
   const playerCount = team.playerCount ?? 0;
+  const playerCapacity = availablePlayerSlots === null ? null : playerCount + availablePlayerSlots;
+  const capacityUsed = playerCapacity > 0 ? playerCount / playerCapacity : 0;
+  const capacityTone = availablePlayerSlots === 0 ? "full" : playerCount === 0 ? "empty" : "used";
   const teamColor = normalizeHexColor(team.color) || "#344656";
-  const phone = team.contact_phone?.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1 $2 $3") || "--";
+  const phone = team.contact_phone?.trim().replace(/^(\d{3})(\d{3})(\d{4})$/, "$1 $2 $3");
   const requestSummary = team?.delegateRequestSummary || null;
   const isLinkedDelegate = Boolean(team?.delegateAssignment?.delegate_profile_id);
   const delegateLabel = team?.delegate_name || "Sin delegado";
@@ -211,11 +215,11 @@ function TeamCardComponent({
             {team.name}
           </button>
         </h3>
-        <InfoRow title={delegateLabel}>
-          <LuCircleUserRound aria-hidden="true" />
+        <DelegateInfoRow title={delegateLabel} $hasDelegate={Boolean(team.delegate_name)}>
+          <LuCircleUserRound aria-hidden="true" strokeWidth={2.4} />
           <span>{delegateLabel}</span>
           {isLinkedDelegate ? (
-            <BiBadgeCheck color="#1cb0f6" aria-label="Delegado vinculado" />
+            <DelegateVerifiedIcon role="img" aria-label="Delegado vinculado" />
           ) : hasPendingDelegateInvitation && (
             <PendingInviteClock
               className="team-card-continuous-motion"
@@ -226,10 +230,10 @@ function TeamCardComponent({
               <span className="clock-hand" />
             </PendingInviteClock>
           )}
-        </InfoRow>
-        <InfoRow title={phone}>
-          <LuPhone aria-label="Teléfono" />
-          <span>{phone}</span>
+        </DelegateInfoRow>
+        <InfoRow title={phone || undefined} $muted={!phone}>
+          <LuPhone aria-label={phone ? "Teléfono" : undefined} aria-hidden={!phone} />
+          <span>{phone || "Sin teléfono"}</span>
         </InfoRow>
         {requestBadges.length > 0 && (
           <RequestBadgeRow>
@@ -241,9 +245,27 @@ function TeamCardComponent({
           </RequestBadgeRow>
         )}
       </div>
-      <PlayerBar>
-        <LuUsers aria-hidden="true" />
-        <span><strong>{playerCount}</strong> {playerCount === 1 ? "Jugador" : "Jugadores"}</span>
+      <PlayerBar
+        $tone={playerCapacity === null ? null : capacityTone}
+        title={playerCapacity === null ? undefined : `${availablePlayerSlots} lugares disponibles para toda la liga`}
+      >
+        <PlayerTotal>
+          <LuUsers aria-hidden="true" />
+          <span>
+            <strong>{playerCount}</strong>
+            {playerCapacity === null ? null : ` / ${playerCapacity}`}
+            {" "}
+            {playerCapacity === null && playerCount === 1 ? "Jugador" : "Jugadores"}
+          </span>
+        </PlayerTotal>
+        {playerCapacity !== null && (
+          <>
+            {availablePlayerSlots === 0 && <CapacityCaption>Liga sin cupo</CapacityCaption>}
+            <CapacityTrack aria-hidden="true">
+              <CapacityFill $ratio={availablePlayerSlots === 0 ? 1 : capacityUsed} />
+            </CapacityTrack>
+          </>
+        )}
       </PlayerBar>
     </CardContainer>
   );
@@ -274,6 +296,26 @@ export const TeamCardSkeleton = () => (
 );
 
 const CardContainer = styled.div`
+  --team-card-title-color: #fff;
+  --team-card-info: #c4ced8;
+  --team-card-icon: #9aa8b8;
+  --team-card-footer: #1b2631;
+  --team-card-footer-border: rgba(255, 255, 255, 0.12);
+  --team-card-footer-text: #a1afbf;
+  --team-card-footer-icon: #bdc9d6;
+  --team-card-verified: #45c7ff;
+  --team-card-verified-glow: rgba(20, 153, 255, 0.55);
+  --team-card-action: rgba(255, 255, 255, 0.92);
+  --team-card-action-bg: rgba(255, 255, 255, 0.14);
+  --team-card-action-border: rgba(255, 255, 255, 0.2);
+  --team-card-request-success: #69df99;
+  --team-card-request-danger: #ff9288;
+  --team-card-request-warning: #ffc46b;
+  --team-card-clock: #f5a623;
+  --team-card-title-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
+  --team-card-capacity-empty: #ff9898;
+  --team-card-capacity-used: #ffca53;
+  --team-card-capacity-full: #59d9ac;
   width: 100%;
   min-height: 260px;
   display: flex;
@@ -282,12 +324,43 @@ const CardContainer = styled.div`
   overflow: hidden;
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.19);
-  color: #fff;
+  color: var(--team-card-title-color);
   background-color: var(--team-color);
   background-origin: border-box;
   background-image:
     linear-gradient(transparent 40px, #0c141b 175px),
     linear-gradient(115deg, rgba(0, 0, 0, 0.1) 10%, rgba(0, 0, 0, 0.5) 85%);
+
+  ${({ theme }) => theme.bodyRgba === "255, 255, 255" && css`
+    --team-card-title-color: #172639;
+    --team-card-info: #465568;
+    --team-card-icon: #52657a;
+    --team-card-footer: #edf3fb;
+    --team-card-footer-border: #d8e1ec;
+    --team-card-footer-text: #465568;
+    --team-card-footer-icon: #52657a;
+    --team-card-verified: #0075c8;
+    --team-card-verified-glow: rgba(0, 117, 200, 0.26);
+    --team-card-action: #26374a;
+    --team-card-action-bg: rgba(255, 255, 255, 0.7);
+    --team-card-action-border: rgba(38, 55, 74, 0.2);
+    --team-card-request-success: #12643b;
+    --team-card-request-danger: #9c3025;
+    --team-card-request-warning: #80500a;
+    --team-card-clock: #966006;
+    --team-card-title-shadow: none;
+    --team-card-capacity-empty: #b8404b;
+    --team-card-capacity-used: #80530b;
+    --team-card-capacity-full: #147459;
+    border-color: #d8e1ec;
+    background-color: ${theme.bgcards};
+    background-image: linear-gradient(
+      165deg,
+      color-mix(in srgb, var(--team-color) 34%, ${theme.bgcards}),
+      ${theme.bgcards} 175px
+    );
+  `}
+
   cursor: pointer;
   transition: transform 0.2s, box-shadow 0.2s;
   ${({ $animateEntrance }) =>
@@ -304,7 +377,7 @@ const CardContainer = styled.div`
   }
 
   button:focus-visible {
-    outline: 2px solid white;
+    outline: 2px solid currentColor;
     outline-offset: 2px;
   }
 
@@ -331,7 +404,7 @@ const CardContainer = styled.div`
     font-size: 1.125rem;
     font-weight: 700;
     line-height: 24px;
-    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
+    text-shadow: var(--team-card-title-shadow);
 
     button {
       display: block;
@@ -361,7 +434,7 @@ const InfoRow = styled.div`
   align-items: center;
   justify-content: center;
   gap: 6px;
-  color: #c4ced8;
+  color: var(--team-card-info);
   font-size: 0.8125rem;
   line-height: 16px;
 
@@ -375,36 +448,81 @@ const InfoRow = styled.div`
   }
 
   svg:first-child {
-    color: #9aa8b8;
+    color: var(--team-card-icon);
   }
 
   > span:first-of-type {
+    opacity: ${({ $muted }) => ($muted ? 0.83 : 1)};
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 `;
 
+const DelegateInfoRow = styled(InfoRow)`
+  font-weight: ${({ $hasDelegate }) => ($hasDelegate ? 600 : 400)};
+
+  svg {
+    display: block;
+    width: 16px;
+    height: 16px;
+  }
+`;
+
+const DelegateVerifiedIcon = styled(RiVerifiedBadgeFill)`
+  color: var(--team-card-verified);
+  filter: drop-shadow(0 0 3px var(--team-card-verified-glow));
+`;
+
 const PlayerBar = styled.div`
+  --capacity-accent: ${({ $tone }) =>
+    $tone ? `var(--team-card-capacity-${$tone})` : "var(--team-card-title-color)"};
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
   min-height: 32px;
-  background: #1b2631;
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  position: relative;
+  padding: ${({ $tone }) => ($tone ? "4px 8px 7px" : "0 8px")};
+  background: var(--team-card-footer);
+  border-top: 1px solid var(--team-card-footer-border);
   font-size: 0.8125rem;
-  color: #a1afbf;
+  color: var(--team-card-footer-text);
+`;
+
+const PlayerTotal = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
 
   svg {
     font-size: 14px;
-    color: #bdc9d6;
+    color: var(--capacity-accent, var(--team-card-footer-icon));
   }
 
   strong {
-    color: white;
+    color: var(--capacity-accent);
     font-variant-numeric: tabular-nums;
   }
+`;
+
+const CapacityCaption = styled.span`
+  font-size: 10px;
+  line-height: 12px;
+`;
+
+const CapacityTrack = styled.span`
+  position: absolute;
+  inset: auto 0 0;
+  height: 4px;
+  background: var(--team-card-footer-border);
+`;
+
+const CapacityFill = styled.span`
+  display: block;
+  width: ${({ $ratio }) => `${$ratio * 100}%`};
+  height: 100%;
+  background: var(--capacity-accent);
 `;
 
 const RequestBadgeRow = styled.div`
@@ -432,9 +550,9 @@ const RequestBadge = styled.div`
     return "rgba(243, 156, 18, 0.14)";
   }};
   color: ${({ $tone }) => {
-    if ($tone === "success") return "#69df99";
-    if ($tone === "danger") return "#ff9288";
-    return "#ffc46b";
+    if ($tone === "success") return "var(--team-card-request-success)";
+    if ($tone === "danger") return "var(--team-card-request-danger)";
+    return "var(--team-card-request-warning)";
   }};
   border-color: ${({ $tone }) => {
     if ($tone === "success") return "rgba(39, 174, 96, 0.28)";
@@ -475,14 +593,14 @@ const ActionButtons = styled.div`
     height: 28px;
     padding: 0;
     border-radius: 50%;
-    border: 1px solid rgba(255, 255, 255, 0.2);
+    border: 1px solid var(--team-card-action-border);
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
     font-size: 14px;
-    color: rgba(255, 255, 255, 0.92);
-    background: rgba(255, 255, 255, 0.14);
+    color: var(--team-card-action);
+    background: var(--team-card-action-bg);
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.18);
     transition: background 0.2s;
   }
@@ -610,7 +728,7 @@ const PendingInviteClock = styled.span`
   height: 1em;
   flex: 0 0 1em;
   box-sizing: border-box;
-  color: #f5a623;
+  color: var(--team-card-clock);
   border: 1.4px solid currentColor;
   border-radius: 50%;
 

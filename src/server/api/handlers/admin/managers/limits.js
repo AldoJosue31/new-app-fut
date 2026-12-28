@@ -20,7 +20,6 @@ export const createHandler = (dependencies = {}) => {
   const readBody = dependencies.readJsonBody || readJsonBody;
   const authorizeAdmin = dependencies.requireAdmin;
   const respondWithError = dependencies.sendError || sendError;
-  const adminClient = dependencies.supabaseAdmin;
 
   return async function handler(req, res) {
     if (req.method !== "PATCH") {
@@ -28,7 +27,7 @@ export const createHandler = (dependencies = {}) => {
     }
 
     try {
-      await authorizeAdmin(req);
+      const { client } = await authorizeAdmin(req);
       const body = await readBody(req);
       const leagueId = Number(body.leagueId);
 
@@ -51,7 +50,7 @@ export const createHandler = (dependencies = {}) => {
         ),
       };
 
-      const { data, error } = await adminClient
+      const { data, error } = await client
         .from("leagues")
         .update(updates)
         .eq("id", leagueId)

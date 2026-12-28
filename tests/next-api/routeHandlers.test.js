@@ -155,6 +155,44 @@ const withoutSecretKey = (t) => {
   });
 };
 
+test("los límites se guardan con la sesión del admin sin SUPABASE_SECRET_KEY", async (t) => {
+  withoutSecretKey(t);
+  const profile = { id: "admin-1", role: "admin", is_deleted: false, is_suspended: false };
+  const limits = { max_divisions_total: 4, max_teams_total: null, max_players_total: 0 };
+  const league = { id: 9, ...limits };
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const request = new Request(url, init);
+    const { pathname, searchParams } = new URL(request.url);
+    calls.push(pathname);
+    assert.equal(request.headers.get("authorization"), authorization);
+    if (pathname === "/auth/v1/user") return Response.json({ id: profile.id });
+    if (pathname === "/rest/v1/profiles") return Response.json(profile);
+
+    assert.equal(pathname, "/rest/v1/leagues");
+    assert.equal(request.method, "PATCH");
+    assert.equal(searchParams.get("id"), "eq.9");
+    assert.deepEqual(await request.json(), limits);
+    return Response.json(league);
+  });
+
+  const { PATCH } = await import("../../app/api/admin/managers/limits/route.js");
+  const save = () => PATCH(createRequest("/api/admin/managers/limits", "PATCH", {
+    leagueId: league.id,
+    ...limits,
+  }));
+  const response = await save();
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { success: true, league });
+  assert.deepEqual(calls, ["/auth/v1/user", "/rest/v1/profiles", "/rest/v1/leagues"]);
+
+  profile.role = "manager";
+  calls.length = 0;
+  const forbidden = await save();
+  assert.equal(forbidden.status, 403);
+  assert.deepEqual(calls, ["/auth/v1/user", "/rest/v1/profiles"]);
+});
+
 const createSessionCookie = (accessToken, userId) => {
   const payload = `base64-${Buffer.from(JSON.stringify({
     access_token: accessToken,

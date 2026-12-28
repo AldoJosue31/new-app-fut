@@ -433,13 +433,15 @@ test("actualizar limites conserva nulos y enteros en la tabla leagues", async ()
       max_teams_total: "",
       max_players_total: 180,
     }),
-    requireAdmin: async () => ({ user: { id: "admin-1" } }),
-    supabaseAdmin: {
-      from: (table) => {
-        calls.push(["from", table]);
-        return query;
+    requireAdmin: async () => ({
+      client: {
+        from: (table) => {
+          calls.push(["from", table]);
+          return query;
+        },
       },
-    },
+      user: { id: "admin-1" },
+    }),
   });
   const res = createResponse();
 
