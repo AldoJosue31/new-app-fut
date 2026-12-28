@@ -152,7 +152,7 @@ export const requireUser = async (
 const requireProfileRole = async (req, allowedRoles) => {
   const { client, user } = await requireUser(req);
 
-  const { data: profile, error: profileError } = await supabaseAdmin
+  const { data: profile, error: profileError } = await client
     .from("profiles")
     .select("id, role, is_suspended, is_deleted")
     .eq("id", user.id)
