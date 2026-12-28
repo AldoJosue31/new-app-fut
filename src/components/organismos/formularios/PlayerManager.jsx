@@ -84,6 +84,7 @@ export function PlayerManager({
   mode = "manager",
   requiresDelegateApproval = true,
   onDelegateRequestSubmitted,
+  onRosterChange,
 }) {
   const {
     jugadores,
@@ -291,6 +292,7 @@ export function PlayerManager({
       const result = await deleteJugador(selectedPlayer.id);
 
       if (result.success) {
+        onRosterChange?.(teamId);
         setIsDeleteModalOpen(false);
         setSelectedPlayer(null);
         showToast?.("Jugador eliminado", "success");
@@ -421,6 +423,7 @@ export function PlayerManager({
             payload.original_photo_url = null;
           }
           await addJugador(payload);
+          onRosterChange?.(teamId);
           showToast?.("Jugador creado", "success");
         }
       }
