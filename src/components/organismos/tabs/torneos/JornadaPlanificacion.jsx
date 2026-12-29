@@ -132,6 +132,8 @@ export function JornadaPlanificacion({
   onAutoFill,
   needsDateNormalization = false,
   onOpenDateNormalizer,
+  highlightedMatchId = "",
+  highlightToken = 0,
 }) {
   const {
     scheduledMatches,
@@ -1117,6 +1119,7 @@ export function JornadaPlanificacion({
                 setIsSidebarCollapsed((prev) => !prev)
               }
               canCollapse={isMobileViewport && viewMode === "list"}
+              highlightedMatchId={highlightedMatchId}
             />
           )}
 
@@ -1229,6 +1232,11 @@ export function JornadaPlanificacion({
                             currentJornadaNumber={currentJornadaNumber}
                             isTapDropEnabled={isTapDropEnabled}
                             selectedPendingMatchLabel={selectedPendingMatchLabel}
+                            isSearchHighlighted={
+                              Boolean(highlightedMatchId) &&
+                              String(match.id) === String(highlightedMatchId)
+                            }
+                            searchHighlightToken={highlightToken}
                           />
 
                           {isLastOfDate && match.date && (
@@ -1255,6 +1263,7 @@ export function JornadaPlanificacion({
                 }
                 isConfirmed={isConfirmed}
                 jornadaDurationDays={jornadaDurationDays}
+                highlightedMatchId={highlightedMatchId}
               />
             )}
           </MainZone>

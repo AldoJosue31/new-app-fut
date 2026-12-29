@@ -8,8 +8,9 @@ import {
     buildDivisionColorMap,
     normalizeDivisionName,
 } from "../../../../../utils/divisionColors";
+import { searchMatchHighlightStyles } from "./matchHighlightStyles.js";
 
-function WeeklyMatchCard({ match, day }) {
+function WeeklyMatchCard({ match, day, isSearchHighlighted = false }) {
     const homeName = match.local?.name || 'Local';
     const awayName = match.visitante?.name || 'Visita';
     const hasResult = [match.goals1, match.goals2].every((score) =>
@@ -20,7 +21,13 @@ function WeeklyMatchCard({ match, day }) {
     const awayScore = hasResult ? Number(match.goals2) : '—';
 
     return (
-        <MatchCard $isPreview={match.isPreview} $isExternal={match.isExternal} $divisionColor={match.divisionColor}>
+        <MatchCard
+            data-search-match-id={match.id}
+            $isPreview={match.isPreview}
+            $isExternal={match.isExternal}
+            $divisionColor={match.divisionColor}
+            $isSearchHighlighted={isSearchHighlighted}
+        >
             {match.isExternal && <span className="sr-only">Partido de otra división.</span>}
             <div className="match-header">
                 <div className="kickoff">
@@ -62,6 +69,7 @@ export function WeeklyGridView({
     divisionActual,
     isConfirmed,
     jornadaDurationDays = 7,
+    highlightedMatchId = "",
 }) {
     const currentDivisionName = normalizeDivisionName(divisionActual || "Esta División");
     const durationDays = Math.max(1, parseInt(jornadaDurationDays, 10) || 7);
@@ -175,7 +183,15 @@ export function WeeklyGridView({
                                 <DesktopHeader>{formatDesktopDay(day)}</DesktopHeader>
                                 <MatchesList aria-label={`Partidos del ${formatMobileDay(day)}`} tabIndex={matchesForDay.length ? 0 : undefined}>
                                     {matchesForDay.map((m, idx) => (
-                                        <WeeklyMatchCard key={m.id || `temp-${idx}`} match={m} day={day} />
+                                        <WeeklyMatchCard
+                                            key={m.id || `temp-${idx}`}
+                                            match={m}
+                                            day={day}
+                                            isSearchHighlighted={
+                                                Boolean(highlightedMatchId) &&
+                                                String(m.id) === String(highlightedMatchId)
+                                            }
+                                        />
                                     ))}
                                     {matchesForDay.length === 0 && <EmptyState as="li">Libre</EmptyState>}
                                 </MatchesList>
@@ -271,6 +287,8 @@ const MatchCard = styled.li`
     border-radius: 0 12px 12px 0;
     background: var(--card-surface);
     color: ${({ theme, $isExternal }) => $isExternal ? `color-mix(in srgb, ${theme.text} 85%, ${theme.bgcards})` : theme.text};
+
+    ${({ $isSearchHighlighted }) => $isSearchHighlighted && searchMatchHighlightStyles}
 
     .match-header {
         display: grid;

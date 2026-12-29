@@ -946,6 +946,7 @@ export function buildPanelSearchCatalog({
       divisionId: divId,
       tournamentId,
       jornadaId,
+      matchId: id,
       primaryAliases: [`${name1} vs ${name2}`, `${name2} vs ${name1}`, name1, name2],
       keywords: [
         name1,

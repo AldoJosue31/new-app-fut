@@ -62,6 +62,8 @@ import { TournamentModal } from "./TournamentModal";
 import { ConfirmModal } from "../../ConfirmModal";
 import { notify } from "../../../../lib/notifications/notify.js";
 import { isAbortError } from "../../../../utils/errorUtils.js";
+import { useSearchHighlightStore } from "../../../../store/SearchHighlightStore.jsx";
+import { MATCH_HIGHLIGHT_DURATION_MS } from "./planificacion/matchHighlightStyles.js";
 
 let fixturePreviewModulePromise;
 let loadedFixturePreviewModal;
@@ -437,6 +439,11 @@ export function TorneoJornadasTab({
   const [currentJornadaIndex, setCurrentJornadaIndex] = useState(0);
   const [currentMatches, setCurrentMatches] = useState([]); 
   const [currentMatchesJornadaId, setCurrentMatchesJornadaId] = useState(null);
+  const tabContainerRef = useRef(null);
+  const highlightedMatchId = useSearchHighlightStore((state) => state.matchId);
+  const highlightedJornadaId = useSearchHighlightStore((state) => state.jornadaId);
+  const highlightToken = useSearchHighlightStore((state) => state.token);
+  const clearHighlight = useSearchHighlightStore((state) => state.clearHighlight);
   const [tournamentMatchesSnapshot, setTournamentMatchesSnapshot] = useState(null);
   const allTournamentMatches = tournamentMatchesSnapshot?.tournamentId === activeTournament?.id
     ? tournamentMatchesSnapshot?.matches ?? null
@@ -2059,6 +2066,56 @@ export function TorneoJornadasTab({
     return resetResult;
   };
 
+  const renderedJornadaId = jornadas[currentJornadaIndex]?.id;
+  const activeHighlightedMatchId =
+    highlightedMatchId &&
+    (!highlightedJornadaId ||
+      String(renderedJornadaId || "") === String(highlightedJornadaId))
+      ? highlightedMatchId
+      : "";
+
+  useEffect(() => {
+    if (!activeHighlightedMatchId) return undefined;
+
+    let rafId = 0;
+    let clearTimer = 0;
+
+    rafId = window.requestAnimationFrame(() => {
+      const root = tabContainerRef.current;
+      if (!root) return;
+      const escapedId =
+        typeof CSS !== "undefined" && typeof CSS.escape === "function"
+          ? CSS.escape(String(activeHighlightedMatchId))
+          : String(activeHighlightedMatchId).replace(/"/g, '\\"');
+      const target = root.querySelector(`[data-search-match-id="${escapedId}"]`);
+      if (!target) return;
+
+      const prefersReducedMotion =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      target.scrollIntoView({
+        behavior: prefersReducedMotion ? "auto" : "smooth",
+        block: "center",
+        inline: "nearest",
+      });
+
+      clearTimer = window.setTimeout(() => {
+        clearHighlight();
+      }, MATCH_HIGHLIGHT_DURATION_MS);
+    });
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (clearTimer) window.clearTimeout(clearTimer);
+    };
+  }, [
+    activeHighlightedMatchId,
+    clearHighlight,
+    currentMatches,
+    currentMatchesJornadaId,
+    highlightToken,
+  ]);
+
   if (!activeTournament) return <EmptyState>No hay torneo activo.</EmptyState>;
 
   const visibleJornadaIndex = isTemporaryRepositionSelected ? jornadas.length : currentJornadaIndex;
@@ -2086,7 +2143,7 @@ export function TorneoJornadasTab({
   const canConfirm = !prevJornada || ['Confirmada', 'Finalizada'].includes(prevJornada.status);
 
   return (
-    <TabContainer>
+    <TabContainer ref={tabContainerRef}>
       {isOpeningFixture && (
         <TournamentModal
           isOpen
@@ -2177,6 +2234,8 @@ export function TorneoJornadasTab({
               sevenDayPreview.needsAdjustment || matchWeekPreview.needsAdjustment
             }
             onOpenDateNormalizer={() => setIsDateNormalizerOpen(true)}
+            highlightedMatchId={activeHighlightedMatchId}
+            highlightToken={highlightToken}
           />
        ) : (
         <JornadaResultados 
@@ -2185,6 +2244,7 @@ export function TorneoJornadasTab({
             teams={participatingTeams} 
             jornadaId={currentJornada.id} 
             activeTournament={activeTournament}
+            highlightedMatchId={activeHighlightedMatchId}
             refreshMatches={async () => {
                 const refreshTasks = [
                   fetchCurrentJornadaMatches(

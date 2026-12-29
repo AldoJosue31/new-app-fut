@@ -38,27 +38,70 @@ jobs:
           cache: npm
 
       - name: Install exact dependencies
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit
 
-      - name: Lint application
-        run: npm run lint
+      - name: Cache Next.js build and ESLint
+        uses: actions/cache@v4
+        with:
+          path: |
+            .next/cache
+            .eslintcache
+          key: ci-build-lint-${{ runner.os }}-${{ hashFiles('package-lock.json', 'next.config.*', 'eslint.config.*') }}-${{ github.sha }}
+          restore-keys: |
+            ci-build-lint-${{ runner.os }}-${{ hashFiles('package-lock.json', 'next.config.*', 'eslint.config.*') }}-
+            ci-build-lint-${{ runner.os }}-
 
-      - name: Run Node tests
-        run: npm run test:unit
-
-      - name: Run Deno Edge tests
-        run: npm run test:edge
-
-      - name: Run API contracts
-        run: npm run test:contract
-
-      - name: Check dependencies and prevent tracked environment files
+      - name: Run lint, tests, audits, and production build in parallel
+        shell: bash
         run: |
-          if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -vE '\.env\.example$'; then exit 1; fi
-          npm audit --audit-level=high --ignore-scripts
-          for lock in deno.lock supabase/functions/*/deno.lock; do
-            node_modules/.bin/deno audit --frozen --lock="$lock"
+          set -u
+          LOG_DIR="${RUNNER_TEMP:-/tmp}/ci-logs"
+          mkdir -p "$LOG_DIR"
+
+          NAMES=(lint unit edge next-api security build)
+          PIDS=()
+
+          run_task() {
+            local name="$1"
+            shift
+            "$@" > "$LOG_DIR/$name.log" 2>&1 &
+            PIDS+=("$!")
+          }
+
+          run_task lint npx eslint app src scripts tests --max-warnings 0 --cache --cache-location .eslintcache
+          run_task unit npm run test:unit
+          run_task edge npm run test:edge
+          run_task next-api npm run test:next-api
+          run_task security bash -euo pipefail -c '
+            if git ls-files | grep -E "(^|/)\.env($|\.)" | grep -vE "\.env\.example$"; then
+              echo "Tracked .env file detected"
+              exit 1
+            fi
+            npm audit --audit-level=high --ignore-scripts
+            for lock in deno.lock supabase/functions/*/deno.lock; do
+              node_modules/.bin/deno audit --frozen --lock="$lock"
+            done
+          '
+          run_task build npm run build
+
+          FAILED=0
+          for i in "${!NAMES[@]}"; do
+            name="${NAMES[$i]}"
+            pid="${PIDS[$i]}"
+            if wait "$pid"; then
+              status="PASS"
+              exit_code=0
+            else
+              exit_code=$?
+              status="FAIL (exit $exit_code)"
+              FAILED=1
+            fi
+            echo "::group::$name ($status)"
+            cat "$LOG_DIR/$name.log"
+            echo "::endgroup::"
+            if [ "$exit_code" -ne 0 ]; then
+              echo "::error::Check '$name' failed with exit code $exit_code"
+            fi
           done
 
-      - name: Build production artifact
-        run: npm run build
+          exit "$FAILED"

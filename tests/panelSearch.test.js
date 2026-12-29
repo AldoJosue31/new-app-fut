@@ -163,6 +163,8 @@ test("prioriza equipos en Equipos y partidos con contexto en Jornadas al buscar 
   });
   const jornadasResults = searchPanelCatalog(jornadasCatalog, "Juve", jornadasCtx);
   assert.equal(jornadasResults[0]?.kind, "match");
+  assert.equal(jornadasResults[0]?.matchId, "501");
+  assert.equal(jornadasResults[0]?.jornadaId, "50");
   assert.equal(jornadasResults[0]?.title, "Juve vs. Osos");
   assert.match(jornadasResults[0]?.subtitle || "", /Jornada 5/);
   assert.match(jornadasResults[0]?.subtitle || "", /Primera División/);

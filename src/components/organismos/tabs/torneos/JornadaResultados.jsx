@@ -3,8 +3,15 @@ import styled from "styled-components";
 import { v } from "../../../../styles/variables";
 import { saveMatchResultAtomicService } from "../../../../services/torneos";
 import { isMatchResultConflictError } from "../../../../utils/matchResultConcurrency";
+import { searchMatchHighlightStyles } from "./planificacion/matchHighlightStyles.js";
 
-export function JornadaResultados({ matches, teams, refreshMatches, activeTournament }) {
+export function JornadaResultados({
+  matches,
+  teams,
+  refreshMatches,
+  activeTournament,
+  highlightedMatchId = "",
+}) {
   const [editingId, setEditingId] = useState(null);
   const [tempScore, setTempScore] = useState({ g1: 0, g2: 0 });
 
@@ -82,7 +89,15 @@ export function JornadaResultados({ matches, teams, refreshMatches, activeTourna
                 const isPending = m.status === 'Pendiente';
 
                 return (
-                    <MatchRow key={m.id} $isPending={isPending}>
+                    <MatchRow
+                        key={m.id}
+                        data-search-match-id={m.id}
+                        $isPending={isPending}
+                        $isSearchHighlighted={
+                            Boolean(highlightedMatchId) &&
+                            String(m.id) === String(highlightedMatchId)
+                        }
+                    >
                         <div className="date-col">
                             {isPending ? <span className="badge-pending">P.P</span> : (
                                 <span>{m.date ? m.date.slice(11, 16) : '--:--'}</span>
@@ -143,6 +158,8 @@ const MatchRow = styled.div`
     align-items: center; 
     background: ${({theme, $isPending}) => $isPending ? `${theme.bg4}50` : theme.bgtotal}; 
     padding: 10px 15px; border-radius: 12px; border: 1px solid ${({theme})=>theme.bg4};
+
+    ${({ $isSearchHighlighted }) => $isSearchHighlighted && searchMatchHighlightStyles}
 
     .date-col { font-size: 0.9rem; font-weight: 700; opacity: 0.7; text-align: center; }
     .badge-pending { background: #f39c12; color: white; padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; }
