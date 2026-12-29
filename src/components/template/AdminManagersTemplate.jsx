@@ -1,9 +1,9 @@
 import React from "react";
 import styled from "styled-components";
 import { ContentContainer } from "../atomos/ContentContainer";
-import { PageHeader } from "../moleculas/PageHeader"; 
+import { RiAddLine } from "react-icons/ri";
+import { HeaderAction, HeaderActions, PageHeader } from "../moleculas/PageHeader"; 
 import { Skeleton } from "../atomos/Skeleton";
-import { Btnsave } from "../moleculas/Btnsave";
 
 import { ConfirmModal } from "../organismos/ConfirmModal";
 import { v } from "../../styles/variables";
@@ -55,21 +55,38 @@ export function AdminManagersTemplate({
         marginBottom="0"
         state={state}
         setState={setState}
+        searchContext={{
+          view: "admin-managers",
+          managers,
+          onOpenManagerDetail: openDetailModal,
+          localItems: [
+            {
+              id: "act-admin-new-manager",
+              kind: "view-action",
+              title: "Nuevo Manager",
+              subtitle: "Managers › Crear cuenta de gestor",
+              badge: "Acción",
+              primaryAliases: ["nuevo manager", "crear manager", "agregar gestor"],
+              keywords: ["managers", "gestores"],
+              onSelect: () => setCreateModalOpen(true),
+            },
+          ],
+        }}
       >
+        <HeaderActions>
+          <HeaderAction
+            $primary
+            type="button"
+            onClick={() => setCreateModalOpen(true)}
+          >
+            <RiAddLine aria-hidden="true" />
+            Nuevo Manager
+          </HeaderAction>
+        </HeaderActions>
       </PageHeader>
 
       <StyledContentContainer>
         <MainContainer>
-            
-            <FloatingBtnWrapper>
-                <Btnsave
-                    titulo="Nuevo Manager"
-                    bgcolor={v.colorPrincipal}
-                    icono={<v.iconoagregar />}
-                    funcion={() => setCreateModalOpen(true)}
-                />
-            </FloatingBtnWrapper>
-
             <GridContainer>
             {loading && Array.from({ length: 6 }).map((_, i) => (
                 <SkeletonCard key={i}>
@@ -151,25 +168,8 @@ const StyledContentContainer = styled(ContentContainer)`
 
 const MainContainer = styled.div`
   width: 100%;
-  margin-top: 60px; 
+  margin-top: 20px; 
   position: relative; 
-`;
-
-const FloatingBtnWrapper = styled.div`
-  position: absolute;
-  top: -50px; 
-  right: 0;
-  z-index: 10;
-  
-  & > button {
-    margin: 0 !important; 
-    white-space: nowrap;
-
-    @media (max-width: 768px) {
-        padding: 8px 16px !important;
-        font-size: 13px !important;
-    }
-  }
 `;
 
 const GridContainer = styled.div`

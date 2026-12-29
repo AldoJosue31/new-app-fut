@@ -58,7 +58,7 @@ function PrivatePageLayout({ children, setSidebarOpen }) {
 
 const Container = styled.main`
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 100vh;
   background-color: ${({ theme }) => theme.bgtotal};
   color: ${({ theme }) => theme.text};

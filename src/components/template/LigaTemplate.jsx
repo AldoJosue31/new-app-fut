@@ -77,10 +77,16 @@ export function LigaTemplate({
     <>
       <PageHeader
         title="Mi Liga"
-        maxWidth="1000px"
         marginBottom="0"
         state={state}
         setState={setState}
+        searchContext={{
+          view: `liga-${activeTab}`,
+          ligaTab: activeTab,
+          leagueData,
+          referees,
+          onSelectLigaTab: handleTabChange,
+        }}
         tabs={
           <SegmentedViewSelector
             tabs={leagueTabs}
