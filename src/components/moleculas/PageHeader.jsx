@@ -3,6 +3,10 @@ import styled from 'styled-components';
 import { MdMenu } from 'react-icons/md';
 import { Title } from '../atomos/Title';
 import { useLayoutStore } from '../../store/LayoutStore.jsx';
+import { v } from '../../styles/variables';
+import { PanelSearch } from './PanelSearch';
+
+const stackedSearchHeader = '(max-width: 46.25rem)';
 
 const HeaderContainer = styled.div`
   display: flex;
@@ -14,16 +18,28 @@ const HeaderContainer = styled.div`
   position: sticky;
   top: 0;
   z-index: 100;
-  /* Mismo fondo que el sidebar, un poco más oscuro que la página */
-  background-color: ${({ theme }) => theme.bgNav || theme.bgtotal || '#fff'};
-  
-  /* CAMBIO: Padding inferior a 0 para pegar los tabs al borde */
-  padding: 0 20px;
+  background-color: ${({ $withSearch, theme }) =>
+    $withSearch ? 'transparent' : (theme.bgNav || theme.bgtotal || '#fff')};
+  padding: ${({ $withSearch }) => ($withSearch ? '0' : '0 20px')};
 
   @media (max-width: 768px) {
-    /* En móvil también quitamos el padding inferior */
-    padding: 0 15px;
+    padding: ${({ $withSearch }) => ($withSearch ? '0' : '0 15px')};
   }
+`;
+
+const NavBar = styled.div`
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  ${({ $withSearch, theme }) => $withSearch && `
+    background-color: ${theme.bgNav || theme.bgtotal || '#fff'};
+    border-bottom: 1px solid color-mix(in srgb, ${theme.text} 10%, transparent);
+    padding: 0 20px;
+
+    @media (max-width: 768px) {
+      padding: 0 15px;
+    }
+  `}
 `;
 
 const ContentWrapper = styled.div`
@@ -35,6 +51,7 @@ const ContentWrapper = styled.div`
   gap: 0;
   /* Aseguramos que el wrapper ocupe altura completa si es necesario */
   padding-bottom: 0;
+  ${({ $withSearch }) => $withSearch && 'container-type: inline-size;'}
 `;
 
 const TopRow = styled.div`
@@ -45,13 +62,47 @@ const TopRow = styled.div`
   position: relative;
   height: 36px;
   min-height: 36px;
+  ${({ $withSearch }) => $withSearch && `
+    display: grid;
+    grid-template-columns: minmax(16rem, 1fr) minmax(0, 346px) minmax(16rem, 1fr);
+    gap: 12px;
+    height: auto;
+    min-height: 52px;
+
+    @container ${stackedSearchHeader} {
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 8px 12px;
+      padding-block: 8px;
+    }
+  `}
   /* Añadimos un pequeño margen bottom si NO hay tabs, pero si hay tabs, el gap del wrapper lo maneja */
 `;
 
 const LeftArea = styled.div`
   display: flex;
   align-items: center;
+  gap: 6px;
+  min-width: 0;
   z-index: 2;
+`;
+
+const SearchTitle = styled(Title)`
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+
+  @media (min-width: 768px) {
+    padding-left: 12px;
+  }
+
+  @container ${stackedSearchHeader} {
+    font-size: 1.0625rem;
+    letter-spacing: 0;
+  }
 `;
 
 const CenterArea = styled.div`
@@ -94,6 +145,14 @@ const RightArea = styled.div`
   gap: 10px;
   z-index: 2;
   margin-left: auto;
+  ${({ $withSearch }) => $withSearch && `
+    justify-self: end;
+    margin-left: 0;
+
+    @container ${stackedSearchHeader} {
+      grid-column: 1 / -1;
+    }
+  `}
 `;
 
 const MenuButton = styled.button`
@@ -125,8 +184,24 @@ const MenuButton = styled.button`
 `;
 
 const TabsContainer = styled.div`
+  position: relative;
+  z-index: 1;
   width: 100%;
   margin-top: 0px;
+  ${({ $withSearch, theme }) => $withSearch && `
+    background-color: ${theme.bgtotal || '#fff'};
+    padding: 6px 20px 0;
+
+    @media (max-width: 768px) {
+      padding: 6px 15px 0;
+    }
+  `}
+`;
+
+const TabsInner = styled.div`
+  width: 100%;
+  max-width: ${(props) => props.$maxWidth || '100%'};
+  margin: 0 auto;
 `;
 
 function SidebarMenuButton({ state, setState }) {
@@ -146,32 +221,112 @@ function SidebarMenuButton({ state, setState }) {
   );
 }
 
-export const PageHeader = ({ title, children, tabs, maxWidth, marginBottom, state, setState }) => {
+export const HeaderActions = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`;
+
+export const HeaderAction = styled.button`
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid ${({ $primary, theme }) => $primary
+    ? "transparent"
+    : `color-mix(in srgb, ${theme.text} 16%, transparent)`};
+  border-radius: 8px;
+  background: ${({ $primary, theme }) => $primary ? "#167a58" : theme.bgNav};
+  color: ${({ $primary, theme }) => $primary ? "#fff" : theme.text};
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+
+  svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      background: ${({ $primary, theme }) => $primary ? "#11684b" : theme.bg3};
+    }
+  }
+
+  &:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${v.colorPrincipal};
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+
+  @media (pointer: coarse) {
+    min-height: 44px;
+  }
+`;
+
+export const PageHeader = ({
+  title,
+  search,
+  searchContext,
+  showSearch = true,
+  children,
+  tabs,
+  maxWidth,
+  marginBottom,
+  state,
+  setState,
+}) => {
+  const resolvedSearch =
+    search !== undefined
+      ? search
+      : showSearch
+        ? <PanelSearch searchContext={searchContext} />
+        : null;
+  const withSearch = Boolean(resolvedSearch);
   return (
-    <HeaderContainer $marginBottom={marginBottom}>
-      <ContentWrapper $maxWidth={maxWidth}>
-        <TopRow>
-          <LeftArea>
-            {setState && <SidebarMenuButton state={state} setState={setState} />}
-          </LeftArea>
+    <HeaderContainer $marginBottom={marginBottom} $withSearch={withSearch}>
+      <NavBar $withSearch={withSearch}>
+        <ContentWrapper $maxWidth={maxWidth} $withSearch={withSearch}>
+          <TopRow $withSearch={withSearch}>
+            <LeftArea>
+              {setState && <SidebarMenuButton state={state} setState={setState} />}
+              {withSearch && <SearchTitle as="h1">{title}</SearchTitle>}
+            </LeftArea>
 
-          <CenterArea>
-            <Title>{title}</Title>
-          </CenterArea>
+            {withSearch ? resolvedSearch : (
+              <CenterArea>
+                <Title>{title}</Title>
+              </CenterArea>
+            )}
 
-          {children && (
-            <RightArea>
-              {children}
-            </RightArea>
-          )}
-        </TopRow>
-        
-        {tabs && (
-          <TabsContainer>
+            {children && (
+              <RightArea $withSearch={withSearch}>
+                {children}
+              </RightArea>
+            )}
+          </TopRow>
+        </ContentWrapper>
+      </NavBar>
+
+      {tabs && (
+        <TabsContainer $withSearch={withSearch}>
+          <TabsInner $maxWidth={maxWidth}>
             {tabs}
-          </TabsContainer>
-        )}
-      </ContentWrapper>
+          </TabsInner>
+        </TabsContainer>
+      )}
     </HeaderContainer>
   );
 };

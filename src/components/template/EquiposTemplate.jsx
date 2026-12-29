@@ -10,15 +10,14 @@ import { flushSync } from "react-dom";
 import styled, { css, keyframes } from "styled-components";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
-  RiCheckboxCircleLine,
-  RiCloseCircleLine,
+  RiAddLine,
   RiFileList3Line,
   RiGroupLine,
-  RiMailSendLine,
+  RiMailLine,
 } from "react-icons/ri";
 import { IoMdFootball } from "react-icons/io";
 import { ContentContainer } from "../atomos/ContentContainer";
-import { PageHeader } from "../moleculas/PageHeader";
+import { HeaderAction, HeaderActions, PageHeader } from "../moleculas/PageHeader";
 import { BtnNormal } from "../moleculas/BtnNormal";
 import { TabsNavigation, TabContent } from "../moleculas/TabsNavigation";
 import { Skeleton } from "../atomos/Skeleton";
@@ -32,7 +31,6 @@ import { ActiveDelegateInvitationsModal } from "../organismos/equipos/ActiveDele
 import { TeamDetailModal } from "../organismos/TeamDetailModal";
 import { PlayerManager } from "../organismos/formularios/PlayerManager";
 import { Card } from "../moleculas/Card";
-import { BtnGreen } from "../moleculas/BtnGreen";
 import { Modal } from "../organismos/Modal";
 import { ConfirmModal } from "../organismos/ConfirmModal";
 import { EmptyState } from "../organismos/EmptyState";
@@ -45,6 +43,7 @@ import {
   getTeamDelegateBindings,
   getTeamsDelegateChangeRequests,
   reviewDelegateChangeRequest,
+  settleInvitationBatches,
 } from "../../services/delegates";
 import { useDivisionStore } from "../../store/DivisionStore";
 import { useEquiposStore } from "../../store/EquiposStore";
@@ -93,18 +92,6 @@ const orderTeamsOnlyWhenNeeded = (teams) => {
         teamNameCollator.compare(first?.name || "", second?.name || "")
       )
     : teams;
-};
-
-const settleInvitationBatches = async (items, worker, batchSize = 4) => {
-  const results = [];
-
-  for (let index = 0; index < items.length; index += batchSize) {
-    const batch = items.slice(index, index + batchSize);
-    const batchResults = await Promise.allSettled(batch.map(worker));
-    results.push(...batchResults);
-  }
-
-  return results;
 };
 
 const navigateWithBrowser = (href, { replace = false } = {}) => {
@@ -477,6 +464,23 @@ export const EquiposTemplate = ({
     }
   }, [invitationsRequestKey, visibleTeamIds]);
 
+  const handleInvitationUpdated = ({ deletedIds, revokedIds } = {}) => {
+    if (deletedIds?.size || revokedIds?.size) {
+      const revokedAt = new Date().toISOString();
+      setDelegateInvitations((current) =>
+        current
+          .filter((invitation) => !deletedIds?.has(invitation.id))
+          .map((invitation) =>
+            revokedIds?.has(invitation.id)
+              ? { ...invitation, revoked_at: invitation.revoked_at || revokedAt }
+              : invitation
+          )
+      );
+    }
+
+    return loadDelegateInvitations({ silent: true });
+  };
+
   const handleGenerateBasicInvitations = async () => {
     if (basicInvitationGenerationRef.current) return;
 
@@ -603,11 +607,11 @@ export const EquiposTemplate = ({
     }
   };
 
-  const handleOpenInvitations = () => {
+  const handleOpenInvitations = useCallback(() => {
     setBulkInvitationPromptDismissed(false);
     setIsInvitationsModalOpen(true);
     loadDelegateInvitations();
-  };
+  }, [loadDelegateInvitations]);
 
   const handleCloseInvitations = () => {
     setIsInvitationsModalOpen(false);
@@ -973,7 +977,7 @@ export const EquiposTemplate = ({
     });
   };
 
-  const handleOpenCreate = () => {
+  const handleOpenCreate = useCallback(() => {
     if (!canCreateTeams) return;
     hasOpenedCreateRouteRef.current = true;
     onCreate();
@@ -981,7 +985,7 @@ export const EquiposTemplate = ({
       clientOnly: true,
       preventScrollReset: true,
     });
-  };
+  }, [canCreateTeams, getEquiposPath, navigate, onCreate]);
 
   const handleCloseForm = () => {
     setIsFormOpen(false);
@@ -1064,166 +1068,312 @@ export const EquiposTemplate = ({
 
   const viewMaxWidth = "1400px";
 
+  const equiposLocalItems = useMemo(() => {
+    const items = [];
+
+    if (!isDelegateView && !teamId) {
+      if (canCreateTeams && division) {
+        items.push({
+          id: "act-equipos-invitations",
+          kind: "view-action",
+          title: "Invitaciones",
+          subtitle: "Equipos › Invitaciones de delegados",
+          badge: "Acción",
+          primaryAliases: ["invitaciones", "invitar delegado", "qr"],
+          keywords: ["equipos", "delegados", "enlaces"],
+          onSelect: handleOpenInvitations,
+        });
+        items.push({
+          id: "act-equipos-create",
+          kind: "view-action",
+          title: "Crear equipo",
+          subtitle: `Equipos › ${division.name}`,
+          badge: "Acción",
+          primaryAliases: ["crear equipo", "nuevo equipo", "agregar equipo"],
+          keywords: ["equipos", "registro"],
+          onSelect: handleOpenCreate,
+        });
+      }
+
+      if (canCreateTeams || hasPendingDelegateRequests) {
+        items.push({
+          id: "act-equipos-requests",
+          kind: "view-action",
+          title: "Solicitudes",
+          subtitle: hasPendingDelegateRequests
+            ? `Equipos › ${delegateRequestOverview.pendingCount} pendientes`
+            : "Equipos › Solicitudes de delegados",
+          badge: "Bandeja",
+          primaryAliases: ["solicitudes", "bandeja", "cambios de delegados"],
+          keywords: ["equipos", "delegados", "pendientes", "revisar"],
+          onSelect: () => setIsGlobalRequestsOpen(true),
+        });
+      }
+
+      items.push(
+        {
+          id: "act-equipos-filter-all",
+          kind: "view-action",
+          title: "Todos los equipos",
+          subtitle: `Equipos · Filtro (${orderedTeams.length})`,
+          badge: "Filtro",
+          primaryAliases: ["todos los equipos", "todos"],
+          keywords: ["equipos", "filtro"],
+          onSelect: () => handleTeamFilterChange("all"),
+        },
+        {
+          id: "act-equipos-filter-participating",
+          kind: "view-action",
+          title: "En competencia",
+          subtitle: "Equipos · Filtro del torneo activo",
+          badge: "Filtro",
+          primaryAliases: ["en competencia", "participantes", "activos"],
+          keywords: ["equipos", "filtro", "torneo"],
+          onSelect: () => handleTeamFilterChange("participating"),
+        },
+        {
+          id: "act-equipos-filter-linked",
+          kind: "view-action",
+          title: "Con delegado",
+          subtitle: "Equipos · Filtro vinculados",
+          badge: "Filtro",
+          primaryAliases: ["con delegado", "vinculados"],
+          keywords: ["equipos", "filtro", "delegados"],
+          onSelect: () => handleTeamFilterChange("linked"),
+        },
+        {
+          id: "act-equipos-filter-unlinked",
+          kind: "view-action",
+          title: "Sin vincular",
+          subtitle: "Equipos · Filtro sin delegado",
+          badge: "Filtro",
+          primaryAliases: ["sin vincular", "sin delegado"],
+          keywords: ["equipos", "filtro", "delegados"],
+          onSelect: () => handleTeamFilterChange("unlinked"),
+        },
+      );
+    } else if (teamId && teamId !== "crear") {
+      items.push(
+        {
+          id: "act-team-plantilla",
+          kind: "view-action",
+          title: "Plantilla",
+          subtitle: "Ficha del equipo › Jugadores",
+          badge: "Apartado",
+          primaryAliases: ["plantilla", "jugadores", "roster"],
+          keywords: ["equipo", "dorsal"],
+          onSelect: () =>
+            navigate(getEquiposPath(teamId), {
+              clientOnly: true,
+              preventScrollReset: true,
+            }),
+        },
+        {
+          id: "act-team-stats",
+          kind: "view-action",
+          title: "Estadísticas",
+          subtitle: "Ficha del equipo › Estadísticas",
+          badge: "Apartado",
+          primaryAliases: ["estadisticas", "resultados", "rendimiento"],
+          keywords: ["equipo", "goles", "partidos"],
+          onSelect: () =>
+            navigate(getEquiposPath(teamId, TEAM_DETAIL_VIEWS.STATS), {
+              clientOnly: true,
+              preventScrollReset: true,
+            }),
+        },
+      );
+
+      if (!isDelegateView) {
+        items.push({
+          id: "act-team-requests",
+          kind: "view-action",
+          title: "Solicitudes",
+          subtitle: "Ficha del equipo › Solicitudes de delegado",
+          badge: "Apartado",
+          primaryAliases: ["solicitudes", "cambios"],
+          keywords: ["equipo", "delegado"],
+          onSelect: () =>
+            navigate(
+              getEquiposPath(teamId, TEAM_DETAIL_VIEWS.DELEGATE_REQUESTS),
+              { clientOnly: true, preventScrollReset: true },
+            ),
+        });
+      }
+    }
+
+    return items;
+  }, [
+    canCreateTeams,
+    delegateRequestOverview.pendingCount,
+    division,
+    getEquiposPath,
+    handleOpenCreate,
+    handleOpenInvitations,
+    handleTeamFilterChange,
+    hasPendingDelegateRequests,
+    isDelegateView,
+    navigate,
+    orderedTeams.length,
+    teamId,
+  ]);
+
+  const equiposSearchContext = useMemo(
+    () => ({
+      view: isDelegateView || (teamId && teamId !== "crear") ? "team-detail" : "equipos",
+      divisionId: visibleDivisionId,
+      divisionName: division?.name || "",
+      teamId: teamId && teamId !== "crear" ? teamId : "",
+      teams: orderedTeams,
+      participatingIds,
+      localItems: equiposLocalItems,
+      onNavigate: (href) =>
+        navigate(href, { clientOnly: true, preventScrollReset: true }),
+    }),
+    [
+      division?.name,
+      equiposLocalItems,
+      isDelegateView,
+      navigate,
+      orderedTeams,
+      participatingIds,
+      teamId,
+      visibleDivisionId,
+    ],
+  );
+
   return (
     <>
       <PageHeader
         title={isDelegateView ? "Mi equipo" : "Equipos"}
         tabs={tabs}
-        maxWidth={viewMaxWidth}
         marginBottom="0"
         state={state}
         setState={setState}
-      />
+        searchContext={equiposSearchContext}
+      >
+        {canCreateTeams && (
+          <HeaderActions>
+            <HeaderAction type="button" onClick={handleOpenInvitations} disabled={!division}>
+              <RiMailLine aria-hidden="true" />
+              Invitaciones
+            </HeaderAction>
+            <HeaderAction $primary type="button" onClick={handleOpenCreate} disabled={!division}>
+              <RiAddLine aria-hidden="true" />
+              Crear equipo
+            </HeaderAction>
+          </HeaderActions>
+        )}
+      </PageHeader>
 
       <StyledContentContainer>
         <MainContainer $maxWidth={viewMaxWidth}>
           {!isDelegateView && (
-            <OverviewToolbar>
-              <StatsStrip
-                aria-label="Resumen de equipos"
-                aria-busy={showTeamSkeletons}
+            <StatsStrip
+              role="group"
+              aria-label="Resumen de equipos"
+              aria-busy={showTeamSkeletons}
+            >
+              <CompactStat
+                type="button"
+                $active={teamFilter === "all"}
+                $tone={v.colorPrincipal}
+                onPointerDown={() => handleTeamFilterPrewarm("all")}
+                onClick={() => handleTeamFilterChange("all")}
+                aria-pressed={teamFilter === "all"}
+                aria-controls="teams-grid"
+                aria-label={
+                  allTeamsStatLoading
+                    ? "Cargando total de equipos"
+                    : `Mostrar todos los equipos: ${orderedTeams.length}`
+                }
+                disabled={showTeamSkeletons}
               >
-                <CompactStat
-                  type="button"
-                  $active={teamFilter === "all"}
-                  $tone={v.colorPrincipal}
-                  onPointerDown={() => handleTeamFilterPrewarm("all")}
-                  onClick={() => handleTeamFilterChange("all")}
-                  aria-pressed={teamFilter === "all"}
-                  aria-controls="teams-grid"
-                  aria-label={
-                    allTeamsStatLoading
-                      ? "Cargando total de equipos"
-                      : `Mostrar todos los equipos: ${orderedTeams.length}`
-                  }
-                  disabled={showTeamSkeletons}
-                >
-                  <StatIcon $tone={v.colorPrincipal} aria-hidden="true">
-                    <RiGroupLine />
-                  </StatIcon>
-                  <StatCopy>
-                    <StatValue>
-                      {allTeamsStatLoading ? (
-                        <StatNumberSkeleton />
-                      ) : (
-                        orderedTeams.length
-                      )}
-                    </StatValue>
-                    <StatLabel>Equipos</StatLabel>
-                  </StatCopy>
-                </CompactStat>
+                <StatValue>
+                  {allTeamsStatLoading ? (
+                    <StatNumberSkeleton />
+                  ) : (
+                    orderedTeams.length
+                  )}
+                </StatValue>
+                <StatLabel>Equipos</StatLabel>
+              </CompactStat>
 
-                <CompactStat
-                  type="button"
-                  $active={teamFilter === "participating"}
-                  $tone={v.verde}
-                  onPointerDown={() => handleTeamFilterPrewarm("participating")}
-                  onClick={() => handleTeamFilterChange("participating")}
-                  aria-pressed={teamFilter === "participating"}
-                  aria-controls="teams-grid"
-                  aria-label={
-                    competitionStatLoading
-                      ? "Cargando equipos en competencia"
-                      : `Mostrar equipos en competencia: ${participatingTeamCount}`
-                  }
-                  disabled={showTeamSkeletons}
-                >
-                  <StatIcon $tone={v.verde} aria-hidden="true">
-                    <IoMdFootball />
-                  </StatIcon>
-                  <StatCopy>
-                    <StatValue>
-                      {competitionStatLoading ? (
-                        <StatNumberSkeleton />
-                      ) : (
-                        participatingTeamCount
-                      )}
-                    </StatValue>
-                    <StatLabel>En competencia</StatLabel>
-                  </StatCopy>
-                </CompactStat>
+              <CompactStat
+                type="button"
+                $active={teamFilter === "participating"}
+                $tone={v.verde}
+                onPointerDown={() => handleTeamFilterPrewarm("participating")}
+                onClick={() => handleTeamFilterChange("participating")}
+                aria-pressed={teamFilter === "participating"}
+                aria-controls="teams-grid"
+                aria-label={
+                  competitionStatLoading
+                    ? "Cargando equipos en competencia"
+                    : `Mostrar equipos en competencia: ${participatingTeamCount}`
+                }
+                disabled={showTeamSkeletons}
+              >
+                <StatValue $tone={v.verde}>
+                  {competitionStatLoading ? (
+                    <StatNumberSkeleton />
+                  ) : (
+                    participatingTeamCount
+                  )}
+                </StatValue>
+                <StatLabel>En competencia</StatLabel>
+              </CompactStat>
 
-                <CompactStat
-                  type="button"
-                  $active={teamFilter === "linked"}
-                  $tone={v.verde}
-                  onPointerDown={() => handleTeamFilterPrewarm("linked")}
-                  onClick={() => handleTeamFilterChange("linked")}
-                  aria-pressed={teamFilter === "linked"}
-                  aria-controls="teams-grid"
-                  aria-label={
-                    delegateStatsLoading
-                      ? "Cargando equipos vinculados"
-                      : `Mostrar equipos vinculados: ${delegateLinkCounts.linked}`
-                  }
-                  disabled={showTeamSkeletons}
-                >
-                  <StatIcon $tone={v.verde} aria-hidden="true">
-                    <RiCheckboxCircleLine />
-                  </StatIcon>
-                  <StatCopy>
-                    <StatValue>
-                      {delegateStatsLoading ? (
-                        <StatNumberSkeleton />
-                      ) : (
-                        delegateLinkCounts.linked
-                      )}
-                    </StatValue>
-                    <StatLabel>Vinculados</StatLabel>
-                  </StatCopy>
-                </CompactStat>
+              <CompactStat
+                type="button"
+                $active={teamFilter === "linked"}
+                $tone={v.verde}
+                onPointerDown={() => handleTeamFilterPrewarm("linked")}
+                onClick={() => handleTeamFilterChange("linked")}
+                aria-pressed={teamFilter === "linked"}
+                aria-controls="teams-grid"
+                aria-label={
+                  delegateStatsLoading
+                    ? "Cargando equipos vinculados"
+                    : `Mostrar equipos vinculados: ${delegateLinkCounts.linked}`
+                }
+                disabled={showTeamSkeletons}
+              >
+                <StatValue>
+                  {delegateStatsLoading ? (
+                    <StatNumberSkeleton />
+                  ) : (
+                    delegateLinkCounts.linked
+                  )}
+                </StatValue>
+                <StatLabel>Vinculados</StatLabel>
+              </CompactStat>
 
-                <CompactStat
-                  type="button"
-                  $active={teamFilter === "unlinked"}
-                  $tone="#f59e0b"
-                  onPointerDown={() => handleTeamFilterPrewarm("unlinked")}
-                  onClick={() => handleTeamFilterChange("unlinked")}
-                  aria-pressed={teamFilter === "unlinked"}
-                  aria-controls="teams-grid"
-                  aria-label={
-                    delegateStatsLoading
-                      ? "Cargando equipos sin vincular"
-                      : `Mostrar equipos sin vincular: ${delegateLinkCounts.unlinked}`
-                  }
-                  disabled={showTeamSkeletons}
-                >
-                  <StatIcon $tone="#f59e0b" aria-hidden="true">
-                    <RiCloseCircleLine />
-                  </StatIcon>
-                  <StatCopy>
-                    <StatValue>
-                      {delegateStatsLoading ? (
-                        <StatNumberSkeleton />
-                      ) : (
-                        delegateLinkCounts.unlinked
-                      )}
-                    </StatValue>
-                    <StatLabel>Sin vincular</StatLabel>
-                  </StatCopy>
-                </CompactStat>
-              </StatsStrip>
-
-              {canCreateTeams && (
-                <ActionsWrapper>
-                  <InvitationsButton
-                    type="button"
-                    onClick={handleOpenInvitations}
-                    disabled={!division}
-                  >
-                    <RiMailSendLine aria-hidden="true" />
-                    <span>Invitaciones</span>
-                  </InvitationsButton>
-                  <BtnGreen
-                    onClick={handleOpenCreate}
-                    disabled={!division}
-                    icono={<IoMdFootball size={18} />}
-                  >
-                    Crear equipo
-                  </BtnGreen>
-                </ActionsWrapper>
-              )}
-            </OverviewToolbar>
+              <CompactStat
+                type="button"
+                $active={teamFilter === "unlinked"}
+                $tone={v.rojo}
+                onPointerDown={() => handleTeamFilterPrewarm("unlinked")}
+                onClick={() => handleTeamFilterChange("unlinked")}
+                aria-pressed={teamFilter === "unlinked"}
+                aria-controls="teams-grid"
+                aria-label={
+                  delegateStatsLoading
+                    ? "Cargando equipos sin vincular"
+                    : `Mostrar equipos sin vincular: ${delegateLinkCounts.unlinked}`
+                }
+                disabled={showTeamSkeletons}
+              >
+                <StatValue $tone={v.rojo}>
+                  {delegateStatsLoading ? (
+                    <StatNumberSkeleton />
+                  ) : (
+                    delegateLinkCounts.unlinked
+                  )}
+                </StatValue>
+                <StatLabel>Sin vincular</StatLabel>
+              </CompactStat>
+            </StatsStrip>
           )}
 
           {!isDelegateView && !showTeamSkeletons && hasPendingDelegateRequests && (
@@ -1264,26 +1414,6 @@ export const EquiposTemplate = ({
                 Revisar
               </BtnReviewSlim>
             </RequestBanner>
-          )}
-
-          {isDelegateView && canCreateTeams && (
-            <ActionsWrapper $standalone>
-              <InvitationsButton
-                type="button"
-                onClick={handleOpenInvitations}
-                disabled={!division}
-              >
-                <RiMailSendLine aria-hidden="true" />
-                <span>Invitaciones</span>
-              </InvitationsButton>
-              <BtnGreen
-                onClick={handleOpenCreate}
-                disabled={!division}
-                icono={<IoMdFootball size={18} />}
-              >
-                Crear equipo
-              </BtnGreen>
-            </ActionsWrapper>
           )}
 
           {/* === MODO DELEGADO: pantalla completa para el unico equipo del delegado === */}
@@ -1328,96 +1458,94 @@ export const EquiposTemplate = ({
             </DelegateSurface>
           ) : (
             /* === MODO MANAGER/NORMAL: grid de cards === */
-            <Card width="100%" maxWidth="100%">
-              <div style={{ width: "100%" }}>
-                <Grid
-                  ref={teamsGridRef}
-                  id="teams-grid"
-                  aria-busy={showTeamSkeletons}
-                  aria-label={showTeamSkeletons ? "Cargando equipos" : undefined}
-                >
-                  {showTeamSkeletons ? (
-                    Array.from({ length: 8 }).map((_, index) => (
-                      <TeamCardSkeleton key={index} />
-                    ))
-                  ) : (
-                    <>
-                      <AnimatePresence initial={false} mode="popLayout">
-                        {filteredTeams.map((team) => {
-                          const isParticipating = participatingTeamIds.has(String(team.id));
-                          const isNewTeam = team.id === createdTeamId;
+            <TeamGridContainer maxWidth="100%">
+              <Grid
+                ref={teamsGridRef}
+                id="teams-grid"
+                aria-busy={showTeamSkeletons}
+                aria-label={showTeamSkeletons ? "Cargando equipos" : undefined}
+              >
+                {showTeamSkeletons ? (
+                  Array.from({ length: 8 }).map((_, index) => (
+                    <TeamCardSkeleton key={index} />
+                  ))
+                ) : (
+                  <>
+                    <AnimatePresence initial={false} mode="popLayout">
+                      {filteredTeams.map((team) => {
+                        const isParticipating = participatingTeamIds.has(String(team.id));
+                        const isNewTeam = team.id === createdTeamId;
 
-                          return (
-                            <AnimatedTeamCard
-                              key={team.id}
-                              data-team-card=""
-                              layout={shouldReduceMotion ? false : "position"}
-                              layoutDependency={teamLayoutDependency}
-                              {...teamMotion}
-                              initial={isNewTeam ? false : teamMotion.initial}
-                            >
-                              <TeamCardEntrance $isNew={isNewTeam}>
-                                <TeamCard
-                                  team={team}
-                                  availablePlayerSlots={availablePlayerSlots}
-                                  animateEntrance={false}
-                                  hasPendingDelegateInvitation={teamsWithPendingInvitation.has(
-                                    String(team.id)
-                                  )}
-                                  onEdit={onEdit}
-                                  onView={handleViewTeam}
-                                  onDelete={onDelete}
-                                  onTransfer={handleTransferTeam}
-                                  isParticipating={isParticipating}
-                                  showTransferAction={canTransferTeams}
-                                  showDeleteAction={canDeleteTeams}
-                                  requestStatusMode="manager"
-                                />
-                              </TeamCardEntrance>
-                            </AnimatedTeamCard>
-                          );
-                        })}
-                      </AnimatePresence>
-
-                      {(!equipos || equipos.length === 0) && (
-                        <div style={{ gridColumn: "1 / -1", width: "100%" }}>
-                          <EmptyState
-                            icon={<IoMdFootball size={48} />}
-                            title="Sin Equipos"
-                            description={emptyDescription}
-                            actionComponent={
-                              canCreateTeams ? (
-                                <BtnNormal
-                                  funcion={handleOpenCreate}
-                                  titulo="Crear Primer Equipo"
-                                  disabled={!division}
-                                />
-                              ) : null
-                            }
-                          />
-                        </div>
-                      )}
-
-                      {orderedTeams.length > 0 && filteredTeams.length === 0 && (
-                        <div style={{ gridColumn: "1 / -1", width: "100%" }}>
-                          <EmptyState
-                            icon={<RiGroupLine size={48} />}
-                            title="Sin equipos en este filtro"
-                            description={filteredEmptyDescription}
-                            actionComponent={
-                              <BtnNormal
-                                funcion={() => handleTeamFilterChange("all")}
-                                titulo="Ver todos los equipos"
+                        return (
+                          <AnimatedTeamCard
+                            key={team.id}
+                            data-team-card=""
+                            layout={shouldReduceMotion ? false : "position"}
+                            layoutDependency={teamLayoutDependency}
+                            {...teamMotion}
+                            initial={isNewTeam ? false : teamMotion.initial}
+                          >
+                            <TeamCardEntrance $isNew={isNewTeam}>
+                              <TeamCard
+                                team={team}
+                                availablePlayerSlots={availablePlayerSlots}
+                                animateEntrance={false}
+                                hasPendingDelegateInvitation={teamsWithPendingInvitation.has(
+                                  String(team.id)
+                                )}
+                                onEdit={onEdit}
+                                onView={handleViewTeam}
+                                onDelete={onDelete}
+                                onTransfer={handleTransferTeam}
+                                isParticipating={isParticipating}
+                                showTransferAction={canTransferTeams}
+                                showDeleteAction={canDeleteTeams}
+                                requestStatusMode="manager"
                               />
-                            }
-                          />
-                        </div>
-                      )}
-                    </>
-                  )}
-                </Grid>
-              </div>
-            </Card>
+                            </TeamCardEntrance>
+                          </AnimatedTeamCard>
+                        );
+                      })}
+                    </AnimatePresence>
+
+                    {(!equipos || equipos.length === 0) && (
+                      <div style={{ gridColumn: "1 / -1", width: "100%" }}>
+                        <EmptyState
+                          icon={<IoMdFootball size={48} />}
+                          title="Sin Equipos"
+                          description={emptyDescription}
+                          actionComponent={
+                            canCreateTeams ? (
+                              <BtnNormal
+                                funcion={handleOpenCreate}
+                                titulo="Crear Primer Equipo"
+                                disabled={!division}
+                              />
+                            ) : null
+                          }
+                        />
+                      </div>
+                    )}
+
+                    {orderedTeams.length > 0 && filteredTeams.length === 0 && (
+                      <div style={{ gridColumn: "1 / -1", width: "100%" }}>
+                        <EmptyState
+                          icon={<RiGroupLine size={48} />}
+                          title="Sin equipos en este filtro"
+                          description={filteredEmptyDescription}
+                          actionComponent={
+                            <BtnNormal
+                              funcion={() => handleTeamFilterChange("all")}
+                              titulo="Ver todos los equipos"
+                            />
+                          }
+                        />
+                      </div>
+                    )}
+                  </>
+                )}
+              </Grid>
+            </TeamGridContainer>
           )}
         </MainContainer>
 
@@ -1534,7 +1662,7 @@ export const EquiposTemplate = ({
           teams={equipos}
           loading={loadingInvitations}
           error={invitationsError}
-          onInvitationUpdated={() => loadDelegateInvitations({ silent: true })}
+          onInvitationUpdated={handleInvitationUpdated}
           showBasicInvitationFooter={showBasicInvitationFooter}
           basicInvitationTeamsCount={basicInvitationFooterCount}
           generatingBasicInvitations={generatingBasicInvitations}
@@ -1587,260 +1715,46 @@ const MainContainer = styled.div`
   }
 `;
 
-const OverviewToolbar = styled.div`
+const StatsStrip = styled.div`
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
   width: 100%;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
 
-  @media (min-width: 640px) {
-    gap: 10px;
-    margin-bottom: 14px;
-  }
-
-  @media (min-width: 1024px) {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-  }
-`;
-
-const StatsStrip = styled.div`
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-
-  @media (min-width: 768px) {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 8px;
-  }
-
-  @media (min-width: 1024px) {
-    flex: 0 1 686px;
-    grid-template-columns:
-      minmax(132px, 142px)
-      minmax(176px, 190px)
-      minmax(156px, 172px)
-      minmax(148px, 158px);
-    width: 100%;
+  @media (max-width: 480px) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-self: center;
+    max-width: 350px;
   }
 `;
 
 const CompactStat = styled.button`
-  appearance: none;
-  height: 46px;
-  min-width: 0;
-  padding: 0 10px;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  border: 1px solid
-    ${({ $active, $tone, theme }) => ($active ? $tone : theme.bg4)};
-  border-radius: 12px;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, ${({ $active, $tone, theme }) =>
+    $active ? $tone : theme.text} ${({ $active }) => $active ? "40%" : "13%"}, transparent);
+  border-radius: 999px;
   background: ${({ $active, $tone, theme }) =>
-    $active ? `${$tone}12` : theme.bgcards};
+    $active ? `color-mix(in srgb, ${$tone} 7%, ${theme.bgtotal})` : theme.bgtotal};
   color: ${({ theme }) => theme.text};
   font: inherit;
-  text-align: left;
   cursor: pointer;
-  transition:
-    border-color 180ms ease,
-    background-color 180ms ease,
-    transform 120ms ease;
 
   @media (hover: hover) {
-    &:hover {
+    &:hover:not(:disabled) {
       border-color: ${({ $tone }) => $tone};
-      background: ${({ $tone }) => `${$tone}0d`};
     }
-  }
-
-  &:active {
-    transform: translateY(1px);
-  }
-
-  &:focus-visible {
-    outline: 2px solid ${({ $tone }) => $tone};
-    outline-offset: 2px;
-  }
-
-  &:disabled {
-    cursor: wait;
-  }
-
-  &:disabled:active {
-    transform: none;
-  }
-
-  @media (min-width: 768px) {
-    height: 44px;
-    padding: 0 12px;
-    gap: 9px;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    transition: none;
-  }
-`;
-
-const StatIcon = styled.span`
-  width: 28px;
-  height: 28px;
-  flex: 0 0 28px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px;
-  background: ${({ $tone }) => `${$tone}18`};
-  color: ${({ $tone }) => $tone};
-
-  svg {
-    width: 16px;
-    height: 16px;
-  }
-`;
-
-const StatCopy = styled.span`
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  white-space: nowrap;
-
-  @media (min-width: 768px) {
-    flex-direction: row;
-    align-items: baseline;
-    gap: 6px;
-  }
-`;
-
-const StatValue = styled.strong`
-  flex: 0 0 auto;
-  min-inline-size: 2ch;
-  min-height: 0.85em;
-  display: inline-flex;
-  align-items: center;
-  font-size: 0.92rem;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-
-  @media (min-width: 768px) {
-    font-size: 0.98rem;
-  }
-`;
-
-const StatNumberSkeleton = () => (
-  <Skeleton as="span" width="2ch" height="0.85em" radius="4px" />
-);
-
-const StatLabel = styled.span`
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  color: ${({ theme }) => theme.text};
-  font-size: 0.68rem;
-  font-weight: 600;
-  line-height: 1;
-  text-overflow: ellipsis;
-  opacity: 0.78;
-
-  @media (min-width: 768px) {
-    font-size: 0.74rem;
-    line-height: 1.15;
-    opacity: 0.72;
-  }
-`;
-
-const ActionsWrapper = styled.div`
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  margin-bottom: ${({ $standalone }) => ($standalone ? "14px" : "0")};
-
-  & > button {
-    margin: 0 !important;
-    width: 100% !important;
-    min-width: 0;
-    min-height: 44px;
-    height: auto !important;
-    padding: 8px 10px !important;
-    white-space: nowrap;
-
-    span {
-      display: inline-block !important;
-      font-size: 12px;
-    }
-
-    svg {
-      margin-right: 0;
-    }
-
-    .content {
-      gap: 7px;
-    }
-  }
-
-  @media (min-width: 640px) {
-    display: flex;
-    justify-content: flex-end;
-
-    & > button {
-      width: auto !important;
-      padding: 8px 16px !important;
-
-      span {
-        font-size: 13px;
-      }
-    }
-  }
-
-  @media (min-width: 1024px) {
-    flex: 0 0 auto;
-    width: auto;
-    margin-left: auto;
-  }
-`;
-
-const InvitationsButton = styled.button`
-  display: inline-flex;
-  min-height: 44px;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 9px 16px;
-  border: 1px solid ${({ theme }) => theme.bg4};
-  border-radius: 14px;
-  background: ${({ theme }) => theme.bgcards};
-  color: ${({ theme }) => theme.text};
-  font: inherit;
-  font-size: 0.875rem;
-  font-weight: 700;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: border-color 180ms ease, background 180ms ease, transform 120ms ease;
-
-  svg {
-    color: ${v.colorPrincipal};
-    font-size: 1.1rem;
-  }
-
-  &:hover:not(:disabled) {
-    border-color: ${v.colorPrincipal};
-    background: rgba(28, 176, 246, 0.08);
   }
 
   &:active:not(:disabled) {
-    transform: translateY(1px);
+    transform: scale(0.97);
   }
 
   &:focus-visible {
@@ -1849,10 +1763,37 @@ const InvitationsButton = styled.button`
   }
 
   &:disabled {
-    cursor: not-allowed;
-    opacity: 0.55;
+    cursor: wait;
   }
 
+  @media (pointer: coarse) {
+    min-height: 44px;
+  }
+`;
+
+const StatValue = styled.strong`
+  flex-shrink: 0;
+  min-inline-size: 1ch;
+  color: ${({ $tone, theme }) => $tone
+    ? `color-mix(in srgb, ${$tone} 55%, ${theme.text})`
+    : theme.text};
+  font-size: 0.75rem;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+`;
+
+const StatNumberSkeleton = () => (
+  <Skeleton as="span" width="2ch" height="0.85em" radius="4px" />
+);
+
+const StatLabel = styled.span`
+  font-size: 0.75rem;
+  line-height: 1.2;
+  opacity: 0.78;
+`;
+
+const TeamGridContainer = styled(Card)`
+  padding-top: 8px;
 `;
 
 const RequestBanner = styled.div`

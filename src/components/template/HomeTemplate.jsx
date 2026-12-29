@@ -21,10 +21,13 @@ export function HomeTemplate({ state, setState }) {
             {/* 1. PageHeader FUERA del ContentContainer para que sea sticky y ocupe todo el ancho */}
             <PageHeader 
                 title="Panel" 
-                maxWidth={VIEW_MAX_WIDTH}
                 marginBottom="0"
                 state={state}
                 setState={setState}
+                searchContext={{
+                    view: "dashboard",
+                    dashboardDivisions: stats?.divisiones || [],
+                }}
             />
             
             {/* 2. Usamos StyledContentContainer para quitar el padding superior default */}

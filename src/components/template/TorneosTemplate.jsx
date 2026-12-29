@@ -207,12 +207,12 @@ export function TorneosTemplate({
     resetSetupDraftRef.current = onResetSetupDraft;
   }, [activeTournament, onResetSetupDraft]);
 
-  const handleTabChange = (newTabId) => {
+  const handleTabChange = useCallback((newTabId) => {
     if (!activeTournament && activeTab === "definir" && newTabId !== "definir") {
       onResetSetupDraft?.();
     }
     navigateWithinTournament(getTorneosPath(newTabId));
-  };
+  }, [activeTab, activeTournament, getTorneosPath, navigateWithinTournament, onResetSetupDraft]);
 
   useEffect(() => {
     const resetReadyTimer = window.setTimeout(() => {
@@ -334,16 +334,44 @@ export function TorneosTemplate({
     />
   );
 
+  const tournamentSearchContext = useMemo(
+    () => ({
+      view: `torneos-${activeTab}`,
+      divisionId: visibleDivisionId,
+      divisionName,
+      tournament: activeTournament,
+      tournamentTab: activeTab,
+      jornadaId: routeJornadaId,
+      teams: participatingTeamsObj,
+      matches: partidos,
+      scorers: goleadores,
+      onSelectTab: handleTabChange,
+      onNavigate: navigateWithinTournament,
+    }),
+    [
+      activeTab,
+      activeTournament,
+      divisionName,
+      goleadores,
+      handleTabChange,
+      navigateWithinTournament,
+      participatingTeamsObj,
+      partidos,
+      routeJornadaId,
+      visibleDivisionId,
+    ],
+  );
+
   if (isResolvingInitialTab) {
     return (
       <>
         <HeaderMeasure ref={headerMeasureRef}>
           <PageHeader 
             title="Torneos" 
-            maxWidth="1000px" 
             marginBottom="0"
             state={state}
             setState={setState}
+            searchContext={tournamentSearchContext}
             tabs={viewSelector}
           />
         </HeaderMeasure>
@@ -364,10 +392,10 @@ export function TorneosTemplate({
       <HeaderMeasure ref={headerMeasureRef}>
         <PageHeader 
           title="Torneos" 
-          maxWidth="1000px" 
           marginBottom="0"
           state={state}
           setState={setState}
+          searchContext={tournamentSearchContext}
           tabs={viewSelector}
         />
       </HeaderMeasure>
@@ -484,6 +512,9 @@ export function TorneosTemplate({
 }
 
 const HeaderMeasure = styled.div`
+  position: sticky;
+  top: 0;
+  z-index: 100;
   width: 100%;
   flex-shrink: 0;
 `;

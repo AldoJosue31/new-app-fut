@@ -9,19 +9,26 @@ import {
   RiDeleteBin6Line,
   RiEditLine,
   RiFileCopyLine,
+  RiPrinterLine,
   RiQrCodeLine,
   RiRefreshLine,
   RiTimeLine,
 } from "react-icons/ri";
 import { ConfirmModal } from "../ConfirmModal";
 import { Modal } from "../Modal";
+import { DelegateInvitationQrModal } from "./DelegateInvitationQrModal";
+import { DelegateInvitationQrExportModal } from "./DelegateInvitationQrExportModal";
+import { getDelegateInvitationUrl } from "./DelegateInvitationQr";
 import {
   deleteDelegateInvitation,
   reactivateExpiredDelegateInvitation,
+  revokeDelegateInvitation,
+  settleInvitationBatches,
   updateDelegateInvitation,
 } from "../../../services/delegates";
 import { v } from "../../../styles/variables";
 import { notify } from "../../../lib/notifications/notify.js";
+import { addCalendarMonth } from "../../../utils/dateUtils.js";
 
 const statusDefinitions = {
   active: { label: "Activa", rank: 0, color: v.verde },
@@ -38,7 +45,7 @@ const invitationCollator = new Intl.Collator("es", {
 const getInvitationStatus = (invitation, now) => {
   if (invitation.is_used) return "used";
   if (invitation.revoked_at) return "revoked";
-  if (new Date(invitation.expires_at).getTime() <= now) return "expired";
+  if (!(new Date(invitation.expires_at).getTime() > now)) return "expired";
   return "active";
 };
 
@@ -219,6 +226,12 @@ function InvitationEditModal({ invitation, teamName, onClose, onSaved }) {
     }));
   };
 
+  const handleMonthExpiration = () => {
+    const expiresAt = toDateTimeLocal(addCalendarMonth());
+    setRestartDuration(false);
+    setForm((current) => ({ ...current, expiresAt }));
+  };
+
   const handleSubmit = async (event) => {
     event.preventDefault();
     setFormError("");
@@ -230,11 +243,9 @@ function InvitationEditModal({ invitation, teamName, onClose, onSaved }) {
 
     setSaving(true);
     try {
-      const selectedExpiration = new Date(form.expiresAt).getTime();
-      const currentExpiration = new Date(invitation.expires_at).getTime();
       const expirationChanged =
         !restartDuration &&
-        Math.abs(selectedExpiration - currentExpiration) >= 60_000;
+        form.expiresAt !== toDateTimeLocal(invitation.expires_at);
 
       await updateDelegateInvitation({
         invitationId: invitation.id,
@@ -312,7 +323,12 @@ function InvitationEditModal({ invitation, teamName, onClose, onSaved }) {
           </Field>
 
           <Field>
-            <label htmlFor="edit-invitation-expiration">Vencimiento</label>
+            <div className="field-heading">
+              <label htmlFor="edit-invitation-expiration">Vencimiento</label>
+              <button type="button" onClick={handleMonthExpiration} disabled={saving}>
+                Vencer en 1 mes
+              </button>
+            </div>
             <input
               id="edit-invitation-expiration"
               name="expiresAt"
@@ -372,11 +388,19 @@ export function ActiveDelegateInvitationsModal({
   const [sort, setSort] = useState({ key: "status", direction: "asc" });
   const [statusFilter, setStatusFilter] = useState("all");
   const [editingInvitation, setEditingInvitation] = useState(null);
-  const [deletingInvitation, setDeletingInvitation] = useState(null);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [animateSelection, setAnimateSelection] = useState(true);
+  const [lastVisibleSelection, setLastVisibleSelection] = useState({ count: 0, printable: 0 });
+  const [qrInvitationId, setQrInvitationId] = useState(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [pendingDeletion, setPendingDeletion] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [reactivatingInvitationId, setReactivatingInvitationId] =
     useState(null);
+  const deletingRef = useRef(false);
   const reactivatingInvitationRef = useRef(null);
+  const dialogRef = useRef(null);
+  const selectVisibleRef = useRef(null);
   const shouldReduceMotion = useReducedMotion();
 
   useEffect(() => {
@@ -460,6 +484,28 @@ export function ActiveDelegateInvitationsModal({
     });
   }, [filteredInvitations, sort]);
 
+  const selectedInvitations = invitationRows.filter(({ id }) => selectedIds.has(id));
+  const printableInvitations = selectedInvitations
+    .filter(({ status, token }) => status === "active" && token)
+    .sort((first, second) => invitationCollator.compare(first.teamName, second.teamName));
+  const selectedCount = selectedInvitations.length;
+  const printableCount = printableInvitations.length;
+  const hasSelection = !loading && !error && selectedCount > 0;
+  // Hold the displayed counts while the selection bar fades out.
+  if (hasSelection && (lastVisibleSelection.count !== selectedCount || lastVisibleSelection.printable !== printableCount)) {
+    setLastVisibleSelection({ count: selectedCount, printable: printableCount });
+  }
+  const displayedCount = hasSelection ? selectedCount : lastVisibleSelection.count;
+  const displayedPrintable = hasSelection ? printableCount : lastVisibleSelection.printable;
+  const selectionLabel = `${displayedCount} ${displayedCount === 1 ? "seleccionada" : "seleccionadas"}`;
+  const printableLabel = `${displayedPrintable} con QR activo`;
+  const visibleSelectedCount = sortedInvitations.filter(({ id }) => selectedIds.has(id)).length;
+  const allVisibleSelected =
+    sortedInvitations.length > 0 && visibleSelectedCount === sortedInvitations.length;
+  const deletionCount = pendingDeletion?.length ?? 0;
+  const qrInvitation = invitationRows.find(({ id }) => id === qrInvitationId);
+  const deleteDisabled = deleting || Boolean(reactivatingInvitationId);
+
   const counts = useMemo(
     () =>
       invitationRows.reduce(
@@ -484,11 +530,34 @@ export function ActiveDelegateInvitationsModal({
     setStatusFilter((current) => (current === status ? "all" : status));
   };
 
-  const handleCopy = async (invitation) => {
-    const invitationUrl = `${window.location.origin}/delegate/invitation/${invitation.token}`;
+  const toggleSelection = (rows, selected) => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      for (const { id } of rows) {
+        if (selected) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+  };
 
+  const handleSelectionInput = (event) => {
+    setAnimateSelection(event.detail > 0);
+  };
+
+  const handleClearSelection = (event) => {
+    handleSelectionInput(event);
+    setSelectedIds(new Set());
+    if (event.detail === 0) {
+      const checkbox = selectVisibleRef.current;
+      const focusTarget = checkbox?.disabled ? dialogRef.current : checkbox;
+      focusTarget?.focus({ preventScroll: true });
+    }
+  };
+
+  const handleCopy = async (invitation) => {
     try {
-      await copyText(invitationUrl);
+      await copyText(getDelegateInvitationUrl(invitation.token));
       notify.success(
           invitation.status === "active"
             ? "Enlace de invitación copiado."
@@ -506,21 +575,61 @@ export function ActiveDelegateInvitationsModal({
     notify.success("Invitación actualizada correctamente.");
   };
 
-  const handleDeleteInvitation = async () => {
-    if (!deletingInvitation?.id) return;
+  const handleConfirmDeletion = async () => {
+    if (!pendingDeletion || deletingRef.current) return;
 
+    deletingRef.current = true;
     setDeleting(true);
     try {
-      await deleteDelegateInvitation(deletingInvitation.id);
-      await onInvitationUpdated?.();
-      setDeletingInvitation(null);
-      notify.success("Invitación eliminada permanentemente.");
-    } catch (deleteError) {
-      notify.error(
-        deleteError.message || "No se pudo eliminar la invitación.",
+      const invitationsById = new Map(invitationRows.map((row) => [row.id, row]));
+      const revokedIds = new Set();
+      const results = await settleInvitationBatches(
+        pendingDeletion,
+        async (invitation) => {
+          const latest = invitationsById.get(invitation.id) || invitation;
+          if (getInvitationStatus(latest, Date.now()) === "active") {
+            // Deletion requires an inactive invitation. Try it even if another
+            // session revoked or used the invitation before this request.
+            try {
+              await revokeDelegateInvitation(invitation.id);
+              revokedIds.add(invitation.id);
+            } catch {
+              // The delete RPC validates the current status and permissions.
+            }
+          }
+          return deleteDelegateInvitation(invitation.id);
+        }
       );
+      const deleted = pendingDeletion.filter(
+        (_, index) => results[index].status === "fulfilled"
+      );
+      const deletedIds = new Set(deleted.map(({ id }) => id));
+      toggleSelection(deleted, false);
+      await onInvitationUpdated?.({ deletedIds, revokedIds });
+
+      if (deleted.length) {
+        notify.success(
+          deleted.length === 1
+            ? "Invitación eliminada permanentemente."
+            : `${deleted.length} invitaciones eliminadas permanentemente.`
+        );
+      }
+      const failed = results.filter(({ status }) => status === "rejected");
+      if (failed.length) {
+        const wasRevoked = [...revokedIds].some((id) => !deletedIds.has(id));
+        const message = deletionCount === 1
+          ? failed[0].reason?.message || "No se pudo eliminar la invitación."
+          : `No se pudieron eliminar ${failed.length} de ${deletionCount} invitaciones.`;
+        notify.error(
+          wasRevoked ? `${message} Puedes volver a intentar el borrado desde el historial.` : message
+        );
+      }
+    } catch (error) {
+      notify.error(error.message || "No se pudo completar el borrado.");
     } finally {
+      deletingRef.current = false;
       setDeleting(false);
+      setPendingDeletion(null);
     }
   };
 
@@ -546,7 +655,10 @@ export function ActiveDelegateInvitationsModal({
 
   const handleClose = () => {
     setEditingInvitation(null);
-    setDeletingInvitation(null);
+    setPendingDeletion(null);
+    setSelectedIds(new Set());
+    setQrInvitationId(null);
+    setExportOpen(false);
     onClose();
   };
   const hasSingleBasicInvitation = basicInvitationTeamsCount === 1;
@@ -556,9 +668,12 @@ export function ActiveDelegateInvitationsModal({
       <Modal
         isOpen={isOpen}
         onClose={handleClose}
+        dialogRef={dialogRef}
+        interactionDisabled={Boolean(editingInvitation || pendingDeletion || qrInvitationId || exportOpen)}
         title="Invitaciones de delegados"
         width="1180px"
         maxHeight="calc(100dvh - 32px)"
+        compactHeader
         bodyPadding="0"
         bodyOverflowY="hidden"
       >
@@ -572,11 +687,6 @@ export function ActiveDelegateInvitationsModal({
                     ? `${invitationRows.length} invitaciones en el historial`
                     : `Mostrando ${filteredInvitations.length} de ${invitationRows.length} invitaciones`}
               </strong>
-              <p>
-                Los cambios se muestran en tiempo real. Las invitaciones usadas,
-                revocadas o caducadas se eliminan automáticamente después de 14
-                días.
-              </p>
             </div>
 
             {!loading && invitationRows.length > 0 && (
@@ -616,6 +726,7 @@ export function ActiveDelegateInvitationsModal({
               <InvitationsTable>
                 <thead>
                   <tr>
+                    <th aria-label="Selección" />
                     <th>Equipo</th>
                     <th>Delegado</th>
                     <th>Estado</th>
@@ -627,7 +738,7 @@ export function ActiveDelegateInvitationsModal({
                 <tbody>
                   {Array.from({ length: 4 }).map((_, index) => (
                     <tr key={index}>
-                      <td colSpan={6}>
+                      <td colSpan={7}>
                         <SkeletonRow />
                       </td>
                     </tr>
@@ -649,6 +760,21 @@ export function ActiveDelegateInvitationsModal({
               <InvitationsTable>
                 <thead>
                   <tr>
+                    <th scope="col" className="selection-column">
+                      <input
+                        type="checkbox"
+                        aria-label="Seleccionar todas las invitaciones visibles"
+                        title="Seleccionar invitaciones visibles"
+                        checked={allVisibleSelected}
+                        ref={(input) => {
+                          selectVisibleRef.current = input;
+                          if (input) input.indeterminate = visibleSelectedCount > 0 && !allVisibleSelected;
+                        }}
+                        onClick={handleSelectionInput}
+                        onChange={(event) => toggleSelection(sortedInvitations, event.target.checked)}
+                        disabled={sortedInvitations.length === 0}
+                      />
+                    </th>
                     <SortableHeader
                       column="team"
                       label="Equipo"
@@ -685,7 +811,7 @@ export function ActiveDelegateInvitationsModal({
                 <tbody>
                   {sortedInvitations.length === 0 && (
                     <tr>
-                      <td colSpan={6}>
+                      <td colSpan={7}>
                         <FilteredEmpty>
                           <span>No hay invitaciones con el estado seleccionado.</span>
                           <button
@@ -704,7 +830,16 @@ export function ActiveDelegateInvitationsModal({
                     const remainingLabel = formatRemainingTime(invitation.remaining);
 
                     return (
-                      <tr key={invitation.id}>
+                      <tr key={invitation.id} data-selected={selectedIds.has(invitation.id) || undefined}>
+                        <td className="selection-column">
+                          <input
+                            type="checkbox"
+                            aria-label={`Seleccionar invitación de ${invitation.teamName}`}
+                            checked={selectedIds.has(invitation.id)}
+                            onClick={handleSelectionInput}
+                            onChange={(event) => toggleSelection([invitation], event.target.checked)}
+                          />
+                        </td>
                         <td>
                           <TeamName title={invitation.teamName}>
                             {invitation.teamName}
@@ -774,6 +909,7 @@ export function ActiveDelegateInvitationsModal({
                             <button
                               type="button"
                               onClick={() => handleCopy(invitation)}
+                              disabled={!invitation.token}
                               aria-label={`Copiar enlace de ${invitation.teamName}`}
                               title="Copiar enlace"
                             >
@@ -792,6 +928,17 @@ export function ActiveDelegateInvitationsModal({
                             >
                               <RiEditLine aria-hidden="true" />
                             </button>
+                            {invitation.status === "active" && (
+                              <button
+                                type="button"
+                                onClick={() => setQrInvitationId(invitation.id)}
+                                disabled={!invitation.token}
+                                aria-label={`Ver QR de ${invitation.teamName}`}
+                                title="Ver QR"
+                              >
+                                <RiQrCodeLine aria-hidden="true" />
+                              </button>
+                            )}
                             {invitation.status === "expired" && (
                               <button
                                 type="button"
@@ -816,20 +963,16 @@ export function ActiveDelegateInvitationsModal({
                                 />
                               </button>
                             )}
-                            {invitation.status !== "active" && (
-                              <button
-                                type="button"
-                                className="danger"
-                                onClick={() => setDeletingInvitation(invitation)}
-                                disabled={
-                                  reactivatingInvitationId === invitation.id
-                                }
-                                aria-label={`Eliminar invitación ${status.label.toLowerCase()} de ${invitation.teamName}`}
-                                title={`Eliminar invitación ${status.label.toLowerCase()}`}
-                              >
-                                <RiDeleteBin6Line aria-hidden="true" />
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              className="danger"
+                              onClick={() => setPendingDeletion([invitation])}
+                              disabled={deleteDisabled}
+                              aria-label={`Eliminar invitación de ${invitation.teamName}`}
+                              title="Eliminar invitación"
+                            >
+                              <RiDeleteBin6Line aria-hidden="true" />
+                            </button>
                           </RowActions>
                         </td>
                       </tr>
@@ -839,6 +982,61 @@ export function ActiveDelegateInvitationsModal({
               </InvitationsTable>
             </TableScroll>
           )}
+
+          <SelectionDock data-selected={hasSelection} data-instant={!animateSelection}>
+            <p className="history-note" aria-hidden={hasSelection || undefined}>
+              Los cambios se muestran en tiempo real. Las invitaciones usadas,
+              revocadas o caducadas se eliminan automáticamente después de 14 días.
+            </p>
+            <div
+              className="selection-bar"
+              role="group"
+              aria-label="Acciones de selección"
+              aria-hidden={!hasSelection || undefined}
+              inert={!hasSelection}
+            >
+              <div className="selection-copy" aria-hidden="true">
+                <strong>{selectionLabel}</strong>
+                <span>{printableLabel}</span>
+              </div>
+              <div className="selection-actions">
+                <button
+                  type="button"
+                  className="print"
+                  onClick={() => setExportOpen(true)}
+                  disabled={!displayedPrintable}
+                  aria-label="Imprimir QR"
+                  title="Imprimir QR"
+                >
+                  <RiPrinterLine aria-hidden="true" />
+                  <span className="selection-button-label">Imprimir QR</span>
+                </button>
+                <button
+                  type="button"
+                  className="danger"
+                  onClick={() => setPendingDeletion(selectedInvitations)}
+                  disabled={deleteDisabled}
+                  aria-label="Eliminar selección"
+                  title="Eliminar selección"
+                >
+                  <RiDeleteBin6Line aria-hidden="true" />
+                  <span className="selection-button-label">Eliminar</span>
+                </button>
+                <button
+                  type="button"
+                  className="clear"
+                  onClick={handleClearSelection}
+                  aria-label="Limpiar selección"
+                  title="Limpiar selección"
+                >
+                  <RiCloseLine aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            <span className="selection-announcement" role="status">
+              {hasSelection ? `${selectionLabel}. ${printableLabel}.` : ""}
+            </span>
+          </SelectionDock>
 
           <AnimatePresence initial={false}>
             {showBasicInvitationFooter && (
@@ -856,7 +1054,7 @@ export function ActiveDelegateInvitationsModal({
                   ease: [0.22, 1, 0.36, 1],
                 }}
               >
-                <BasicInvitationIcon aria-hidden="true">
+                <BasicInvitationIcon className="basic-invitation-icon" aria-hidden="true">
                   <RiQrCodeLine />
                 </BasicInvitationIcon>
 
@@ -930,28 +1128,38 @@ export function ActiveDelegateInvitationsModal({
         onSaved={handleSaved}
       />
 
-      <ConfirmModal
-        isOpen={isOpen && Boolean(deletingInvitation)}
-        onClose={() => {
-          if (!deleting) setDeletingInvitation(null);
-        }}
-        onConfirm={handleDeleteInvitation}
-        title={`Eliminar invitación ${
-          deletingInvitation?.status
-            ? statusDefinitions[
-                deletingInvitation.status
-              ].label.toLowerCase()
-            : ""
-        }`}
-        message={`¿Eliminar permanentemente la invitación de ${
-          deletingInvitation?.teamName || "este equipo"
-        }?`}
-        subMessage="Se borrará definitivamente de la base de datos. Esta acción no desvincula al delegado del equipo."
-        confirmText={deleting ? "Eliminando…" : "Eliminar invitación"}
-        confirmIcon={<RiDeleteBin6Line />}
-        confirmDisabled={deleting}
-        thinButtons
-      />
+      {isOpen && qrInvitationId && (
+        <DelegateInvitationQrModal
+          invitation={qrInvitation}
+          onClose={() => setQrInvitationId(null)}
+          onCopy={handleCopy}
+        />
+      )}
+      {isOpen && exportOpen && (
+        <DelegateInvitationQrExportModal
+          invitations={printableInvitations}
+          onClose={() => setExportOpen(false)}
+        />
+      )}
+      {isOpen && pendingDeletion && (
+        <ConfirmModal
+          isOpen
+          onClose={() => {
+            if (!deleting) setPendingDeletion(null);
+          }}
+          onConfirm={handleConfirmDeletion}
+          title={deletionCount === 1 ? "Eliminar invitación" : "Eliminar invitaciones"}
+          message={deletionCount === 1
+            ? `¿Eliminar permanentemente la invitación de ${pendingDeletion[0].teamName}?`
+            : `¿Eliminar permanentemente las ${deletionCount} invitaciones seleccionadas?`}
+          subMessage="Los enlaces activos dejarán de funcionar. Las cuentas de los delegados seguirán vinculadas a sus equipos."
+          confirmText="Eliminar"
+          confirmIcon={<RiDeleteBin6Line />}
+          loading={deleting}
+          loadingMessage={deletionCount === 1 ? "Eliminando invitación…" : "Eliminando invitaciones…"}
+          thinButtons
+        />
+      )}
     </>
   );
 }
@@ -959,7 +1167,7 @@ export function ActiveDelegateInvitationsModal({
 const ModalContent = styled.div`
   display: flex;
   min-height: 420px;
-  max-height: calc(100dvh - 106px);
+  max-height: calc(100dvh - 84px);
   flex-direction: column;
 `;
 
@@ -979,14 +1187,6 @@ const Summary = styled.div`
   strong {
     display: block;
     line-height: 1.3;
-  }
-
-  p {
-    max-width: 65ch;
-    margin: 3px 0 0;
-    font-size: 0.875rem;
-    line-height: 1.45;
-    opacity: 0.78;
   }
 
   @media (max-width: 760px) {
@@ -1043,6 +1243,204 @@ const StatusSummary = styled.div`
   }
 `;
 
+const SelectionDock = styled.div`
+  --selection-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  position: relative;
+  display: grid;
+  align-items: center;
+  flex: 0 0 auto;
+  padding: 9px 16px;
+  overflow: clip;
+  border-top: 1px solid ${({ theme }) => theme.bg4};
+  background: ${({ theme }) => theme.bgtotal};
+
+  .history-note,
+  .selection-bar {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
+
+  .history-note {
+    margin: 0;
+    color: ${({ theme }) => theme.colorSubtitle};
+    font-size: 0.78rem;
+    line-height: 1.45;
+    opacity: 1;
+    transition: opacity 85ms var(--selection-ease) 70ms;
+  }
+
+  .selection-bar {
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-self: stretch;
+    align-content: center;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 16px;
+    background: ${({ theme }) => theme.bgtotal};
+    font-size: 0.82rem;
+    opacity: 0;
+    transform: translateY(5px);
+    transition: opacity 120ms var(--selection-ease), transform 120ms var(--selection-ease);
+  }
+
+  &[data-selected="true"] .history-note {
+    opacity: 0;
+    pointer-events: none;
+    transition: none;
+  }
+
+  &[data-selected="true"] .selection-bar {
+    opacity: 1;
+    transform: none;
+    transition-duration: 180ms;
+  }
+
+  .selection-copy {
+    display: grid;
+    gap: 2px;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .selection-copy span {
+    color: ${({ theme }) => theme.colorSubtitle};
+    font-size: 0.75rem;
+  }
+
+  .selection-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 38px;
+    padding: 5px 10px;
+    border: 1px solid ${({ theme }) => theme.bg4};
+    border-radius: 10px;
+    background: ${({ theme }) => theme.bgcards};
+    color: inherit;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease, transform 120ms var(--selection-ease);
+  }
+
+  button svg {
+    flex: none;
+    font-size: 1rem;
+  }
+
+  button.print:not(:disabled) {
+    background-color: ${({ theme }) => theme.bg6};
+    border-color: ${({ theme }) => theme.primary}55;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    button:hover:not(:disabled) {
+      border-color: currentColor;
+    }
+  }
+
+  button:active:not(:disabled):not(:focus-visible) {
+    transform: scale(0.97);
+  }
+
+  button:focus-visible {
+    outline: 2px solid ${v.colorPrincipal};
+    outline-offset: 2px;
+  }
+
+  button.danger svg {
+    color: ${v.rojo};
+  }
+
+  button.clear {
+    min-width: 38px;
+    padding: 0;
+    border-color: transparent;
+    background-color: transparent;
+  }
+
+  button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .selection-announcement {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  @media (max-width: 540px) {
+    padding-inline: 12px;
+
+    .selection-copy {
+      flex-basis: 100%;
+    }
+  }
+
+  @media (max-width: 380px) {
+    .selection-bar {
+      gap: 6px;
+    }
+
+    .selection-copy {
+      flex-basis: auto;
+    }
+
+    .selection-actions {
+      gap: 4px;
+    }
+
+    .selection-button-label {
+      display: none;
+    }
+
+    .selection-actions button {
+      min-width: 44px;
+      padding-inline: 0;
+    }
+  }
+
+  @media (pointer: coarse) {
+    button {
+      min-height: 44px;
+    }
+
+    button.clear {
+      min-width: 44px;
+    }
+  }
+
+  &&[data-instant="true"] .selection-bar,
+  &&[data-instant="true"] .history-note {
+    transition: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    && .selection-bar,
+    && button:active:not(:disabled):not(:focus-visible) {
+      transform: none;
+    }
+
+    && .selection-bar {
+      transition-property: opacity;
+    }
+  }
+`;
+
 const rotateLoader = keyframes`
   to {
     transform: rotate(360deg);
@@ -1063,6 +1461,19 @@ const BasicInvitationFooter = styled(motion.aside)`
     grid-template-columns: auto minmax(0, 1fr);
     align-items: start;
     padding: 12px;
+  }
+
+  @media (max-width: 380px) and (max-height: 740px) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+
+    > .basic-invitation-icon {
+      display: none;
+    }
+
+    p {
+      line-height: 1.35;
+    }
   }
 `;
 
@@ -1307,27 +1718,37 @@ const InvitationsTable = styled.table`
 
   th:first-child,
   td:first-child {
-    padding-left: 16px;
+    padding-inline: 8px;
+    text-align: center;
   }
 
-  th:nth-child(1) {
-    width: 17%;
+  .selection-column input {
+    width: 17px;
+    height: 17px;
+    margin: 0;
+    vertical-align: middle;
+    accent-color: ${v.colorPrincipal};
+    cursor: pointer;
   }
 
   th:nth-child(2) {
-    width: 20%;
+    width: 17%;
   }
 
   th:nth-child(3) {
-    width: 10%;
+    width: 18%;
   }
 
   th:nth-child(4) {
-    width: 15%;
+    width: 10%;
   }
 
   th:nth-child(5) {
-    width: 28%;
+    width: 15%;
+  }
+
+  th:nth-child(6) {
+    width: 25%;
   }
 
   th:last-child,
@@ -1343,6 +1764,10 @@ const InvitationsTable = styled.table`
 
   tbody tr:hover {
     background: rgba(28, 176, 246, 0.035);
+  }
+
+  tbody tr[data-selected="true"] {
+    background: rgba(28, 176, 246, 0.09);
   }
 
   .actions-heading {
@@ -1578,6 +2003,36 @@ const FieldsGrid = styled.div`
 const Field = styled.div`
   display: grid;
   gap: 6px;
+
+  .field-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+
+  .field-heading button {
+    padding: 4px 8px;
+    border: 1px solid ${({ theme }) => theme.bg4};
+    border-radius: 8px;
+    background: ${({ theme }) => theme.bg6};
+    color: inherit;
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .field-heading button:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.primary};
+    outline-offset: 2px;
+  }
+
+  .field-heading button:disabled {
+    opacity: 0.55;
+    cursor: wait;
+  }
 
   label {
     font-size: 0.78rem;

@@ -13,6 +13,7 @@ export function PartidosTemplate({ state, setState }) {
         marginBottom="0"
         state={state}
         setState={setState}
+        searchContext={{ view: "partidos" }}
       />
       <StyledContentContainer>
         <Container>

@@ -66,6 +66,15 @@ export const addDaysToDate = (dateStr, days) => {
     return `${year}-${month}-${day}`;
 };
 
+export const addCalendarMonth = (date = new Date()) => {
+    const nextMonth = new Date(date);
+    const month = nextMonth.getMonth() + 1;
+    const lastDay = new Date(nextMonth.getFullYear(), month + 1, 0).getDate();
+    nextMonth.setMonth(month, Math.min(nextMonth.getDate(), lastDay));
+
+    return nextMonth;
+};
+
 /**
  * Verifica si un string es una fecha válida
  */

@@ -128,10 +128,15 @@ export function ConfiguracionTemplate({ state, setState }) {
     <>
       <PageHeader
         title={showPreferences ? "Configuración" : "Mi cuenta"}
-        maxWidth="600px"
         marginBottom="0"
         state={state}
         setState={setState}
+        searchContext={{
+          view: "configuracion",
+          settingsTab: showPreferences
+            ? (showAccount ? "all" : SETTINGS_TABS.PREFERENCES)
+            : SETTINGS_TABS.ACCOUNT,
+        }}
       />
 
       <StyledContentContainer>
