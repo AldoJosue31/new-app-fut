@@ -176,6 +176,18 @@ export const deleteDelegateInvitation = async (invitationId) => {
   return parseRpcResponse("delete_delegate_invitation", data, error);
 };
 
+export const settleInvitationBatches = async (items, worker) => {
+  const batchSize = 4;
+  const results = [];
+
+  for (let index = 0; index < items.length; index += batchSize) {
+    const batch = items.slice(index, index + batchSize);
+    results.push(...(await Promise.allSettled(batch.map(worker))));
+  }
+
+  return results;
+};
+
 export const reactivateExpiredDelegateInvitation = async (invitationId) => {
   const { data, error } = await supabase.rpc(
     "reactivate_expired_delegate_invitation",

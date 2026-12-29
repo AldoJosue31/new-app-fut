@@ -45,6 +45,7 @@ import {
   getTeamDelegateBindings,
   getTeamsDelegateChangeRequests,
   reviewDelegateChangeRequest,
+  settleInvitationBatches,
 } from "../../services/delegates";
 import { useDivisionStore } from "../../store/DivisionStore";
 import { useEquiposStore } from "../../store/EquiposStore";
@@ -93,18 +94,6 @@ const orderTeamsOnlyWhenNeeded = (teams) => {
         teamNameCollator.compare(first?.name || "", second?.name || "")
       )
     : teams;
-};
-
-const settleInvitationBatches = async (items, worker, batchSize = 4) => {
-  const results = [];
-
-  for (let index = 0; index < items.length; index += batchSize) {
-    const batch = items.slice(index, index + batchSize);
-    const batchResults = await Promise.allSettled(batch.map(worker));
-    results.push(...batchResults);
-  }
-
-  return results;
 };
 
 const navigateWithBrowser = (href, { replace = false } = {}) => {
@@ -476,6 +465,23 @@ export const EquiposTemplate = ({
       }
     }
   }, [invitationsRequestKey, visibleTeamIds]);
+
+  const handleInvitationUpdated = ({ deletedIds, revokedIds } = {}) => {
+    if (deletedIds?.size || revokedIds?.size) {
+      const revokedAt = new Date().toISOString();
+      setDelegateInvitations((current) =>
+        current
+          .filter((invitation) => !deletedIds?.has(invitation.id))
+          .map((invitation) =>
+            revokedIds?.has(invitation.id)
+              ? { ...invitation, revoked_at: invitation.revoked_at || revokedAt }
+              : invitation
+          )
+      );
+    }
+
+    return loadDelegateInvitations({ silent: true });
+  };
 
   const handleGenerateBasicInvitations = async () => {
     if (basicInvitationGenerationRef.current) return;
@@ -1534,7 +1540,7 @@ export const EquiposTemplate = ({
           teams={equipos}
           loading={loadingInvitations}
           error={invitationsError}
-          onInvitationUpdated={() => loadDelegateInvitations({ silent: true })}
+          onInvitationUpdated={handleInvitationUpdated}
           showBasicInvitationFooter={showBasicInvitationFooter}
           basicInvitationTeamsCount={basicInvitationFooterCount}
           generatingBasicInvitations={generatingBasicInvitations}

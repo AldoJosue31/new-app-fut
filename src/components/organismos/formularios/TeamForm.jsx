@@ -33,6 +33,7 @@ import {
 } from "../../../services/delegates";
 import { FIELD_LIMITS, validateOptionalEmail } from "../../../utils/entityValidation";
 import { maxLengthFeedback } from "../../../utils/maxLengthFeedback";
+import { addCalendarMonth } from "../../../utils/dateUtils.js";
 
 const TEAM_FORM_PANEL = "form";
 const TEAM_INVITE_PANEL = "invite";
@@ -84,6 +85,7 @@ export function TeamForm({
   const [activePanel, setActivePanel] = useState(TEAM_FORM_PANEL);
   const [inviteName, setInviteName] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteDuration, setInviteDuration] = useState("week");
   const [activeInvitation, setActiveInvitation] = useState(null);
   const [loadingInvitation, setLoadingInvitation] = useState(false);
   const [inviteActionLoading, setInviteActionLoading] = useState(false);
@@ -140,6 +142,7 @@ export function TeamForm({
     setActiveInvitation(null);
     setInviteName("");
     setInviteEmail("");
+    setInviteDuration("week");
     setDelegateProfileForm(EMPTY_DELEGATE_PROFILE_FORM);
     setLoadingDelegateProfile(false);
     setDelegateSaveSucceeded(false);
@@ -579,6 +582,7 @@ export function TeamForm({
         invitedName: inviteName.trim() || null,
         invitedEmail: emailValidation.value || null,
         invitedPhone: form.contact_phone || null,
+        expiresAt: inviteDuration === "month" ? addCalendarMonth().toISOString() : null,
       });
 
       setActiveInvitation({
@@ -751,6 +755,19 @@ export function TeamForm({
               />
               <BiPhone className="field-icon" />
             </InputText2>
+          </FieldGroup>
+
+          <FieldGroup>
+            <label htmlFor="team-delegate-expiration">Vigencia del enlace</label>
+            <SelectStyled
+              id="team-delegate-expiration"
+              value={inviteDuration}
+              onChange={(event) => setInviteDuration(event.target.value)}
+              disabled={!teamId || inviteActionLoading}
+            >
+              <option value="week">7 días</option>
+              <option value="month">1 mes</option>
+            </SelectStyled>
           </FieldGroup>
 
           {!teamId && (
@@ -2191,6 +2208,10 @@ const SelectStyled = styled.select`
   color: ${({ theme }) => theme.text};
   font-family: inherit;
   outline: none;
+
+  &:focus-visible {
+    border-color: ${({ theme }) => theme.primary};
+  }
 `;
 
 const ReadonlyField = styled.div`
