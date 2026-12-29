@@ -421,18 +421,12 @@ const Container = styled.div`
   --sidebar-top-surface: color-mix(in srgb, ${({ theme }) => theme.bg3 || "#fff"} 34%, var(--sidebar-surface));
   --sidebar-bottom-surface: color-mix(in srgb, ${({ theme }) => theme.bgtotal || "#fff"} 72%, var(--sidebar-surface));
   background-color: var(--sidebar-surface);
-  background-image:
-    radial-gradient(
-      ellipse 130% 24% at 50% 0%,
-      color-mix(in srgb, ${({ theme }) => theme.primary || "#1cb0f6"} 8%, transparent) 0%,
-      transparent 70%
-    ),
-    linear-gradient(
-      180deg,
-      var(--sidebar-top-surface) 0%,
-      var(--sidebar-surface) 42%,
-      var(--sidebar-bottom-surface) 100%
-    );
+  background-image: linear-gradient(
+    180deg,
+    var(--sidebar-top-surface) 0%,
+    var(--sidebar-surface) 42%,
+    var(--sidebar-bottom-surface) 100%
+  );
   color: ${(props) => props.theme.text};
   position: fixed;
   top: 0;
@@ -452,19 +446,13 @@ const Container = styled.div`
   border-right: 2px solid ${({ theme }) => theme.color2};
 
   @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-    background-color: color-mix(in srgb, var(--sidebar-surface) 76%, transparent);
-    background-image:
-      radial-gradient(
-        ellipse 130% 24% at 50% 0%,
-        color-mix(in srgb, ${({ theme }) => theme.primary || "#1cb0f6"} 8%, transparent) 0%,
-        transparent 70%
-      ),
-      linear-gradient(
-        180deg,
-        color-mix(in srgb, var(--sidebar-top-surface) 76%, transparent) 0%,
-        color-mix(in srgb, var(--sidebar-surface) 76%, transparent) 42%,
-        color-mix(in srgb, var(--sidebar-bottom-surface) 76%, transparent) 100%
-      );
+    background-color: transparent;
+    background-image: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--sidebar-top-surface) 76%, transparent) 0%,
+      color-mix(in srgb, var(--sidebar-surface) 76%, transparent) 42%,
+      color-mix(in srgb, var(--sidebar-bottom-surface) 76%, transparent) 100%
+    );
     -webkit-backdrop-filter: blur(14px);
     backdrop-filter: blur(14px);
   }
@@ -685,7 +673,9 @@ const Container = styled.div`
     flex: none;
     padding: 4px 10px max(4px, env(safe-area-inset-bottom, 0px)) 8px;
     background-color: var(--sidebar-bottom-surface);
-    background-color: color-mix(in srgb, var(--sidebar-bottom-surface) 84%, transparent);
+    @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+      background-color: color-mix(in srgb, var(--sidebar-bottom-surface) 76%, transparent);
+    }
     -webkit-backdrop-filter: inherit;
     backdrop-filter: inherit;
 

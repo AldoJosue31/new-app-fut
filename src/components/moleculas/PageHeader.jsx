@@ -36,17 +36,17 @@ const NavBar = styled.div`
     background-image:
       radial-gradient(
         ellipse 55% 130% at 50% 0%,
-        color-mix(in srgb, ${theme.primary || '#1cb0f6'} 8%, transparent) 0%,
+        color-mix(in srgb, ${theme.primary || '#1cb0f6'} 4%, transparent) 0%,
         transparent 70%
       ),
       linear-gradient(
         180deg,
-        color-mix(in srgb, ${theme.bg3 || '#fff'} 34%, ${theme.bgNav || theme.bgtotal || '#fff'}) 0%,
-        ${theme.bgNav || theme.bgtotal || '#fff'} 58%,
-        color-mix(in srgb, ${theme.bgtotal || '#fff'} 72%, ${theme.bgNav || '#fff'}) 100%
+        color-mix(in srgb, ${theme.bg3 || '#fff'} 22%, ${theme.bgNav || theme.bgtotal || '#fff'}) 0%,
+        ${theme.bgNav || theme.bgtotal || '#fff'} 60%,
+        ${theme.bgNav || theme.bgtotal || '#fff'} 100%
       );
     border-bottom: 1px solid color-mix(in srgb, ${theme.text} 10%, transparent);
-    box-shadow: 0 1px 10px color-mix(in srgb, ${theme.text} 4%, transparent);
+    box-shadow: 0 1px 8px rgba(0, 0, 0, ${theme.bodyRgba === '32,32,32' ? '0.24' : '0.06'});
     padding: 0 20px;
 
     @media (max-width: 768px) {
@@ -202,7 +202,11 @@ const TabsContainer = styled.div`
   width: 100%;
   margin-top: 0px;
   ${({ $withSearch, theme }) => $withSearch && `
-    background-color: ${theme.bgtotal || '#fff'};
+    background: linear-gradient(
+      180deg,
+      ${theme.bgtotal || '#fff'} 78%,
+      color-mix(in srgb, ${theme.bgtotal || '#fff'} 0%, transparent) 100%
+    );
     padding: 6px 20px 0;
 
     @media (max-width: 768px) {
