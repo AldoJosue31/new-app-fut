@@ -259,3 +259,67 @@ test("aisla resultados por rol (delegate, manager y admin)", () => {
   const ana = searchPanelCatalog(adminCatalog, "Liga Norte", adminCtx);
   assert.equal(ana[0]?.id, "mgr-m1");
 });
+
+test("busca jugadores por nombre o dorsal en Equipos y aísla por equipo para delegados", () => {
+  const equiposCtx = detectPanelContext({
+    pathname: "/division/1/equipos",
+    role: ROLES.MANAGER,
+  });
+  const dataWithPlayers = {
+    ...sampleData,
+    players: [
+      { id: "p1", first_name: "Mateo", last_name: "García", dorsal: 10, position: "Delantero", team_id: "11" },
+      { id: "p2", first_name: "Luis", last_name: "Romero", dorsal: 4, position: "Defensa", team_id: "21" },
+    ],
+  };
+  const catalog = buildPanelSearchCatalog({
+    context: equiposCtx,
+    role: ROLES.MANAGER,
+    data: dataWithPlayers,
+  });
+
+  const byName = searchPanelCatalog(catalog, "Mateo", equiposCtx);
+  assert.equal(byName[0]?.kind, "player");
+  assert.equal(byName[0]?.playerId, "p1");
+  assert.equal(byName[0]?.teamId, "11");
+  assert.equal(byName[0]?.divisionId, "1");
+  assert.equal(byName[0]?.targetView, "stats");
+  assert.match(byName[0]?.subtitle || "", /#10/);
+  assert.match(byName[0]?.subtitle || "", /Juve/);
+
+  const noTournamentCatalog = buildPanelSearchCatalog({
+    context: equiposCtx,
+    role: ROLES.MANAGER,
+    data: { ...dataWithPlayers, tournaments: [] },
+  });
+  const withoutTournament = searchPanelCatalog(noTournamentCatalog, "Mateo", equiposCtx);
+  assert.equal(withoutTournament[0]?.targetView, "players");
+
+  const nonParticipantCatalog = buildPanelSearchCatalog({
+    context: equiposCtx,
+    role: ROLES.MANAGER,
+    data: dataWithPlayers,
+    searchContext: { participatingIds: ["12"] },
+  });
+  const nonParticipant = searchPanelCatalog(nonParticipantCatalog, "Mateo", equiposCtx);
+  assert.equal(nonParticipant[0]?.targetView, "players");
+
+  const byDorsal = searchPanelCatalog(catalog, "#10", equiposCtx);
+  assert.equal(byDorsal[0]?.playerId, "p1");
+
+  const delegateCtx = detectPanelContext({
+    pathname: "/equipos",
+    role: ROLES.DELEGATE,
+  });
+  const delegateCatalog = buildPanelSearchCatalog({
+    context: delegateCtx,
+    role: ROLES.DELEGATE,
+    data: {
+      divisions: [{ id: "1", name: "Primera División" }],
+      teams: [{ id: "11", name: "Juve", division: { id: "1", name: "Primera División" } }],
+      players: dataWithPlayers.players,
+    },
+  });
+  assert.ok(delegateCatalog.some((item) => item.id === "player-p1"));
+  assert.ok(!delegateCatalog.some((item) => item.id === "player-p2"));
+});

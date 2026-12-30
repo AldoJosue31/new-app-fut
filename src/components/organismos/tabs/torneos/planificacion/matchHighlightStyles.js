@@ -1,59 +1,67 @@
 import { css, keyframes } from "styled-components";
 
-export const MATCH_HIGHLIGHT_DURATION_MS = 1150;
+export const MATCH_HIGHLIGHT_DURATION_MS = 2300;
 
-const matchBorderGlow = keyframes`
+const highlightOverlayFade = keyframes`
   0% {
-    border-color: #1cb0f6;
-    box-shadow:
-      0 0 0 2px rgba(28, 176, 246, 0.58),
-      0 0 22px rgba(34, 211, 238, 0.36),
-      0 6px 18px rgba(63, 191, 138, 0.16);
-    background-image: linear-gradient(
-      115deg,
-      rgba(28, 176, 246, 0.18),
-      rgba(34, 211, 238, 0.11),
-      rgba(63, 191, 138, 0.15)
-    );
+    opacity: 0;
   }
-  35% {
-    border-color: #22d3ee;
-    box-shadow:
-      0 0 0 3px rgba(34, 211, 238, 0.45),
-      0 0 26px rgba(63, 191, 138, 0.32),
-      0 8px 20px rgba(28, 176, 246, 0.18);
-    background-image: linear-gradient(
-      115deg,
-      rgba(28, 176, 246, 0.16),
-      rgba(34, 211, 238, 0.1),
-      rgba(63, 191, 138, 0.14)
-    );
+  18% {
+    opacity: 1;
+  }
+  42% {
+    opacity: 0.92;
   }
   100% {
-    border-color: rgba(34, 211, 238, 0);
+    opacity: 0;
+  }
+`;
+
+const highlightReducedFade = keyframes`
+  0% {
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.85;
+  }
+  50% {
+    opacity: 0.8;
+  }
+  100% {
+    opacity: 0;
+  }
+`;
+
+const matchHaloPulse = keyframes`
+  0% {
     box-shadow: 0 0 0 0 rgba(28, 176, 246, 0);
-    background-image: linear-gradient(
-      115deg,
-      rgba(28, 176, 246, 0),
-      rgba(34, 211, 238, 0),
-      rgba(63, 191, 138, 0)
-    );
+  }
+  20% {
+    box-shadow:
+      0 0 0 2px rgba(28, 176, 246, 0.36),
+      0 0 18px rgba(34, 211, 238, 0.24),
+      0 4px 14px rgba(63, 191, 138, 0.14);
+  }
+  44% {
+    box-shadow:
+      0 0 0 2px rgba(34, 211, 238, 0.26),
+      0 0 14px rgba(63, 191, 138, 0.18);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(28, 176, 246, 0);
   }
 `;
 
 const matchShimmerSweep = keyframes`
   0% {
-    transform: translateX(-125%);
+    transform: translateX(-115%);
     opacity: 0;
   }
-  15% {
-    opacity: 1;
-  }
-  85% {
-    opacity: 1;
+  45% {
+    opacity: 0.85;
   }
   100% {
-    transform: translateX(125%);
+    transform: translateX(115%);
     opacity: 0;
   }
 `;
@@ -62,40 +70,177 @@ export const searchMatchHighlightStyles = css`
   position: relative;
   overflow: hidden;
   z-index: 2;
-  animation: ${matchBorderGlow} 1.05s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: ${matchHaloPulse} 2.2s ease-in-out both;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    z-index: 3;
+    border: 1.5px solid rgba(34, 211, 238, 0.82);
+    background: linear-gradient(
+      115deg,
+      rgba(28, 176, 246, 0.16),
+      rgba(34, 211, 238, 0.1),
+      rgba(63, 191, 138, 0.14)
+    );
+    box-shadow:
+      inset 0 0 0 1px rgba(28, 176, 246, 0.28),
+      inset 0 0 16px rgba(34, 211, 238, 0.14);
+    animation: ${highlightOverlayFade} 2.2s ease-in-out both;
+  }
 
   &::after {
     content: "";
     position: absolute;
     inset: 0;
+    border-radius: inherit;
     pointer-events: none;
     z-index: 4;
     background: linear-gradient(
       110deg,
       transparent 0%,
-      rgba(28, 176, 246, 0.06) 28%,
-      rgba(34, 211, 238, 0.28) 48%,
-      rgba(63, 191, 138, 0.24) 56%,
-      rgba(28, 176, 246, 0.06) 72%,
+      rgba(28, 176, 246, 0.04) 28%,
+      rgba(34, 211, 238, 0.24) 48%,
+      rgba(63, 191, 138, 0.2) 56%,
+      rgba(28, 176, 246, 0.04) 72%,
       transparent 100%
     );
-    transform: translateX(-125%);
-    animation: ${matchShimmerSweep} 0.62s cubic-bezier(0.22, 1, 0.36, 1) 1;
+    animation: ${matchShimmerSweep} 1.2s cubic-bezier(0.23, 1, 0.32, 1) 0.14s both;
   }
 
   @media (prefers-reduced-motion: reduce) {
     animation: none;
-    border-color: #22d3ee;
-    box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.45);
-    background-image: linear-gradient(
-      115deg,
-      rgba(28, 176, 246, 0.14),
-      rgba(34, 211, 238, 0.08),
-      rgba(63, 191, 138, 0.12)
-    );
+
+    &::before {
+      animation: ${highlightReducedFade} 2.2s ease-in-out both;
+    }
 
     &::after {
       display: none;
+    }
+  }
+`;
+
+const tableRowMiddleGlow = keyframes`
+  0% {
+    background-color: rgba(28, 176, 246, 0);
+    box-shadow:
+      inset 0 1.5px 0 rgba(28, 176, 246, 0),
+      inset 0 -1.5px 0 rgba(28, 176, 246, 0);
+  }
+  20% {
+    background-color: rgba(28, 176, 246, 0.14);
+    box-shadow:
+      inset 0 1.5px 0 rgba(28, 176, 246, 0.78),
+      inset 0 -1.5px 0 rgba(34, 211, 238, 0.78);
+  }
+  44% {
+    background-color: rgba(34, 211, 238, 0.12);
+    box-shadow:
+      inset 0 1.5px 0 rgba(34, 211, 238, 0.68),
+      inset 0 -1.5px 0 rgba(63, 191, 138, 0.68);
+  }
+  100% {
+    background-color: rgba(63, 191, 138, 0);
+    box-shadow:
+      inset 0 1.5px 0 rgba(63, 191, 138, 0),
+      inset 0 -1.5px 0 rgba(63, 191, 138, 0);
+  }
+`;
+
+const tableRowFirstGlow = keyframes`
+  0% {
+    background-color: rgba(28, 176, 246, 0);
+    box-shadow:
+      inset 2px 0 0 rgba(28, 176, 246, 0),
+      inset 0 1.5px 0 rgba(28, 176, 246, 0),
+      inset 0 -1.5px 0 rgba(28, 176, 246, 0);
+  }
+  20% {
+    background-color: rgba(28, 176, 246, 0.16);
+    box-shadow:
+      inset 2px 0 0 rgba(28, 176, 246, 0.85),
+      inset 0 1.5px 0 rgba(28, 176, 246, 0.78),
+      inset 0 -1.5px 0 rgba(34, 211, 238, 0.78);
+  }
+  44% {
+    background-color: rgba(34, 211, 238, 0.13);
+    box-shadow:
+      inset 2px 0 0 rgba(34, 211, 238, 0.72),
+      inset 0 1.5px 0 rgba(34, 211, 238, 0.68),
+      inset 0 -1.5px 0 rgba(63, 191, 138, 0.68);
+  }
+  100% {
+    background-color: rgba(63, 191, 138, 0);
+    box-shadow:
+      inset 2px 0 0 rgba(63, 191, 138, 0),
+      inset 0 1.5px 0 rgba(63, 191, 138, 0),
+      inset 0 -1.5px 0 rgba(63, 191, 138, 0);
+  }
+`;
+
+const tableRowLastGlow = keyframes`
+  0% {
+    background-color: rgba(28, 176, 246, 0);
+    box-shadow:
+      inset -2px 0 0 rgba(63, 191, 138, 0),
+      inset 0 1.5px 0 rgba(28, 176, 246, 0),
+      inset 0 -1.5px 0 rgba(28, 176, 246, 0);
+  }
+  20% {
+    background-color: rgba(34, 211, 238, 0.14);
+    box-shadow:
+      inset -2px 0 0 rgba(63, 191, 138, 0.85),
+      inset 0 1.5px 0 rgba(28, 176, 246, 0.78),
+      inset 0 -1.5px 0 rgba(34, 211, 238, 0.78);
+  }
+  44% {
+    background-color: rgba(63, 191, 138, 0.13);
+    box-shadow:
+      inset -2px 0 0 rgba(63, 191, 138, 0.72),
+      inset 0 1.5px 0 rgba(34, 211, 238, 0.68),
+      inset 0 -1.5px 0 rgba(63, 191, 138, 0.68);
+  }
+  100% {
+    background-color: rgba(63, 191, 138, 0);
+    box-shadow:
+      inset -2px 0 0 rgba(63, 191, 138, 0),
+      inset 0 1.5px 0 rgba(63, 191, 138, 0),
+      inset 0 -1.5px 0 rgba(63, 191, 138, 0);
+  }
+`;
+
+export const searchTableRowHighlightStyles = css`
+  td {
+    animation: ${tableRowMiddleGlow} 2.2s ease-in-out both;
+  }
+
+  td:first-child {
+    border-top-left-radius: 8px;
+    border-bottom-left-radius: 8px;
+    animation: ${tableRowFirstGlow} 2.2s ease-in-out both;
+  }
+
+  td:last-child {
+    border-top-right-radius: 8px;
+    border-bottom-right-radius: 8px;
+    animation: ${tableRowLastGlow} 2.2s ease-in-out both;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    td {
+      animation: ${tableRowMiddleGlow} 2.2s ease-in-out both;
+    }
+
+    td:first-child {
+      animation: ${tableRowFirstGlow} 2.2s ease-in-out both;
+    }
+
+    td:last-child {
+      animation: ${tableRowLastGlow} 2.2s ease-in-out both;
     }
   }
 `;

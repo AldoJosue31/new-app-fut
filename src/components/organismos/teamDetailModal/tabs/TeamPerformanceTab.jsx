@@ -1,5 +1,6 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import { RiFootballLine, RiUserSmileLine } from "react-icons/ri";
+import { MATCH_HIGHLIGHT_DURATION_MS } from "../../tabs/torneos/planificacion/matchHighlightStyles.js";
 import { StatTableRowSkeleton } from "../skeletons";
 import {
   CardIcon,
@@ -23,11 +24,37 @@ function SortIcon({ columnKey, sortConfig }) {
 }
 
 export function TeamPerformanceTab({
+  highlightedPlayerId = "",
+  highlightToken = 0,
   loadingStats,
+  onHighlightComplete,
   requestStatSort,
   sortedStats,
   statSortConfig,
 }) {
+  const highlightedRowRef = useRef(null);
+
+  useEffect(() => {
+    if (!highlightedPlayerId || loadingStats) return undefined;
+    const target = highlightedRowRef.current;
+    if (!target) return undefined;
+
+    const prefersReducedMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    target.scrollIntoView({
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+      block: "center",
+      inline: "nearest",
+    });
+
+    const clearTimer = window.setTimeout(() => {
+      onHighlightComplete?.();
+    }, MATCH_HIGHLIGHT_DURATION_MS);
+
+    return () => window.clearTimeout(clearTimer);
+  }, [highlightedPlayerId, highlightToken, loadingStats, onHighlightComplete, sortedStats]);
   return (
     <StatsPanel>
       <SectionContainer>
@@ -72,8 +99,17 @@ export function TeamPerformanceTab({
                 sortedStats.map((player) => {
                   const playerName = player.name || "Jugador";
 
+                  const isHighlighted =
+                    Boolean(highlightedPlayerId) &&
+                    String(player.id) === String(highlightedPlayerId);
+
                   return (
-                    <tr key={player.id}>
+                    <tr
+                      key={player.id}
+                      ref={isHighlighted ? highlightedRowRef : undefined}
+                      data-search-player-id={player.id}
+                      data-search-highlighted={isHighlighted ? "true" : undefined}
+                    >
                       <td className="col-player">
                         <PlayerCell>
                           <div className="avatar-mini">

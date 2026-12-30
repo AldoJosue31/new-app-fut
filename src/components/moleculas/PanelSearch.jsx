@@ -24,6 +24,11 @@ import { v } from "../../styles/variables";
 import { useAuthStore } from "../../store/AuthStore.jsx";
 import { useDivisionStore } from "../../store/DivisionStore.jsx";
 import { useSearchHighlightStore } from "../../store/SearchHighlightStore.jsx";
+import { prefetchTeamDetailTarget } from "../../services/teamDetailCache.js";
+import {
+  preloadTeamDetailPlayersView,
+  preloadTeamDetailStatsView,
+} from "../organismos/TeamDetailModal.jsx";
 import { useNavigationProgress } from "../app/NavigationProgress.jsx";
 import { usePanelSearchData } from "../../hooks/usePanelSearchData.js";
 import {
@@ -165,6 +170,28 @@ export function PanelSearch({ searchContext = EMPTY_SEARCH_CONTEXT }) {
         useSearchHighlightStore.getState().highlightMatch({
           matchId: item.matchId,
           jornadaId: item.jornadaId,
+        });
+      }
+
+      if (item.kind === "player" && item.playerId) {
+        const targetView = item.targetView || "";
+        useSearchHighlightStore.getState().highlightPlayer({
+          playerId: item.playerId,
+          teamId: item.teamId,
+          targetView,
+        });
+        if (targetView === "stats") {
+          preloadTeamDetailStatsView();
+        } else if (targetView === "players") {
+          preloadTeamDetailPlayersView();
+        } else {
+          preloadTeamDetailStatsView();
+          preloadTeamDetailPlayersView();
+        }
+        prefetchTeamDetailTarget({
+          teamId: item.teamId,
+          divisionId: item.divisionId,
+          targetView,
         });
       }
 
