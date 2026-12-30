@@ -110,7 +110,9 @@ El escáner de roles concede hasta 50 segundos al principal y 60 al respaldo den
 
 Ambas funciones cambian al modelo de respaldo cuando el principal no esta disponible, presenta un error temporal o alcanza una cuota temporal o diaria. En cedulas, un timeout tambien activa el respaldo: cada intento dispone de hasta 45 segundos y hasta tres modelos distintos comparten un presupuesto total de 90 segundos. El ultimo respaldo solo se intenta si queda tiempo despues de los anteriores. Vision dispone de hasta 12 segundos y el cliente cancela el transporte a los 120 segundos. Los errores de autenticacion o facturacion no activan otra llamada porque cambiar de modelo no corrige esas condiciones.
 
-La funcion de cedulas conserva temporalmente la disponibilidad de cada modelo y credencial en el worker. Respeta `Retry-After`, omite modelos cuya pausa sigue activa y devuelve la primera espera recuperable disponible. Esta proteccion y la cache del servidor viven en memoria del worker; no garantizan deduplicacion entre workers distintos. La autenticacion y el perfil activo se comprueban antes de devolver resultados de cache. La cuota por usuario solo se consume al iniciar una lectura remota nueva, una vez para el principal y su respaldo.
+La función de cédulas conserva temporalmente la disponibilidad de cada modelo y credencial en el worker. Omite modelos en pausa, reserva tiempo para un respaldo y evita pausar otros escaneos por una foto rechazada o por un intento hecho con un plazo reducido. El perfil activo se verifica antes de leer la foto o recuperar un resultado.
+
+Las llamadas con un UUID en `x-request-id` reservan la cuota una sola vez por cuenta, ID y huella en Postgres. La Edge guarda el resultado normalizado durante 15 minutos para recuperarlo con `GET ?scanId=<uuid>` desde otro worker. No guarda la imagen ni el texto crudo. La clave publicable y el JWT del usuario autorizan la reserva y la recuperación. Solo la clave secreta que Supabase inyecta a la Edge puede cerrar la reserva. La migración programa la limpieza cada cinco minutos. Desplegar primero la migración, luego `procesar-cedula` y al final el cliente.
 
 El navegador conserva resultados validos durante 30 minutos, separados por proyecto, usuario, partido, contexto y bytes de imagen/recortes. Salir de la vista abandona ese suscriptor y evita respuestas o avisos tardios; la solicitud compartida puede concluir y reutilizarse al volver. Los fallos no se cachean. La pausa del servicio se sincroniza entre vistas y pestañas del mismo usuario, y permite abrir una lectura previamente guardada incluso durante la pausa.
 
@@ -180,6 +182,17 @@ Usar fotografias reales de varios telefonos, iluminacion, inclinacion y resoluci
 
 Comparar `gemini`, `google-vision` y `auto` sobre exactamente las mismas imagenes. El cambio se acepta cuando no aumenta las asignaciones falsas de equipos o jugadores, mantiene las reglas de marcador y fixture, reduce el porcentaje de llamadas a Gemini y mejora o conserva la latencia p95. La tasa de fallback no debe reducirse a costa de aceptar documentos ambiguos.
 
+Para comparar cédulas, crear un manifiesto JSON con entradas `{ "image": "foto.jpg", "matchContext": {...}, "expected": {...} }` y usar un proyecto de prueba. El runner usa Chromium y la misma preparación de imágenes y transporte del cliente, mide desde la preparación hasta recibir el resultado y muestra la latencia de fallos por separado.
+
+```powershell
+node scripts/run-cedula-benchmark.mjs manifiesto.json resultados-2x.json 2
+node scripts/run-cedula-benchmark.mjs manifiesto.json resultados-nativos.json 1
+```
+
+Usar `--prepare-only` para comprobar tamaños y recortes sin llamar a Supabase. Mantener iguales las fotos y el modelo para cada comparación. Para probar el nivel de razonamiento, fijar `GEMINI_CEDULA_THINKING_LEVEL` en `low` o `medium` en la Edge de prueba y repetir con la misma escala. Si el tamaño nativo conserva la precisión, usar `NEXT_PUBLIC_CEDULA_DETAIL_SCALE=1` al compilar el cliente. Los resultados locales pueden contener datos personales y deben quedarse fuera del repositorio.
+
+Para la matriz 2×2, ejecutar ambas escalas por cada perfil de la Edge de prueba y guardar cuatro resultados separados. Fijar `CEDULA_BENCH_EXPECTED_THINKING` al perfil de cada pasada para detectar una configuración incorrecta y distinguir los respaldos. Comparar precisión y p50/p95 por variante antes de cambiar los valores predeterminados. `GEMINI_CEDULA_ATTEMPT_TIMEOUT_MS` permite probar un plazo por intento entre 12000 y 45000 ms. Probar este plazo después de la matriz para medir su efecto por separado.
+
 ## Pruebas locales
 
 ```powershell
@@ -187,4 +200,4 @@ node --test tests/*.test.js
 deno test supabase/functions/_shared/documentOcr_test.ts supabase/functions/procesar-cedula/*_test.ts supabase/functions/procesar-rol-juego/*_test.ts
 ```
 
-Las pruebas de Edge no necesitan claves reales: el adaptador HTTP debe recibir `fetch` inyectado y usar respuestas simuladas. Las verificaciones contra el proyecto remoto se ejecutan por separado con los scripts `verify-cedula-edge.mjs` y `verify-rol-juego-edge.mjs`; ambos aceptan `--smoke` para probar el contrato del proveedor con una imagen sintetica y sin datos personales. El script de cedulas tambien acepta `--client-smoke` para validar autenticacion, normalizacion y cache sin llamar a Gemini, cuando la politica permite OCR cliente. Lee `.env` y `.env.local`, admite las variables Next actuales y requiere `SUPABASE_SERVICE_ROLE_KEY` o `CEDULA_VERIFY_ACCESS_TOKEN` en el entorno del script; ninguna credencial se imprime ni se envia a React.
+Las pruebas de Edge no necesitan claves reales. Las verificaciones contra el proyecto remoto se ejecutan por separado con los scripts `verify-cedula-edge.mjs` y `verify-rol-juego-edge.mjs`. Ambos aceptan `--smoke` para probar el contrato con una imagen sintética. Cédulas también admite `--client-smoke` para validar el OCR del cliente sin llamar a Gemini cuando la política lo permite. El verificador de cédulas requiere `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` y una sesión efímera en `EDGE_VERIFY_ACCESS_TOKEN`.

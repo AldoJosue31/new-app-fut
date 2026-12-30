@@ -8,9 +8,12 @@ import { TeamResultsTab } from "../tabs/TeamResultsTab";
 
 export function TeamDetailStatsView({
   activeStatsTab,
+  highlightedPlayerId = "",
+  highlightToken = 0,
   loadingStats,
   matchHistory,
   onBack,
+  onHighlightComplete,
   onStatsTabChange,
   requestStatSort,
   resultsRailRef,
@@ -45,7 +48,10 @@ export function TeamDetailStatsView({
                 />
               ) : (
                 <TeamPerformanceTab
+                  highlightedPlayerId={highlightedPlayerId}
+                  highlightToken={highlightToken}
                   loadingStats={loadingStats}
+                  onHighlightComplete={onHighlightComplete}
                   requestStatSort={requestStatSort}
                   sortedStats={sortedStats}
                   statSortConfig={statSortConfig}

@@ -104,7 +104,9 @@ Deno.test("503 seguido de 429 informa la primera disponibilidad recuperable", as
 Deno.test("cuota diaria del respaldo no impide reintentar el primario tras su limite temporal", async () => {
   const error = await failure(() => runScanWithFallback({
     primary, fallback, circuit: new ScanProviderCircuitBreaker(),
-    execute: target => Promise.reject({ status: 429, message: target.model === primary.model ? "Retry in 20s" : "requests per day" }),
+    execute: target => Promise.reject({
+      status: 429, message: target.model === primary.model ? "Requests per minute. Retry in 20s." : "requests per day",
+    }),
   }));
   assertEquals(error.responseCode, "SCAN_RATE_LIMITED");
   assertEquals(error.retryAfterSeconds, 20);
@@ -166,12 +168,12 @@ Deno.test("el tercer destino recibe solo el presupuesto restante y nunca extiend
       return Promise.reject({ status: 503 });
     },
   }));
-  assertEquals(budgets, [45_000, 45_000, 20_000]);
+  assertEquals(budgets, [45_000, 43_000, 20_000]);
   assertEquals(now, 90_000);
   assertEquals(error.responseCode, "SCAN_TEMPORARY_ERROR");
 });
 
-Deno.test("no repite un destino adicional duplicado ni inicia tercero tras consumir 90s", async () => {
+Deno.test("no repite un destino adicional duplicado y reserva tiempo para el último respaldo", async () => {
   let calls = 0;
   await failure(() => runScanWithFallback({
     primary, fallback, additionalFallback: fallback, circuit: new ScanProviderCircuitBreaker(),
@@ -190,5 +192,56 @@ Deno.test("no repite un destino adicional duplicado ni inicia tercero tras consu
     },
   }));
   assertEquals(now, 90_000);
-  assertEquals(calls, 2);
+  assertEquals(calls, 3);
+});
+
+Deno.test("una imagen rechazada no pausa el modelo para la siguiente cédula", async () => {
+  const circuit = new ScanProviderCircuitBreaker();
+  let calls = 0;
+  const error = await failure(() => runScanWithFallback({
+    primary, fallback, circuit, execute: () => {
+      calls++;
+      return Promise.reject({ status: 400, message: "Invalid image data" });
+    },
+  }));
+  assertEquals(error.responseCode, "SCAN_INVALID_IMAGE");
+  assertEquals(calls, 1);
+  assertEquals(circuit.unavailable(primary.resourceKey), null);
+});
+
+Deno.test("no inicia un respaldo si el tiempo restante queda por debajo del mínimo", async () => {
+  let now = 0;
+  const circuit = new ScanProviderCircuitBreaker(() => now);
+  const attempted: string[] = [];
+  const error = await failure(() => runScanWithFallback({
+    primary, fallback, circuit, now: () => now,
+    execute: () => {
+      now = 89_999;
+      return Promise.reject({ status: 503 });
+    },
+    onAttempt: target => attempted.push(target.model),
+  }));
+  assertEquals(attempted, ["primary"]);
+  assertEquals(error.responseCode, "SCAN_TEMPORARY_ERROR");
+  assertEquals(circuit.unavailable(fallback.resourceKey), null);
+});
+
+Deno.test("cuota diaria confirmada no queda oculta por un respaldo 404 pero sí prioriza imagen inválida 422", async () => {
+  const quotaOverUnavailable = await failure(() => runScanWithFallback({
+    primary, fallback, additionalFallback, circuit: new ScanProviderCircuitBreaker(),
+    execute: target => target === additionalFallback
+      ? Promise.reject({ status: 404, message: "Model is not available" })
+      : Promise.reject({ status: 429, message: "Quota exceeded for requests per day (RPD)." }),
+  }));
+  assertEquals(quotaOverUnavailable.responseCode, "SCAN_DAILY_QUOTA_EXCEEDED");
+  assertEquals(quotaOverUnavailable.responseStatus, 429);
+
+  const invalidImageAfterQuota = await failure(() => runScanWithFallback({
+    primary, fallback, circuit: new ScanProviderCircuitBreaker(),
+    execute: target => target === primary
+      ? Promise.reject({ status: 429, message: "Quota exceeded for requests per day (RPD)." })
+      : Promise.reject({ status: 400, message: "Invalid image data" }),
+  }));
+  assertEquals(invalidImageAfterQuota.responseCode, "SCAN_INVALID_IMAGE");
+  assertEquals(invalidImageAfterQuota.responseStatus, 422);
 });

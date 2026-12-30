@@ -1,5 +1,6 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import styled from "styled-components";
+import { MATCH_HIGHLIGHT_DURATION_MS } from "../../tabs/torneos/planificacion/matchHighlightStyles.js";
 import { ContainerScroll } from "../../../atomos/ContainerScroll";
 import { SortControl } from "../../../moleculas/SortControl";
 import { InternalViewHeader } from "../InternalViewHeader";
@@ -12,8 +13,11 @@ import {
 } from "../styles";
 
 export function TeamDetailPlayersView({
+  highlightedPlayerId = "",
+  highlightToken = 0,
   loadingPlayers,
   onBack,
+  onHighlightComplete,
   onManagePlayers,
   onSortChange,
   players,
@@ -21,6 +25,29 @@ export function TeamDetailPlayersView({
   sortOptions,
   sortedPlayers,
 }) {
+  const highlightedChipRef = useRef(null);
+
+  useEffect(() => {
+    if (!highlightedPlayerId || loadingPlayers) return undefined;
+    const target = highlightedChipRef.current;
+    if (!target) return undefined;
+
+    const prefersReducedMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    target.scrollIntoView({
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+      block: "center",
+      inline: "nearest",
+    });
+
+    const clearTimer = window.setTimeout(() => {
+      onHighlightComplete?.();
+    }, MATCH_HIGHLIGHT_DURATION_MS);
+
+    return () => window.clearTimeout(clearTimer);
+  }, [highlightedPlayerId, highlightToken, loadingPlayers, onHighlightComplete, sortedPlayers]);
   return (
     <InternalView>
       <InternalViewHeader onBack={onBack}>
@@ -41,8 +68,18 @@ export function TeamDetailPlayersView({
             ? Array.from({ length: 8 }).map((_, index) => (
                 <PlayerSkeleton key={index} />
               ))
-            : sortedPlayers.map((player) => (
-                <PlayerChip key={player.id}>
+            : sortedPlayers.map((player) => {
+                const isHighlighted =
+                  Boolean(highlightedPlayerId) &&
+                  String(player.id) === String(highlightedPlayerId);
+
+                return (
+                <PlayerChip
+                  key={player.id}
+                  ref={isHighlighted ? highlightedChipRef : undefined}
+                  data-search-player-id={player.id}
+                  $isSearchHighlighted={isHighlighted}
+                >
                   <img
                     src={player.photo_url || "https://i.ibb.co/5vgZ0fX/hombre.png"}
                     alt={`${player.first_name || "Jugador"} ${player.last_name || ""}`.trim()}
@@ -55,7 +92,8 @@ export function TeamDetailPlayersView({
                     <span className="pos">{player.position || "Jugador"}</span>
                   </div>
                 </PlayerChip>
-              ))}
+                );
+              })}
 
           {!loadingPlayers && players.length === 0 && (
             onManagePlayers ? (

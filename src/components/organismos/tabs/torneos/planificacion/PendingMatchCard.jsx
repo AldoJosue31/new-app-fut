@@ -9,6 +9,7 @@ import {
   RiLockLine,
 } from "react-icons/ri";
 import { parseJornadaNumber } from "../../../../../utils/jornadaUtils";
+import { searchMatchHighlightStyles } from "./matchHighlightStyles.js";
 
 export const PendingMatchCard = ({
   match,
@@ -21,6 +22,7 @@ export const PendingMatchCard = ({
   onSelect,
   isSelected = false,
   isTapSelectionEnabled = false,
+  isSearchHighlighted = false,
 }) => {
   const matchJornadaNum = parseJornadaNumber(match.originJornada, 999);
   const isDelayed = matchJornadaNum < currentJornadaNumber;
@@ -34,6 +36,7 @@ export const PendingMatchCard = ({
 
   return (
     <Card
+      data-search-match-id={match.id}
       draggable={canInteract}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
@@ -43,6 +46,7 @@ export const PendingMatchCard = ({
       $hasResolution={hasResolution}
       $isSelected={isSelected}
       $isTapSelectionEnabled={isTapSelectionEnabled}
+      $isSearchHighlighted={isSearchHighlighted}
       role={isTapSelectionEnabled && canInteract ? "button" : undefined}
       tabIndex={isTapSelectionEnabled && canInteract ? 0 : undefined}
       onKeyDown={(e) => {
@@ -176,6 +180,8 @@ const Card = styled.div`
       box-shadow: 0 10px 20px rgba(0, 0, 0, 0.12);
       transform: translateY(-1px);
     `}
+
+  ${({ $isSearchHighlighted }) => $isSearchHighlighted && searchMatchHighlightStyles}
 
   .drag-handle {
     color: ${({ theme }) =>

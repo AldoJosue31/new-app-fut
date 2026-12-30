@@ -35,9 +35,8 @@ const StyledContainer = styled.div`
   flex-direction: column;
   gap: 20px;
   align-items: center;
-  background-color: ${({ theme }) => theme.bgtotal};
-  width: 100%; 
-  transition: all 0.3s ease;
+  background-color: transparent;
+  width: 100%;
 
   /* --- ANIMACIÓN DE ENTRADA GLOBAL --- */
   animation: fadeIn 0.4s ease-in-out;

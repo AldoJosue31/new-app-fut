@@ -63,7 +63,7 @@ Deno.test("clasifica cuota temporal y conserva la espera", () => {
         code: 429,
         status: "RESOURCE_EXHAUSTED",
         message: "Please retry in 33.4s.",
-        details: [{ retryDelay: "33s" }],
+        details: [{ retryDelay: "33s" }, { violations: [{ quotaId: "GenerateRequestsPerMinute" }] }],
       },
     }),
   };
@@ -71,6 +71,12 @@ Deno.test("clasifica cuota temporal y conserva la espera", () => {
   assertEquals(classified.responseCode, "SCAN_RATE_LIMITED", "codigo");
   assertEquals(classified.retryAfterSeconds, 33, "Retry-After");
   assertEquals(shouldFallbackProviderError(error), true, "usa respaldo por limite temporal");
+});
+
+Deno.test("un 429 sin evidencia de cuota se reporta como indisponibilidad", () => {
+  const classified = classifyProviderError({ status: 429, message: "RESOURCE_EXHAUSTED" });
+  assertEquals(classified.responseCode, "SCAN_TEMPORARY_ERROR", "código");
+  assertEquals(classified.quotaKind, "unknown", "evidencia");
 });
 
 Deno.test("calcula el reinicio diario en la medianoche de Los Angeles", () => {

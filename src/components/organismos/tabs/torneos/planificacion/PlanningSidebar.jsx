@@ -26,6 +26,7 @@ export function PlanningSidebar({
   onToggleCollapse,
   canCollapse = false,
   isPlayoffMode = false,
+  highlightedMatchId = "",
 }) {
   const [isDelayedExpanded, setIsDelayedExpanded] = useState(false);
 
@@ -109,10 +110,15 @@ export function PlanningSidebar({
               </ModeHint>
             )}
             
-            {delayed.length > 0 && (
+            {delayed.length > 0 && (() => {
+                const hasHighlightedDelayed =
+                    Boolean(highlightedMatchId) &&
+                    delayed.some((match) => String(match.id) === String(highlightedMatchId));
+                const showDelayed = isDelayedExpanded || hasHighlightedDelayed;
+                return (
                 <div className="section-group delayed-group">
                     <StackedHeader 
-                        $isOpen={isDelayedExpanded} 
+                        $isOpen={showDelayed} 
                         onClick={() => setIsDelayedExpanded(!isDelayedExpanded)}
                     >
                         {delayed.length >= 3 && <div className="stacked-bg-2"></div>}
@@ -124,12 +130,12 @@ export function PlanningSidebar({
                                 <span>Partidos Pendientes ({delayed.length})</span>
                             </div>
                             <div className="icon-wrapper">
-                                {isDelayedExpanded ? <RiArrowUpSLine /> : <RiArrowDownSLine />}
+                                {showDelayed ? <RiArrowUpSLine /> : <RiArrowDownSLine />}
                             </div>
                         </div>
                     </StackedHeader>
 
-                    <ExpandedContent $isOpen={isDelayedExpanded}>
+                    <ExpandedContent $isOpen={showDelayed}>
                         <div className="content-inner">
                             {delayed.map((match) => (
                                 <PendingMatchCard
@@ -149,12 +155,17 @@ export function PlanningSidebar({
                                     onSelect={onSelectMatch}
                                     isSelected={selectedMatchId === match.id}
                                     isTapSelectionEnabled={isTapSelectionEnabled}
+                                    isSearchHighlighted={
+                                      Boolean(highlightedMatchId) &&
+                                      String(match.id) === String(highlightedMatchId)
+                                    }
                                 />
                             ))}
                         </div>
                     </ExpandedContent>
                 </div>
-            )}
+                );
+            })()}
 
             <div className="section-group">
                 {(delayed.length > 0 && current.length > 0) && (
@@ -195,6 +206,10 @@ export function PlanningSidebar({
                             onSelect={onSelectMatch}
                             isSelected={selectedMatchId === match.id}
                             isTapSelectionEnabled={isTapSelectionEnabled}
+                            isSearchHighlighted={
+                              Boolean(highlightedMatchId) &&
+                              String(match.id) === String(highlightedMatchId)
+                            }
                         />
                     );
                 })}

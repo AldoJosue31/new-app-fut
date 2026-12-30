@@ -33,7 +33,20 @@ const NavBar = styled.div`
   width: 100%;
   ${({ $withSearch, theme }) => $withSearch && `
     background-color: ${theme.bgNav || theme.bgtotal || '#fff'};
+    background-image:
+      radial-gradient(
+        ellipse 55% 130% at 50% 0%,
+        color-mix(in srgb, ${theme.primary || '#1cb0f6'} 4%, transparent) 0%,
+        transparent 70%
+      ),
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, ${theme.bg3 || '#fff'} 22%, ${theme.bgNav || theme.bgtotal || '#fff'}) 0%,
+        ${theme.bgNav || theme.bgtotal || '#fff'} 60%,
+        ${theme.bgNav || theme.bgtotal || '#fff'} 100%
+      );
     border-bottom: 1px solid color-mix(in srgb, ${theme.text} 10%, transparent);
+    box-shadow: 0 1px 8px rgba(0, 0, 0, ${theme.bodyRgba === '32,32,32' ? '0.24' : '0.06'});
     padding: 0 20px;
 
     @media (max-width: 768px) {
@@ -64,7 +77,7 @@ const TopRow = styled.div`
   min-height: 36px;
   ${({ $withSearch }) => $withSearch && `
     display: grid;
-    grid-template-columns: minmax(16rem, 1fr) minmax(0, 346px) minmax(16rem, 1fr);
+    grid-template-columns: minmax(14.5rem, 1fr) minmax(0, 640px) minmax(14.5rem, 1fr);
     gap: 12px;
     height: auto;
     min-height: 52px;
@@ -189,7 +202,11 @@ const TabsContainer = styled.div`
   width: 100%;
   margin-top: 0px;
   ${({ $withSearch, theme }) => $withSearch && `
-    background-color: ${theme.bgtotal || '#fff'};
+    background: linear-gradient(
+      180deg,
+      ${theme.bgtotal || '#fff'} 78%,
+      color-mix(in srgb, ${theme.bgtotal || '#fff'} 0%, transparent) 100%
+    );
     padding: 6px 20px 0;
 
     @media (max-width: 768px) {

@@ -31,10 +31,21 @@ const retryAfterSeconds = (value) => {
 
 const errorMessage = (value) => typeof value === "string" && value.trim() ? value : "";
 const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const permanentGatewayCodes = new Set(["BOOT_ERROR", "WORKER_RESOURCE_LIMIT", "FUNCTION_NOT_FOUND", "NOT_FOUND"]);
+const quotaCodes = new Set([
+  "EDGE_RATE_LIMITED",
+  "SCAN_RATE_LIMITED",
+  "SCAN_DAILY_QUOTA_EXCEEDED",
+  "SCAN_BILLING_LIMIT",
+]);
+
+export const isCedulaQuotaError = (error) => quotaCodes.has(error?.code);
+export const createCedulaScanId = () =>
+  globalThis.crypto?.randomUUID?.() || `cedula-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 const isTransientTransportError = (error) => error.retryable && !error.retryAfterSeconds && (
   (error.code === "SCAN_NETWORK_ERROR" && globalThis.navigator?.onLine !== false) ||
-  (error.code === "SCAN_SERVICE_UNAVAILABLE" && [502, 503].includes(error.status))
+  error.gatewayFailure
 );
 
 const classifyInvocationError = async (error, response, requestId) => {
@@ -84,10 +95,17 @@ const classifyInvocationError = async (error, response, requestId) => {
 
   const bodyDelay = retryAfterSeconds(body?.retryAfterSeconds);
   const headerDelay = retryAfterSeconds(headers?.get?.("retry-after"));
+  const gatewayCode = headers?.get?.("sb-error-code");
+  const responseCode = errorMessage(body?.code) || gatewayCode || code;
+  const relayFailure = error?.name === "FunctionsRelayError";
+  const gatewayFailure = (relayFailure || (!body?.code && (!body?.requestId || gatewayCode))) &&
+    [502, 503].includes(status) && !permanentGatewayCodes.has(responseCode);
   return scanError(errorMessage(body?.error) || message, {
     ...details,
-    code: errorMessage(body?.code) || headers?.get?.("sb-error-code") || code,
-    retryable: typeof body?.retryable === "boolean" ? body.retryable : retryable,
+    code: responseCode,
+    gatewayFailure,
+    retryable: typeof body?.retryable === "boolean" ? body.retryable
+      : retryable && !permanentGatewayCodes.has(responseCode),
     retryAfterSeconds: bodyDelay !== undefined || headerDelay !== undefined
       ? Math.max(bodyDelay || 0, headerDelay || 0)
       : status === 429 ? 60 : 0,
@@ -102,16 +120,16 @@ export const invokeCedulaScan = async (
   client,
   image,
   context,
-  { timeoutMs = DEFAULT_CEDULA_SCAN_TIMEOUT_MS } = {},
+  { timeoutMs = DEFAULT_CEDULA_SCAN_TIMEOUT_MS, requestId = createCedulaScanId() } = {},
 ) => {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647) {
     throw new TypeError("El tiempo máximo del escaneo debe ser un número positivo válido.");
   }
-  const requestId = globalThis.crypto?.randomUUID?.() || `cedula-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const formData = new FormData();
   formData.append("image", image.blob, image.fileName);
   formData.append("mimeType", image.mimeType);
   formData.append("matchContext", JSON.stringify(context));
+  if (context?.matchId) formData.append("matchId", String(context.matchId));
   for (const detail of image.detailImages || []) {
     formData.append("detailImages", detail.blob, detail.fileName);
   }
@@ -129,11 +147,11 @@ export const invokeCedulaScan = async (
       controller.abort();
     }, timeoutMs);
   });
-  const invoke = async () => {
+  const invoke = async (poll = false) => {
     let result;
     try {
-      result = await client.functions.invoke("procesar-cedula", {
-        body: formData,
+      result = await client.functions.invoke(poll ? `procesar-cedula?scanId=${encodeURIComponent(requestId)}` : "procesar-cedula", {
+        ...(poll ? { method: "GET" } : { body: formData }),
         headers: { "x-request-id": requestId },
         signal: controller.signal,
       });
@@ -147,7 +165,7 @@ export const invokeCedulaScan = async (
     }
     const data = result?.data;
     if (!isRecord(data?.scan) || !isRecord(data.scan.localTeam)
-      || !isRecord(data.scan.visitorTeam) || !Array.isArray(data.scan.players)) {
+      || !isRecord(data.scan.visitorTeam) || !Array.isArray(data.scan.players) || !data.scan.players.every(isRecord)) {
       throw scanError(errorMessage(data?.error) || "La función no devolvió datos válidos del escaneo.", {
         code: "SCAN_INVALID_RESPONSE",
         status: Number(result?.response?.status) || 0,
@@ -156,18 +174,39 @@ export const invokeCedulaScan = async (
     }
     return data;
   };
+  const wait = (ms) => new Promise(resolve => { retryTimerId = setTimeout(resolve, ms); });
+  const pollScan = async (error) => {
+    let pending = error;
+    while (pending.code === "SCAN_IN_PROGRESS") {
+      const delay = Math.max(1000, pending.retryAfterSeconds * 1000);
+      if (timedOut || performance.now() - startedAt + delay >= timeoutMs) throw timeoutError(requestId);
+      await wait(delay);
+      if (timedOut) throw timeoutError(requestId);
+      try {
+        return await invoke(true);
+      } catch (next) {
+        pending = next;
+      }
+    }
+    throw pending;
+  };
   const invocation = Promise.resolve().then(async () => {
     try {
       return await invoke();
     } catch (error) {
+      if (error.code === "SCAN_IN_PROGRESS") return pollScan(error);
       const elapsedMs = performance.now() - startedAt;
       // Retry only an early transport failure. The Edge Function handles Gemini fallbacks.
       if (timedOut || !isTransientTransportError(error) || elapsedMs >= TRANSPORT_RETRY_WINDOW_MS) throw error;
       const delayMs = 500 + Math.floor(Math.random() * 250);
       if (elapsedMs + delayMs >= timeoutMs) throw error;
-      await new Promise(resolve => { retryTimerId = setTimeout(resolve, delayMs); });
+      await wait(delayMs);
       if (timedOut) throw timeoutError(requestId);
-      return invoke();
+      try {
+        return await invoke();
+      } catch (next) {
+        return pollScan(next);
+      }
     }
   });
   try {

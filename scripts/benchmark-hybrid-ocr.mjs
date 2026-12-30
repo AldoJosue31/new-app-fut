@@ -121,6 +121,7 @@ const emptyBucket = type => ({
   providerCounts: {},
   pipelineCounts: {},
   durations: [],
+  failedDurations: [],
 });
 
 const finalizeBucket = bucket => {
@@ -145,6 +146,10 @@ const finalizeBucket = bucket => {
     latencyMs: {
       p50: percentile(bucket.durations, 0.5),
       p95: percentile(bucket.durations, 0.95),
+    },
+    failedLatencyMs: {
+      p50: percentile(bucket.failedDurations, 0.5),
+      p95: percentile(bucket.failedDurations, 0.95),
     },
     providerCounts: bucket.providerCounts,
     pipelineCounts: bucket.pipelineCounts,
@@ -194,7 +199,9 @@ export const evaluateHybridOcrSamples = samples => {
         : provider;
       bucket.pipelineCounts[pipeline] = (bucket.pipelineCounts[pipeline] || 0) + 1;
       const durationMs = Number(sample.meta?.durationMs);
-      if (Number.isFinite(durationMs) && durationMs >= 0) bucket.durations.push(durationMs);
+      if (Number.isFinite(durationMs) && durationMs >= 0) {
+        (actual ? bucket.durations : bucket.failedDurations).push(durationMs);
+      }
     }
 
     for (const metric of metrics) {

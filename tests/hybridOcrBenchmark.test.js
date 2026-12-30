@@ -71,6 +71,8 @@ test("una lectura fallida cuenta como documento no exacto", () => {
   assert.equal(report.overall.successRate, 0);
   assert.equal(report.overall.exactDocumentRate, 0);
   assert.equal(report.overall.fieldAccuracy, 0);
+  assert.deepEqual(report.overall.latencyMs, { p50: null, p95: null });
+  assert.deepEqual(report.overall.failedLatencyMs, { p50: 45000, p95: 45000 });
 });
 
 test("acepta datasets JSON y JSONL e informa la linea invalida", () => {

@@ -1,5 +1,9 @@
 import styled, { keyframes } from "styled-components";
 import { v } from "../../../styles/variables";
+import {
+  searchMatchHighlightStyles,
+  searchTableRowHighlightStyles,
+} from "../tabs/torneos/planificacion/matchHighlightStyles.js";
 
 const slideInRight = keyframes`
   from {
@@ -197,6 +201,8 @@ export const PlayerChip = styled.div`
     font-size: 0.7rem;
     opacity: 0.7;
   }
+
+  ${({ $isSearchHighlighted }) => $isSearchHighlighted && searchMatchHighlightStyles}
 `;
 
 export const EmptyMessage = styled.p`
@@ -956,6 +962,10 @@ export const StyledTable = styled.table`
 
   tr:last-child td {
     border-bottom: none;
+  }
+
+  tbody tr[data-search-highlighted="true"] {
+    ${searchTableRowHighlightStyles}
   }
 
   .col-player {

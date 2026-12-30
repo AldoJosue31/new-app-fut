@@ -40,7 +40,7 @@ export type ScanErrorClassification = {
   responseMessage: string;
   retryable: boolean;
   retryAfterSeconds?: number;
-  quotaKind?: "daily" | "spend" | "temporary";
+  quotaKind?: "daily" | "spend" | "temporary" | "unknown";
 };
 
 /** Conserva una clasificacion interna al devolver un circuito abierto. */
@@ -140,7 +140,9 @@ const quotaMetadata = (details: unknown, message: string) => {
     ? "daily"
     : /spend|billing.{0,50}(?:limit|exceed)|factur|paid.?tier.?spend/i.test(quotaText)
     ? "spend"
-    : "temporary";
+    : /per[\s_-]*minute|\brpm\b|\btpm\b/i.test(quotaText)
+    ? "temporary"
+    : "unknown";
   return { retryAfterSeconds, quotaKind } as const;
 };
 
@@ -235,15 +237,28 @@ export const classifyProviderError = (
     responseMessage: "Google detuvo las lecturas por el limite de gasto o facturacion del proyecto.",
     retryable: false, retryAfterSeconds: 300,
   };
-  if (status === 429 || code === "RESOURCE_EXHAUSTED") return {
+  if ((status === 429 || code === "RESOURCE_EXHAUSTED") && details.quotaKind === "temporary") return {
     ...details, responseStatus: 429, responseCode: "SCAN_RATE_LIMITED",
     responseMessage: "Se alcanzo temporalmente el limite de lecturas. Espera unos segundos antes de intentar nuevamente.",
+    retryable: true, retryAfterSeconds: Math.max(5, details.retryAfterSeconds || 20),
+  };
+  if (status === 429 || code === "RESOURCE_EXHAUSTED") return {
+    ...details, responseStatus: 503, responseCode: "SCAN_TEMPORARY_ERROR",
+    responseMessage: "Gemini no pudo atender la lectura temporalmente. Intenta nuevamente.",
     retryable: true, retryAfterSeconds: Math.max(5, details.retryAfterSeconds || 20),
   };
   if ([401, 403].includes(status)) return {
     ...details, responseStatus: 502, responseCode: "SCAN_PROVIDER_AUTH_ERROR",
     responseMessage: "El servicio de lectura no pudo autenticarse.", retryable: false,
   };
+  if (status === 400 &&
+    /invalid image|image (?:data|format|could not|cannot)|unsupported (?:image|mime)|mime.?type|(?:failed|unable) to (?:decode|read|parse).{0,20}image/i.test(message)) {
+    return {
+      ...details, responseStatus: 422, responseCode: "SCAN_INVALID_IMAGE",
+      responseMessage: "Gemini no pudo abrir la imagen. Elige otra foto o conviértela a JPG.",
+      retryable: false,
+    };
+  }
   if (status === 400) return {
     ...details, responseStatus: 502, responseCode: "SCAN_CONFIGURATION_ERROR",
     responseMessage: "El servicio de lectura rechazo la configuracion del analisis.", retryable: false,
@@ -267,5 +282,4 @@ export const shouldFallbackProviderError = (error: unknown) => [
   "SCAN_DAILY_QUOTA_EXCEEDED",
   "SCAN_TEMPORARY_ERROR",
   "SCAN_INCOMPLETE_RESPONSE",
-  "SCAN_UNREADABLE_DOCUMENT",
 ].includes(classifyProviderError(error).responseCode);

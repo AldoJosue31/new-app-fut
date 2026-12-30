@@ -61,6 +61,18 @@ const Container = styled.main`
   grid-template-columns: minmax(0, 1fr);
   min-height: 100vh;
   background-color: ${({ theme }) => theme.bgtotal};
+  background-image:
+    radial-gradient(
+      min(900px, 85vw) 340px at 50% 52px,
+      color-mix(in srgb, ${({ theme }) => theme.primary || "#1cb0f6"} 6%, transparent) 0%,
+      transparent 72%
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, ${({ theme }) => theme.bg3 || "#fff"} 24%, ${({ theme }) => theme.bgtotal}) 0px,
+      ${({ theme }) => theme.bgtotal} 300px,
+      color-mix(in srgb, ${({ theme }) => theme.bgNav || theme.bgtotal} 78%, ${({ theme }) => theme.bgtotal}) 100%
+    );
   color: ${({ theme }) => theme.text};
 
   .contentSidebar {
@@ -68,7 +80,7 @@ const Container = styled.main`
     z-index: 2000;
     display: block;
     height: 100%;
-    background-color: ${({ theme }) => theme.bgtgderecha};
+    background-color: transparent;
 
     @media ${Device.tablet} {
       position: relative;

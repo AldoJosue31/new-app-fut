@@ -23,6 +23,12 @@ import { GiWhistle } from "react-icons/gi";
 import { v } from "../../styles/variables";
 import { useAuthStore } from "../../store/AuthStore.jsx";
 import { useDivisionStore } from "../../store/DivisionStore.jsx";
+import { useSearchHighlightStore } from "../../store/SearchHighlightStore.jsx";
+import { prefetchTeamDetailTarget } from "../../services/teamDetailCache.js";
+import {
+  preloadTeamDetailPlayersView,
+  preloadTeamDetailStatsView,
+} from "../organismos/TeamDetailModal.jsx";
 import { useNavigationProgress } from "../app/NavigationProgress.jsx";
 import { usePanelSearchData } from "../../hooks/usePanelSearchData.js";
 import {
@@ -158,6 +164,35 @@ export function PanelSearch({ searchContext = EMPTY_SEARCH_CONTEXT }) {
       if (typeof item.onSelect === "function") {
         item.onSelect();
         return;
+      }
+
+      if (item.kind === "match" && item.matchId) {
+        useSearchHighlightStore.getState().highlightMatch({
+          matchId: item.matchId,
+          jornadaId: item.jornadaId,
+        });
+      }
+
+      if (item.kind === "player" && item.playerId) {
+        const targetView = item.targetView || "";
+        useSearchHighlightStore.getState().highlightPlayer({
+          playerId: item.playerId,
+          teamId: item.teamId,
+          targetView,
+        });
+        if (targetView === "stats") {
+          preloadTeamDetailStatsView();
+        } else if (targetView === "players") {
+          preloadTeamDetailPlayersView();
+        } else {
+          preloadTeamDetailStatsView();
+          preloadTeamDetailPlayersView();
+        }
+        prefetchTeamDetailTarget({
+          teamId: item.teamId,
+          divisionId: item.divisionId,
+          targetView,
+        });
       }
 
       if (item.divisionId) {
@@ -354,7 +389,7 @@ const SearchRoot = styled.div`
   min-width: 0;
 
   @container (max-width: 46.25rem) {
-    width: min(100%, 346px);
+    width: min(100%, 540px);
     justify-self: end;
   }
 `;
@@ -472,7 +507,7 @@ const ResultsPopover = styled.div`
   top: calc(100% + 6px);
   left: 50%;
   transform: translateX(-50%);
-  width: min(520px, calc(100vw - 24px));
+  width: min(640px, calc(100vw - 24px));
   max-height: min(420px, 65dvh);
   display: flex;
   flex-direction: column;
@@ -490,7 +525,7 @@ const ResultsPopover = styled.div`
     left: auto;
     right: 0;
     transform: none;
-    width: min(420px, calc(100vw - 24px));
+    width: min(540px, calc(100vw - 24px));
   }
 `;
 

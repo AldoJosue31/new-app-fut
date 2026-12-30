@@ -4,7 +4,7 @@ type GeminiTeamBlock = {
   block: "first" | "second";
   name: string;
   score: number | null;
-  penaltyScore: number;
+  penaltyScore: number | null;
   players: Record<string, unknown>[];
 };
 
@@ -22,6 +22,7 @@ export type GeminiScan = {
   time: string;
   observations: string;
   walkover: GeminiWalkover;
+  needsWalkoverReview?: boolean;
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -30,15 +31,27 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isScore = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 99;
 
-const isTeamBlock = (value: unknown): value is GeminiTeamBlock =>
-  isRecord(value) && (value.block === "first" || value.block === "second") &&
-  typeof value.name === "string" && (value.score === null || isScore(value.score)) &&
-  isScore(value.penaltyScore) && Array.isArray(value.players) && value.players.every(isRecord);
+const asText = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
-const isWalkover = (value: unknown): value is GeminiWalkover =>
-  isRecord(value) && typeof value.detected === "boolean" &&
-  ["first", "second", "both", "unknown", "none"].some(block => block === value.absentTeamBlock) &&
-  typeof value.absentTeamName === "string" && typeof value.evidence === "string";
+const emptyBlock = (block: GeminiTeamBlock["block"]): GeminiTeamBlock => ({
+  block, name: "", score: null, penaltyScore: null, players: [],
+});
+
+const parseBlock = (value: unknown): GeminiTeamBlock => {
+  if (!isRecord(value) || (value.block !== "first" && value.block !== "second") ||
+    (value.score != null && !isScore(value.score)) ||
+    (value.penaltyScore != null && !isScore(value.penaltyScore)) ||
+    (value.players != null && (!Array.isArray(value.players) || !value.players.every(isRecord)))) {
+    throw new GeminiScanResponseError("invalid");
+  }
+  return {
+    block: value.block,
+    name: asText(value.name),
+    score: isScore(value.score) ? value.score : null,
+    penaltyScore: isScore(value.penaltyScore) ? value.penaltyScore : null,
+    players: Array.isArray(value.players) ? value.players : [],
+  };
+};
 
 export const parseGeminiScan = (outputText: string | undefined): GeminiScan => {
   let raw: unknown;
@@ -48,26 +61,42 @@ export const parseGeminiScan = (outputText: string | undefined): GeminiScan => {
     throw new GeminiScanResponseError("invalid");
   }
 
-  if (!isRecord(raw) || !Array.isArray(raw.teamBlocks) ||
-    !raw.teamBlocks.every(isTeamBlock) || !isWalkover(raw.walkover) ||
-    typeof raw.referee !== "string" || typeof raw.date !== "string" ||
-    typeof raw.time !== "string" || typeof raw.observations !== "string") {
+  if (!isRecord(raw) || !Array.isArray(raw.teamBlocks) || raw.teamBlocks.length > 2) {
     throw new GeminiScanResponseError("invalid");
   }
 
-  const { teamBlocks, walkover, referee, date, time, observations } = raw;
-  const [first, second] = teamBlocks;
-  if (teamBlocks.length !== 2 || first.block === second.block) {
-    throw new GeminiScanResponseError(teamBlocks.length === 0 ? "unreadable" : "invalid");
+  const teamBlocks = raw.teamBlocks.map(parseBlock);
+  if (teamBlocks.length === 2 && teamBlocks[0].block === teamBlocks[1].block) {
+    throw new GeminiScanResponseError("invalid");
   }
 
-  const hasWalkoverEvidence = walkover.detected && walkover.absentTeamBlock !== "none" &&
-    Boolean(walkover.evidence.trim());
-  if ((walkover.detected && !hasWalkoverEvidence) ||
-    (!hasWalkoverEvidence && (first.score === null || second.score === null ||
-      (!first.name.trim() && !second.name.trim())))) {
+  const rawWalkover = isRecord(raw.walkover) ? raw.walkover : {};
+  const evidence = asText(rawWalkover.evidence);
+  const absent = rawWalkover.absentTeamBlock;
+  const detected = rawWalkover.detected === true && Boolean(evidence) &&
+    (absent === "first" || absent === "second" || absent === "both" || absent === "unknown");
+  const hasUsefulData = detected || teamBlocks.some(team =>
+    team.name || team.players.some(player => asText(player.name) || asText(player.observedName))
+  );
+  if (!hasUsefulData) {
     throw new GeminiScanResponseError("unreadable");
   }
 
-  return { teamBlocks, walkover, referee, date, time, observations };
+  for (const block of ["first", "second"] as const) {
+    if (!teamBlocks.some(team => team.block === block)) teamBlocks.push(emptyBlock(block));
+  }
+  return {
+    teamBlocks,
+    walkover: {
+      detected,
+      absentTeamBlock: detected ? absent as GeminiWalkover["absentTeamBlock"] : "none",
+      absentTeamName: detected ? asText(rawWalkover.absentTeamName) : "",
+      evidence: detected ? evidence : "",
+    },
+    needsWalkoverReview: rawWalkover.detected === true && (!detected || absent === "unknown"),
+    referee: asText(raw.referee),
+    date: asText(raw.date),
+    time: asText(raw.time),
+    observations: asText(raw.observations),
+  };
 };

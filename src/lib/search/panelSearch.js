@@ -30,7 +30,7 @@ const PENDING_MATCH_STATUSES = new Set(["pendiente", "programado"]);
 
 const VIEW_CONTEXT_WEIGHTS = Object.freeze({
   dashboard: { division: 55, tournament: 45, jornada: 35, team: 20, match: 10 },
-  equipos: { team: 65, "view-action": 55, player: 40, division: 20, tournament: 15, match: 10 },
+  equipos: { team: 65, "view-action": 55, player: 52, division: 20, tournament: 15, match: 10 },
   "team-detail": { player: 70, match: 55, "view-action": 50, team: 30 },
   "torneos-definir": { tournament: 65, team: 45, "view-action": 45, jornada: 30, match: 20 },
   "torneos-jornadas": { jornada: 70, match: 65, team: 30, tournament: 20 },
@@ -104,6 +104,11 @@ const formatMatchDate = (value) => {
 
 const getTournamentLabel = (tournament) =>
   tournament?.season || tournament?.name || "Torneo en curso";
+
+const getPlayerFullName = (player) => {
+  const full = [player?.first_name, player?.last_name].filter(Boolean).join(" ").trim();
+  return full || player?.name || "Jugador";
+};
 
 const getScorerName = (scorer) => {
   if (scorer?.full_name) return scorer.full_name;
@@ -398,6 +403,44 @@ export function buildPanelSearchCatalog({
         primaryAliases: ["estadisticas"],
         keywords: [team.name, "rendimiento", "resultados"],
         href: buildTeamsPath({ teamId: id, view: TEAM_DETAIL_VIEWS.STATS }),
+      });
+    }
+
+    const delegatePlayers = [...(searchContext.players || []), ...(data.players || [])];
+    for (const player of delegatePlayers) {
+      const id = normalizeId(player?.id);
+      const teamId = normalizeId(player?.team_id);
+      const team = teamsById.get(teamId);
+      if (!id || !team) continue;
+
+      const fullName = getPlayerFullName(player);
+      const dorsalText =
+        player?.dorsal !== null && player?.dorsal !== undefined && player?.dorsal !== ""
+          ? `#${player.dorsal}`
+          : "";
+      const divisionName = team.division?.name || "";
+      const subtitleParts = [dorsalText, team.name, divisionName].filter(Boolean);
+
+      pushItem({
+        id: `player-${id}`,
+        kind: "player",
+        playerId: id,
+        teamId,
+        divisionId: normalizeId(team.division_id || team.division?.id),
+        targetView: "",
+        title: fullName,
+        subtitle: subtitleParts.join(" · ") || "Mi equipo",
+        badge: "Jugador",
+        primaryAliases: uniqueStrings([
+          fullName,
+          player?.first_name,
+          player?.last_name,
+          dorsalText,
+          dorsalText ? String(player.dorsal) : "",
+        ]),
+        keywords: [team.name, divisionName, player?.position || "", "jugador", "plantilla", "estadisticas"],
+        href: buildTeamsPath({ teamId }),
+        sameModule: context.view === "equipos" || context.view === "team-detail",
       });
     }
 
@@ -907,6 +950,57 @@ export function buildPanelSearchCatalog({
     });
   }
 
+  const allPlayers = [...(searchContext.players || []), ...(data.players || [])];
+  for (const player of allPlayers) {
+    const id = normalizeId(player?.id);
+    const teamId = normalizeId(player?.team_id);
+    const team = teamsById.get(teamId);
+    if (!id || !teamId) continue;
+
+    const fullName = getPlayerFullName(player);
+    const divId = normalizeId(team?.division_id || activeDivisionId);
+    const divName = divisionsById.get(divId)?.name || searchContext.divisionName || "";
+    const teamName = team?.name || "";
+    const dorsalText =
+      player?.dorsal !== null && player?.dorsal !== undefined && player?.dorsal !== ""
+        ? `#${player.dorsal}`
+        : "";
+    const subtitleParts = [dorsalText, teamName, divName].filter(Boolean);
+
+    const divHasActiveTournament = tournaments.some(
+      (tournament) => normalizeId(tournament?.division_id) === divId,
+    );
+    const inActiveTournament =
+      divHasActiveTournament &&
+      (participatingSet.size > 0 && divId === activeDivisionId
+        ? participatingSet.has(teamId)
+        : true);
+
+    pushItem({
+      id: `player-${id}`,
+      kind: "player",
+      playerId: id,
+      teamId,
+      divisionId: divId,
+      targetView: inActiveTournament ? "stats" : "players",
+      title: fullName,
+      subtitle: subtitleParts.join(" · ") || "Plantilla",
+      badge: "Jugador",
+      primaryAliases: uniqueStrings([
+        fullName,
+        player?.first_name,
+        player?.last_name,
+        dorsalText,
+        dorsalText ? String(player.dorsal) : "",
+      ]),
+      keywords: [teamName, divName, player?.position || "", "jugador", "plantilla", "estadisticas"],
+      href: buildTeamsPath({ divisionId: divId || undefined, teamId }),
+      sameModule:
+        (context.view === "equipos" || context.view === "team-detail") &&
+        (!divId || divId === activeDivisionId),
+    });
+  }
+
   const allMatches = [...(searchContext.matches || []), ...(data.matches || [])];
   const seenMatchIds = new Set();
   for (const match of allMatches) {
@@ -946,6 +1040,7 @@ export function buildPanelSearchCatalog({
       divisionId: divId,
       tournamentId,
       jornadaId,
+      matchId: id,
       primaryAliases: [`${name1} vs ${name2}`, `${name2} vs ${name1}`, name1, name2],
       keywords: [
         name1,

@@ -26,6 +26,7 @@ const emptyRemoteData = () => ({
   tournaments: [],
   jornadas: [],
   teams: [],
+  players: [],
   matches: [],
   referees: [],
   sponsors: [],
@@ -54,10 +55,22 @@ async function fetchSearchIndex({ userId, role }) {
           divisionsById.set(String(team.division.id), team.division);
         }
       }
+      const assignedIds = uniqueIds((assignedTeams || []).map((team) => team.id));
+      const players =
+        assignedIds.length > 0
+          ? await safeQuery(
+              supabase
+                .from("players")
+                .select("id, first_name, last_name, dorsal, position, team_id")
+                .in("team_id", assignedIds)
+                .order("first_name", { ascending: true }),
+            )
+          : [];
       return {
         ...emptyRemoteData(),
         divisions: Array.from(divisionsById.values()),
         teams: assignedTeams || [],
+        players,
       };
     } catch {
       return emptyRemoteData();
@@ -127,17 +140,28 @@ async function fetchSearchIndex({ userId, role }) {
       : Promise.resolve([]),
   ]);
 
+  const teamIds = uniqueIds(teams.map((team) => team.id));
   const tournamentIds = uniqueIds(tournaments.map((tournament) => tournament.id));
-  const jornadas =
+  const [players, jornadas] = await Promise.all([
+    teamIds.length > 0
+      ? safeQuery(
+          supabase
+            .from("players")
+            .select("id, first_name, last_name, dorsal, position, team_id")
+            .in("team_id", teamIds)
+            .order("first_name", { ascending: true }),
+        )
+      : Promise.resolve([]),
     tournamentIds.length > 0
-      ? await safeQuery(
+      ? safeQuery(
           supabase
             .from("jornadas")
             .select("id, name, status, start_date, end_date, tournament_id")
             .in("tournament_id", tournamentIds)
             .order("id", { ascending: true }),
         )
-      : [];
+      : Promise.resolve([]),
+  ]);
 
   const jornadaIds = uniqueIds(jornadas.map((jornada) => jornada.id));
   const matches =
@@ -156,6 +180,7 @@ async function fetchSearchIndex({ userId, role }) {
     tournaments,
     jornadas,
     teams,
+    players,
     matches,
     referees,
     sponsors,

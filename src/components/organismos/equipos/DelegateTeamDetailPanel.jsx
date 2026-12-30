@@ -16,6 +16,7 @@ import {
   TEAM_DETAIL_VIEWS,
 } from "../teamDetailModal/constants";
 import { useSort } from "../../../hooks/useSort";
+import { useSearchHighlightStore } from "../../../store/SearchHighlightStore.jsx";
 import { DelegateTeamOverview } from "./DelegateTeamOverview";
 import { DelegateStandingsView } from "./DelegateStandingsView";
 import { TeamDetailPlayersView } from "../teamDetailModal/submenus/TeamDetailPlayersView";
@@ -57,7 +58,17 @@ export function DelegateTeamDetailPanel({
   const initializedForTeamRef = useRef(null);
   const resultsRailRef = useRef(null);
   const upcomingRailRef = useRef(null);
+  const resolvedPlayerTokenRef = useRef(0);
+  const highlightedPlayerId = useSearchHighlightStore((state) => state.playerId);
+  const highlightedPlayerTeamId = useSearchHighlightStore((state) => state.playerTeamId);
+  const playerHighlightToken = useSearchHighlightStore((state) => state.playerToken);
+  const clearPlayerHighlight = useSearchHighlightStore((state) => state.clearPlayerHighlight);
   const divisionId = resolveTeamDivisionId(team, division);
+  const activeHighlightedPlayerId =
+    highlightedPlayerId &&
+    (!highlightedPlayerTeamId || String(team?.id || "") === String(highlightedPlayerTeamId))
+      ? highlightedPlayerId
+      : "";
 
   const { items: sortedPlayers, requestSort, sortConfig } = useSort(players, {
     key: "dorsal",
@@ -159,7 +170,7 @@ export function DelegateTeamDetailPanel({
     return () => controller.abort();
   }, [checkTournamentStatus, divisionId, team?.id, tournamentRefreshKey]);
 
-  const handleShowPlayers = async () => {
+  const handleShowPlayers = useCallback(async () => {
     if (!team) return;
     setActiveView(TEAM_DETAIL_VIEWS.PLAYERS);
     setLoadingPlayers(true);
@@ -174,7 +185,48 @@ export function DelegateTeamDetailPanel({
     } finally {
       setLoadingPlayers(false);
     }
-  };
+  }, [team]);
+
+  useEffect(() => {
+    if (
+      !activeHighlightedPlayerId ||
+      !playerHighlightToken ||
+      !team?.id ||
+      loadingTournament ||
+      loadingStats ||
+      resolvedPlayerTokenRef.current === playerHighlightToken
+    ) {
+      return undefined;
+    }
+
+    const inTournamentStats = Boolean(
+      hasActiveTournament &&
+        statsData?.playerStats?.some(
+          (player) => String(player.id) === String(activeHighlightedPlayerId),
+        ),
+    );
+
+    const frameId = window.requestAnimationFrame(() => {
+      resolvedPlayerTokenRef.current = playerHighlightToken;
+      if (inTournamentStats) {
+        setActiveStatsTab("performance");
+        setActiveView(TEAM_DETAIL_VIEWS.STATS);
+        return;
+      }
+      void handleShowPlayers();
+    });
+
+    return () => window.cancelAnimationFrame(frameId);
+  }, [
+    activeHighlightedPlayerId,
+    handleShowPlayers,
+    hasActiveTournament,
+    loadingStats,
+    loadingTournament,
+    playerHighlightToken,
+    statsData?.playerStats,
+    team?.id,
+  ]);
 
   const handleShowStats = () => {
     setActiveStatsTab("results");
@@ -224,6 +276,9 @@ export function DelegateTeamDetailPanel({
     <PanelRoot key={team.id}>
       {activeView === TEAM_DETAIL_VIEWS.PLAYERS && (
         <TeamDetailPlayersView
+          highlightedPlayerId={activeHighlightedPlayerId}
+          highlightToken={playerHighlightToken}
+          onHighlightComplete={clearPlayerHighlight}
           loadingPlayers={loadingPlayers}
           onBack={() => setActiveView(TEAM_DETAIL_VIEWS.OVERVIEW)}
           onManagePlayers={onManagePlayers}
@@ -238,6 +293,9 @@ export function DelegateTeamDetailPanel({
       {activeView === TEAM_DETAIL_VIEWS.STATS && (
         <TeamDetailStatsView
           activeStatsTab={activeStatsTab}
+          highlightedPlayerId={activeHighlightedPlayerId}
+          highlightToken={playerHighlightToken}
+          onHighlightComplete={clearPlayerHighlight}
           loadingStats={loadingStats}
           matchHistory={statsData?.matchHistory || []}
           onBack={() => setActiveView(TEAM_DETAIL_VIEWS.OVERVIEW)}

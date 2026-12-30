@@ -21,6 +21,7 @@ import { RiArrowLeftUpLine, RiLinksLine, RiRouteLine } from "react-icons/ri";
 // Importar los modales
 import MatchSheetModal from "../exports/match-sheets/MatchSheetModal";
 import { PreMatchSheetModal } from "../exports/match-sheets/PreMatchSheetModal";
+import { searchMatchHighlightStyles } from "./matchHighlightStyles.js";
 
 const customScrollbar = css`
     -webkit-overflow-scrolling: touch;
@@ -114,6 +115,8 @@ export const ScheduledMatchRow = memo(function ScheduledMatchRow({
     currentJornadaNumber = 1,
     isTapDropEnabled = false,
     onTapDrop,
+    isSearchHighlighted = false,
+    searchHighlightToken = 0,
 }) {
   
   const [isDragOver, setIsDragOver] = useState(false);
@@ -322,9 +325,12 @@ export const ScheduledMatchRow = memo(function ScheduledMatchRow({
             )}
 
             <Container
+                data-search-match-id={match.id}
+                data-highlight-token={isSearchHighlighted ? searchHighlightToken : undefined}
                 $isConfirmed={isConfirmed}
                 $isDragOver={isDragOver}
                 $hasFloatingBadge={hasFloatingOriginBadge}
+                $isSearchHighlighted={isSearchHighlighted}
             >
                 {isDragOver && match.date && <DropOverlay>Añadir a esta fecha (+{formatDateWithWeekday(match.date)})</DropOverlay>}
                 {canAcceptTapDrop && (
@@ -607,6 +613,8 @@ const Container = styled.div`
     ${({ $isDragOver }) => $isDragOver && css`
         border-color: ${v.colorPrincipal}; transform: scale(1.01); box-shadow: 0 4px 12px rgba(0,0,0,0.1);
     `}
+
+    ${({ $isSearchHighlighted }) => $isSearchHighlighted && searchMatchHighlightStyles}
     
     @media ${Device.tablet} {
         display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); align-items: center; gap: 12px;
