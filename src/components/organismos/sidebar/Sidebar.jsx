@@ -1,10 +1,12 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import styled from "styled-components";
 import { Icon } from "@iconify/react";
 import { useAuthStore } from "../../../store/AuthStore";
 import { useDivisionStore } from "../../../store/DivisionStore";
+import { useEquiposStore } from "../../../store/EquiposStore";
+import { prefetchLeagueCapacity } from "../../../services/leagueCapacity.js";
 import { v } from "../../../styles/variables";
 import { Device } from "../../../styles/breakpoints";
 import { BrandLogo } from "../../atomos/BrandLogo.jsx";
@@ -48,6 +50,7 @@ const AdminLinksArray = [
 ];
 
 export function Sidebar({ state, setState, currentPath = "/" }) {
+  const user = useAuthStore((authState) => authState.user);
   const profile = useAuthStore((authState) => authState.profile);
   const cerrarSesion = useAuthStore((authState) => authState.cerrarSesion);
   const authLoadingAction = useAuthStore((authState) => authState.authLoadingAction);
@@ -75,6 +78,15 @@ export function Sidebar({ state, setState, currentPath = "/" }) {
     : isAdmin || isManager
       ? "/dashboard"
       : currentPath;
+
+  useEffect(() => {
+    if (!isManager || (!selectedDivision?.league_id && !user?.id)) return;
+    void prefetchLeagueCapacity({
+      userId: user?.id ?? null,
+      leagueId: selectedDivision?.league_id ?? null,
+      divisionId: selectedDivision?.id ?? null,
+    });
+  }, [isManager, selectedDivision?.id, selectedDivision?.league_id, user?.id]);
 
   const openLogoutModal = () => {
     if (logoutPending) return;
@@ -168,6 +180,19 @@ export function Sidebar({ state, setState, currentPath = "/" }) {
         : currentPath === destination || currentPath.startsWith(`${destination}/`);
       const className = getClassName(label, { isActive });
       const onNavigate = (event) => handleNavigationStart(event, { destination, label });
+      const handlePrewarm =
+        isManager && to === "/equipos"
+          ? () => {
+              void prefetchLeagueCapacity({
+                userId: user?.id ?? null,
+                leagueId: selectedDivision?.league_id ?? null,
+                divisionId: selectedDivision?.id ?? null,
+              });
+              if (selectedDivision?.id) {
+                void useEquiposStore.getState().fetchEquipos(selectedDivision.id);
+              }
+            }
+          : undefined;
       const content = (
         <span className="content">
           {isAccount && accountInitial ? (
@@ -207,6 +232,8 @@ export function Sidebar({ state, setState, currentPath = "/" }) {
               aria-label={label}
               title={isAccount ? accountName : undefined}
               onClick={onNavigate}
+              onPointerEnter={handlePrewarm}
+              onFocus={handlePrewarm}
             >
               {content}
             </Link>

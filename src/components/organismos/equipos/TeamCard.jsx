@@ -46,6 +46,15 @@ const clockHandCycle = keyframes`
   100% { transform: translateX(-50%) rotate(390deg); }
 `;
 
+const capacityTrackReveal = keyframes`
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+`;
+
+const capacityFillReveal = keyframes`
+  from { transform: scaleX(0); }
+`;
+
 function TeamCardComponent({
   team,
   availablePlayerSlots = null,
@@ -53,6 +62,8 @@ function TeamCardComponent({
   onDelete,
   onTransfer,
   onView,
+  onViewPlayers,
+  onPreloadPlayers,
   onInviteDelegate,
   isParticipating,
   animateEntrance = true,
@@ -66,7 +77,16 @@ function TeamCardComponent({
   const playerCount = team.playerCount ?? 0;
   const playerCapacity = availablePlayerSlots === null ? null : playerCount + availablePlayerSlots;
   const capacityUsed = playerCapacity > 0 ? playerCount / playerCapacity : 0;
+  const fillRatio = availablePlayerSlots === 0 ? 1 : Math.min(Math.max(capacityUsed, 0), 1);
   const capacityTone = availablePlayerSlots === 0 ? "full" : playerCount === 0 ? "empty" : "used";
+  const playerUnitLabel = playerCapacity === null && playerCount === 1 ? "jugador" : "jugadores";
+  const playerBarAriaLabel = `Ver plantilla de ${team.name}: ${playerCount}${
+    playerCapacity === null ? "" : ` de ${playerCapacity}`
+  } ${playerUnitLabel}`;
+  const playerBarTitle =
+    playerCapacity === null
+      ? `Ver plantilla de ${team.name}`
+      : `Ver plantilla · ${availablePlayerSlots} lugares disponibles para toda la liga`;
   const teamColor = normalizeHexColor(team.color) || "#344656";
   const phone = team.contact_phone?.trim().replace(/^(\d{3})(\d{3})(\d{4})$/, "$1 $2 $3");
   const requestSummary = team?.delegateRequestSummary || null;
@@ -246,8 +266,21 @@ function TeamCardComponent({
         )}
       </div>
       <PlayerBar
+        type="button"
         $tone={playerCapacity === null ? null : capacityTone}
-        title={playerCapacity === null ? undefined : `${availablePlayerSlots} lugares disponibles para toda la liga`}
+        aria-label={playerBarAriaLabel}
+        title={playerBarTitle}
+        onPointerEnter={() => onPreloadPlayers?.(team)}
+        onFocus={() => onPreloadPlayers?.(team)}
+        onPointerDown={() => onPreloadPlayers?.(team)}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (onViewPlayers) {
+            onViewPlayers(team);
+          } else {
+            onView?.(team);
+          }
+        }}
       >
         <PlayerTotal>
           <LuUsers aria-hidden="true" />
@@ -262,7 +295,7 @@ function TeamCardComponent({
           <>
             {availablePlayerSlots === 0 && <CapacityCaption>Liga sin cupo</CapacityCaption>}
             <CapacityTrack aria-hidden="true">
-              <CapacityFill $ratio={availablePlayerSlots === 0 ? 1 : capacityUsed} />
+              <CapacityFill style={{ "--capacity-ratio": fillRatio }} />
             </CapacityTrack>
           </>
         )}
@@ -474,9 +507,17 @@ const DelegateVerifiedIcon = styled(RiVerifiedBadgeFill)`
   filter: drop-shadow(0 0 3px var(--team-card-verified-glow));
 `;
 
-const PlayerBar = styled.div`
+const PlayerBar = styled.button`
   --capacity-accent: ${({ $tone }) =>
     $tone ? `var(--team-card-capacity-${$tone})` : "var(--team-card-title-color)"};
+  appearance: none;
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--team-card-footer-border);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -485,15 +526,44 @@ const PlayerBar = styled.div`
   position: relative;
   padding: ${({ $tone }) => ($tone ? "4px 8px 7px" : "0 8px")};
   background: var(--team-card-footer);
-  border-top: 1px solid var(--team-card-footer-border);
   font-size: 0.8125rem;
   color: var(--team-card-footer-text);
+  transition:
+    background-color 160ms ease,
+    color 160ms ease,
+    border-color 160ms ease;
+
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      background: color-mix(in srgb, var(--capacity-accent) 11%, var(--team-card-footer));
+      border-top-color: color-mix(in srgb, var(--capacity-accent) 30%, var(--team-card-footer-border));
+      color: var(--team-card-title-color);
+    }
+  }
+
+  &:active > div {
+    transform: scale(0.98);
+  }
+
+  &&:focus-visible {
+    outline: 2px solid var(--capacity-accent);
+    outline-offset: -2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+
+    &:active > div {
+      transform: none;
+    }
+  }
 `;
 
 const PlayerTotal = styled.div`
   display: flex;
   align-items: center;
   gap: 6px;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
 
   svg {
     font-size: 14px;
@@ -503,6 +573,10 @@ const PlayerTotal = styled.div`
   strong {
     color: var(--capacity-accent);
     font-variant-numeric: tabular-nums;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
   }
 `;
 
@@ -515,14 +589,42 @@ const CapacityTrack = styled.span`
   position: absolute;
   inset: auto 0 0;
   height: 4px;
-  background: var(--team-card-footer-border);
+  overflow: hidden;
+  pointer-events: none;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--team-card-footer-border);
+    transform-origin: left center;
+    animation: ${capacityTrackReveal} 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &::before {
+      animation: none;
+    }
+  }
 `;
 
 const CapacityFill = styled.span`
+  position: relative;
   display: block;
-  width: ${({ $ratio }) => `${$ratio * 100}%`};
+  width: 100%;
   height: 100%;
   background: var(--capacity-accent);
+  transform-origin: left center;
+  transform: scaleX(var(--capacity-ratio, 0));
+  animation: ${capacityFillReveal} 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    transform 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease;
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    transition: none;
+  }
 `;
 
 const RequestBadgeRow = styled.div`

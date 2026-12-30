@@ -5,6 +5,7 @@ import {
 
 export const TEAM_DETAIL_VIEWS = Object.freeze({
   DELEGATE_REQUESTS: "delegate-requests",
+  PLAYERS: "players",
   STATS: "stats",
 });
 

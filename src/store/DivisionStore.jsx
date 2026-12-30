@@ -26,22 +26,24 @@ export const useDivisionStore = create(
             return false;
           }
 
-          // 1. Traer Categorías
-          const { data: catData, error: catError } = await supabase
-            .from('categories')
-            .select('*, leagues!inner(owner_id)')
-            .eq('leagues.owner_id', user.id)
-            .order('tier', { ascending: true });
+          // 1. Traer Categorías y Divisiones en paralelo
+          const [
+            { data: catData, error: catError },
+            { data: divData, error: divError },
+          ] = await Promise.all([
+            supabase
+              .from('categories')
+              .select('*, leagues!inner(owner_id)')
+              .eq('leagues.owner_id', user.id)
+              .order('tier', { ascending: true }),
+            supabase
+              .from('divisions')
+              .select('*, categories(name), leagues!inner(owner_id)')
+              .eq('leagues.owner_id', user.id)
+              .order('tier', { ascending: true }),
+          ]);
 
           if (catError) throw catError;
-
-          // 2. Traer Divisiones con el nombre de su Categoría anidado
-          const { data: divData, error: divError } = await supabase
-            .from('divisions')
-            .select('*, categories(name), leagues!inner(owner_id)')
-            .eq('leagues.owner_id', user.id)
-            .order('tier', { ascending: true });
-
           if (divError) throw divError;
 
           if (requestId === latestStructureRequest) {

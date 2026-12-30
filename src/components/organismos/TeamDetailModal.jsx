@@ -90,6 +90,29 @@ const statsTabs = Object.freeze(
   }),
 );
 
+const resolveTargetDetailView = ({
+  activeHighlightedPlayerId,
+  highlightedPlayerTargetView,
+  initialView,
+}) => {
+  if (activeHighlightedPlayerId && highlightedPlayerTargetView === "players") {
+    return TEAM_DETAIL_VIEWS.PLAYERS;
+  }
+  if (activeHighlightedPlayerId && highlightedPlayerTargetView === "stats") {
+    return TEAM_DETAIL_VIEWS.STATS;
+  }
+  if (initialView === TEAM_DETAIL_VIEWS.PLAYERS) {
+    return TEAM_DETAIL_VIEWS.PLAYERS;
+  }
+  if (initialView === TEAM_DETAIL_VIEWS.STATS) {
+    return TEAM_DETAIL_VIEWS.STATS;
+  }
+  if (initialView === TEAM_DETAIL_VIEWS.DELEGATE_REQUESTS) {
+    return TEAM_DETAIL_VIEWS.DELEGATE_REQUESTS;
+  }
+  return TEAM_DETAIL_VIEWS.OVERVIEW;
+};
+
 export function TeamDetailModal({
   isOpen,
   onClose,
@@ -99,31 +122,6 @@ export function TeamDetailModal({
   canReviewDelegateRequests = false,
   onDelegateRequestsUpdated,
 }) {
-  const [activeView, setActiveView] = useState(TEAM_DETAIL_VIEWS.OVERVIEW);
-  const [players, setPlayers] = useState([]);
-  const [loadingPlayers, setLoadingPlayers] = useState(false);
-
-  const [activeStatsTab, setActiveStatsTab] = useState("results");
-  const [statsData, setStatsData] = useState(null);
-  const [hasActiveTournament, setHasActiveTournament] = useState(false);
-  const [loadingTournamentStatus, setLoadingTournamentStatus] = useState(false);
-  const [loadingStats, setLoadingStats] = useState(false);
-  const [delegateRequests, setDelegateRequests] = useState([]);
-  const [loadingDelegateRequests, setLoadingDelegateRequests] = useState(false);
-
-  const initializedForTeamRef = useRef(null);
-  const wasOpenRef = useRef(false);
-  const activeTournamentRef = useRef(null);
-  const playersLoadedForTeamRef = useRef(null);
-  const statsLoadedForTeamRef = useRef(null);
-  const delegateRequestsLoadedForTeamRef = useRef(null);
-  const playersRef = useRef([]);
-  const statsDataRef = useRef(null);
-  const delegateRequestsRef = useRef([]);
-  const requestAbortControllerRef = useRef(null);
-  const resultsRailRef = useRef(null);
-  const upcomingRailRef = useRef(null);
-  const resolvedPlayerTokenRef = useRef(0);
   const highlightedPlayerId = useSearchHighlightStore((state) => state.playerId);
   const highlightedPlayerTeamId = useSearchHighlightStore((state) => state.playerTeamId);
   const highlightedPlayerTargetView = useSearchHighlightStore((state) => state.playerTargetView);
@@ -136,6 +134,51 @@ export function TeamDetailModal({
     (!highlightedPlayerTeamId || String(team?.id || "") === String(highlightedPlayerTeamId))
       ? highlightedPlayerId
       : "";
+
+  const [activeView, setActiveView] = useState(() =>
+    isOpen && team
+      ? resolveTargetDetailView({
+          activeHighlightedPlayerId,
+          highlightedPlayerTargetView,
+          initialView,
+        })
+      : TEAM_DETAIL_VIEWS.OVERVIEW,
+  );
+  const [players, setPlayers] = useState([]);
+  const [loadingPlayers, setLoadingPlayers] = useState(() =>
+    Boolean(
+      isOpen &&
+        team &&
+        resolveTargetDetailView({
+          activeHighlightedPlayerId,
+          highlightedPlayerTargetView,
+          initialView,
+        }) === TEAM_DETAIL_VIEWS.PLAYERS,
+    ),
+  );
+
+  const [activeStatsTab, setActiveStatsTab] = useState("results");
+  const [statsData, setStatsData] = useState(null);
+  const [hasActiveTournament, setHasActiveTournament] = useState(false);
+  const [loadingTournamentStatus, setLoadingTournamentStatus] = useState(false);
+  const [loadingStats, setLoadingStats] = useState(false);
+  const [delegateRequests, setDelegateRequests] = useState([]);
+  const [loadingDelegateRequests, setLoadingDelegateRequests] = useState(false);
+
+  const initializedForTeamRef = useRef(null);
+  const appliedInitialViewRef = useRef("");
+  const wasOpenRef = useRef(false);
+  const activeTournamentRef = useRef(null);
+  const playersLoadedForTeamRef = useRef(null);
+  const statsLoadedForTeamRef = useRef(null);
+  const delegateRequestsLoadedForTeamRef = useRef(null);
+  const playersRef = useRef([]);
+  const statsDataRef = useRef(null);
+  const delegateRequestsRef = useRef([]);
+  const requestAbortControllerRef = useRef(null);
+  const resultsRailRef = useRef(null);
+  const upcomingRailRef = useRef(null);
+  const resolvedPlayerTokenRef = useRef(0);
 
   const { items: sortedPlayers, requestSort, sortConfig } = useSort(players, {
     key: "dorsal",
@@ -343,6 +386,7 @@ export function TeamDetailModal({
       requestAbortControllerRef.current?.abort();
       requestAbortControllerRef.current = null;
       initializedForTeamRef.current = null;
+      appliedInitialViewRef.current = "";
       activeTournamentRef.current = null;
       playersLoadedForTeamRef.current = null;
       statsLoadedForTeamRef.current = null;
@@ -365,12 +409,35 @@ export function TeamDetailModal({
 
     if (!team) return;
 
-    // Si ya se inicializó para este equipo, no resetear (evita que cambiar de pestaña/ventana regrese a OVERVIEW)
-    if (initializedForTeamRef.current === team.id) return;
+    // Si ya se inicializó para este equipo, solo responder si cambió initialView
+    // (evita que cambiar de pestaña/ventana regrese a OVERVIEW)
+    const normalizedInitialView = initialView || "";
+    if (initializedForTeamRef.current === team.id) {
+      if (appliedInitialViewRef.current === normalizedInitialView) return;
+      appliedInitialViewRef.current = normalizedInitialView;
+
+      if (normalizedInitialView === TEAM_DETAIL_VIEWS.PLAYERS) {
+        setActiveView(TEAM_DETAIL_VIEWS.PLAYERS);
+        void loadPlayers();
+      } else if (normalizedInitialView === TEAM_DETAIL_VIEWS.STATS) {
+        setActiveStatsTab("results");
+        setActiveView(TEAM_DETAIL_VIEWS.STATS);
+        void loadStats();
+      } else if (normalizedInitialView === TEAM_DETAIL_VIEWS.DELEGATE_REQUESTS) {
+        setActiveView(TEAM_DETAIL_VIEWS.DELEGATE_REQUESTS);
+        void loadDelegateRequests();
+      } else {
+        setActiveView(TEAM_DETAIL_VIEWS.OVERVIEW);
+        void loadTournamentStatus();
+      }
+      return;
+    }
+
     wasOpenRef.current = true;
     requestAbortControllerRef.current?.abort();
     requestAbortControllerRef.current = new AbortController();
     initializedForTeamRef.current = team.id;
+    appliedInitialViewRef.current = normalizedInitialView;
 
     activeTournamentRef.current = null;
     playersLoadedForTeamRef.current = null;
@@ -396,6 +463,10 @@ export function TeamDetailModal({
     } else if (activeHighlightedPlayerId && highlightedPlayerTargetView === "stats") {
       setActiveStatsTab("performance");
       setActiveView(TEAM_DETAIL_VIEWS.STATS);
+    } else if (initialView === TEAM_DETAIL_VIEWS.PLAYERS) {
+      setActiveView(TEAM_DETAIL_VIEWS.PLAYERS);
+      setActiveStatsTab("results");
+      void loadPlayers();
     } else if (initialView === "stats") {
       setActiveView(TEAM_DETAIL_VIEWS.STATS);
       setActiveStatsTab("results");
@@ -414,6 +485,9 @@ export function TeamDetailModal({
     initialView,
     isOpen,
     loadDelegateRequests,
+    loadPlayers,
+    loadStats,
+    loadTournamentStatus,
     team,
   ]);
 
