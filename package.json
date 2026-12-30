@@ -21,7 +21,7 @@
     "lint:fix": "eslint app src scripts tests --fix",
     "test": "npm run test:unit",
     "test:unit": "node --test tests/*.test.js",
-    "test:edge": "deno test --config deno.json --allow-env --allow-net supabase/functions",
+    "test:edge": "deno test --node-modules-dir=none --config deno.json --allow-env --allow-net supabase/functions",
     "test:next-api": "node --conditions=react-server --test tests/next-api/*.test.js",
     "test:contract": "node --test tests/apiContracts.test.js && npm run test:next-api && deno test --config deno.json --allow-env supabase/functions/manage-delegate-account/contract_test.ts",
     "test:e2e": "npm run build && playwright test --project=chromium --project=mobile-chromium --project=webkit",
