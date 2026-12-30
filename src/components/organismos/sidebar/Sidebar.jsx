@@ -6,7 +6,10 @@ import { Icon } from "@iconify/react";
 import { useAuthStore } from "../../../store/AuthStore";
 import { useDivisionStore } from "../../../store/DivisionStore";
 import { useEquiposStore } from "../../../store/EquiposStore";
+import { prefetchDivisionWorkspace } from "../../../services/divisionWorkspace.js";
 import { prefetchLeagueCapacity } from "../../../services/leagueCapacity.js";
+import { prefetchLigaData } from "../../../hooks/pages/useLigaLogic.js";
+import { preloadTournamentTabs } from "../../template/TorneosTemplate.jsx";
 import { v } from "../../../styles/variables";
 import { Device } from "../../../styles/breakpoints";
 import { BrandLogo } from "../../atomos/BrandLogo.jsx";
@@ -192,7 +195,20 @@ export function Sidebar({ state, setState, currentPath = "/" }) {
                 void useEquiposStore.getState().fetchEquipos(selectedDivision.id);
               }
             }
-          : undefined;
+          : isManager && to === "/torneos"
+            ? () => {
+                if (selectedDivision?.id) {
+                  void prefetchDivisionWorkspace(selectedDivision.id).catch(() => {});
+                }
+                preloadTournamentTabs();
+              }
+            : isManager && to === "/liga"
+              ? () => {
+                  if (user?.id) {
+                    void prefetchLigaData(user.id);
+                  }
+                }
+              : undefined;
       const content = (
         <span className="content">
           {isAccount && accountInitial ? (

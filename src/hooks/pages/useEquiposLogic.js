@@ -33,6 +33,36 @@ const getUniquePaths = (...urls) => {
 const buildDelegateRequestKey = (prefix = "request") =>
   `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
+const EQUIPO_META_CACHE_TTL_MS = 20_000;
+const participationCache = new Map();
+const delegateBindingsCache = new Map();
+const requestSummariesCache = new Map();
+
+const readTimedCache = (cache, key) => {
+  if (!key) return null;
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.fetchedAt > EQUIPO_META_CACHE_TTL_MS) {
+    cache.delete(key);
+    return null;
+  }
+  return entry.data;
+};
+
+const writeTimedCache = (cache, key, data) => {
+  if (!key) return;
+  cache.set(key, { data, fetchedAt: Date.now() });
+  if (cache.size > 24) {
+    cache.delete(cache.keys().next().value);
+  }
+};
+
+export const resetEquiposMetaCaches = () => {
+  participationCache.clear();
+  delegateBindingsCache.clear();
+  requestSummariesCache.clear();
+};
+
 const createEmptyDelegateRequestSummary = () => ({
   totalCount: 0,
   pendingCount: 0,
@@ -161,7 +191,14 @@ export const useEquiposLogic = ({ routeDivisionId } = {}) => {
         ? null
         : selectedDivision);
 
-  const rawVisibleTeams = isDelegate ? delegateFilteredTeams : equipos;
+  const isCurrentDivisionCached =
+    !activeDivisionId ||
+    String(cachedDivisionId ?? "") === String(activeDivisionId);
+  const rawVisibleTeams = isDelegate
+    ? delegateFilteredTeams
+    : isCurrentDivisionCached
+      ? equipos
+      : [];
   const visibleTeamIdsKey = JSON.stringify(
     Array.isArray(rawVisibleTeams)
       ? [...new Set(rawVisibleTeams.map((team) => team?.id).filter(Boolean))]
@@ -172,12 +209,22 @@ export const useEquiposLogic = ({ routeDivisionId } = {}) => {
   const participationRequestKey = tournamentDivisionId
     ? String(tournamentDivisionId)
     : "";
+  const userScopeKey = profile?.id || "anon";
+  const participationCacheKey = participationRequestKey
+    ? `${userScopeKey}:${participationRequestKey}`
+    : "";
   const delegateBindingsRequestKey =
     !isDelegate && hasVisibleTeams
       ? `${delegateBindingRefreshKey}:${visibleTeamIdsKey}`
       : "";
+  const delegateBindingsCacheKey = delegateBindingsRequestKey
+    ? `${userScopeKey}:${delegateBindingsRequestKey}`
+    : "";
   const requestSummariesRequestKey = hasVisibleTeams
     ? `${profile?.role || "unknown"}:${requestSummaryRefreshKey}:${visibleTeamIdsKey}`
+    : "";
+  const requestSummariesCacheKey = requestSummariesRequestKey
+    ? `${userScopeKey}:${requestSummariesRequestKey}`
     : "";
   const visibleTeams = Array.isArray(rawVisibleTeams)
     ? rawVisibleTeams.map((team) => ({
@@ -196,17 +243,42 @@ export const useEquiposLogic = ({ routeDivisionId } = {}) => {
         String(cachedDivisionId ?? "") !== String(activeDivisionId)
     );
   const visibleLoading = isDelegate ? delegateLoading : managerTeamsLoading;
+  const cachedParticipation = participationCacheKey
+    ? readTimedCache(participationCache, participationCacheKey)
+    : null;
+  const cachedBindings = delegateBindingsCacheKey
+    ? readTimedCache(delegateBindingsCache, delegateBindingsCacheKey)
+    : null;
+  const cachedSummaries = requestSummariesCacheKey
+    ? readTimedCache(requestSummariesCache, requestSummariesCacheKey)
+    : null;
   const participationLoading = Boolean(
-    participationRequestKey && participationResolvedKey !== participationRequestKey
+    participationRequestKey &&
+      participationResolvedKey !== participationRequestKey &&
+      !cachedParticipation
   );
   const delegateBindingsLoading = Boolean(
     delegateBindingsRequestKey &&
-      delegateBindingsResolvedKey !== delegateBindingsRequestKey
+      delegateBindingsResolvedKey !== delegateBindingsRequestKey &&
+      !cachedBindings
   );
   const requestSummariesLoading = Boolean(
     requestSummariesRequestKey &&
-      requestSummariesResolvedKey !== requestSummariesRequestKey
+      requestSummariesResolvedKey !== requestSummariesRequestKey &&
+      !cachedSummaries
   );
+  const previousDivisionIdRef = useRef(activeDivisionId);
+
+  useEffect(() => {
+    if (String(previousDivisionIdRef.current ?? "") === String(activeDivisionId ?? "")) {
+      return;
+    }
+    previousDivisionIdRef.current = activeDivisionId;
+    setIsFormOpen(false);
+    setTeamToEdit(null);
+    setIsDeleteModalOpen(false);
+    setDeleteId(null);
+  }, [activeDivisionId]);
 
   useEffect(() => {
     let ignore = false;
@@ -296,13 +368,20 @@ export const useEquiposLogic = ({ routeDivisionId } = {}) => {
     let ignore = false;
 
     const fetchTournamentStatus = async () => {
-      setParticipatingIds([]);
-
       if (!participationRequestKey) {
+        setParticipatingIds([]);
         setParticipationResolvedKey("");
         return;
       }
 
+      const cached = readTimedCache(participationCache, participationCacheKey);
+      if (cached) {
+        setParticipatingIds(cached);
+        setParticipationResolvedKey(participationRequestKey);
+        return;
+      }
+
+      setParticipatingIds([]);
       let nextParticipatingIds = [];
 
       try {
@@ -310,6 +389,11 @@ export const useEquiposLogic = ({ routeDivisionId } = {}) => {
         if (torneo?.config && Array.isArray(torneo.config.participatingIds)) {
           nextParticipatingIds = torneo.config.participatingIds;
         }
+        writeTimedCache(
+          participationCache,
+          participationCacheKey,
+          nextParticipatingIds,
+        );
       } catch (error) {
         console.error("Error verificando estado de torneo:", error);
       } finally {
@@ -325,7 +409,7 @@ export const useEquiposLogic = ({ routeDivisionId } = {}) => {
     return () => {
       ignore = true;
     };
-  }, [participationRequestKey]);
+  }, [participationCacheKey, participationRequestKey]);
 
   useEffect(() => {
     let ignore = false;
@@ -339,9 +423,19 @@ export const useEquiposLogic = ({ routeDivisionId } = {}) => {
       };
     }
 
+    const cached = readTimedCache(requestSummariesCache, requestSummariesCacheKey);
+    if (cached && requestSummaryRefreshKey === 0) {
+      setTeamRequestSummaries(cached);
+      setRequestSummariesResolvedKey(requestSummariesRequestKey);
+      return () => {
+        ignore = true;
+      };
+    }
+
     const loadTeamRequestSummaries = async () => {
       try {
         const summaries = await getTeamDelegateRequestSummaries(teamIds);
+        writeTimedCache(requestSummariesCache, requestSummariesCacheKey, summaries);
         if (!ignore) {
           setTeamRequestSummaries(summaries);
         }
@@ -362,7 +456,7 @@ export const useEquiposLogic = ({ routeDivisionId } = {}) => {
     return () => {
       ignore = true;
     };
-  }, [requestSummariesRequestKey, visibleTeamIdsKey]);
+  }, [requestSummariesCacheKey, requestSummariesRequestKey, requestSummaryRefreshKey, visibleTeamIdsKey]);
 
   useEffect(() => {
     if (isDelegate) {
@@ -384,11 +478,22 @@ export const useEquiposLogic = ({ routeDivisionId } = {}) => {
       };
     }
 
+    const cached = readTimedCache(delegateBindingsCache, delegateBindingsCacheKey);
+    if (cached && delegateBindingRefreshKey === 0) {
+      setTeamDelegateBindings(cached);
+      setDelegateBindingsResolvedKey(delegateBindingsRequestKey);
+      setDelegateBindingsError("");
+      return () => {
+        ignore = true;
+      };
+    }
+
     const loadTeamDelegateBindings = async () => {
       setDelegateBindingsError("");
 
       try {
         const bindings = await getTeamDelegateBindings(teamIds);
+        writeTimedCache(delegateBindingsCache, delegateBindingsCacheKey, bindings);
         if (!ignore) {
           setTeamDelegateBindings(bindings);
         }
@@ -412,7 +517,7 @@ export const useEquiposLogic = ({ routeDivisionId } = {}) => {
     return () => {
       ignore = true;
     };
-  }, [delegateBindingsRequestKey, isDelegate, visibleTeamIdsKey]);
+  }, [delegateBindingRefreshKey, delegateBindingsCacheKey, delegateBindingsRequestKey, isDelegate, visibleTeamIdsKey]);
 
   useEffect(() => {
     return () => {
@@ -947,6 +1052,7 @@ export const useEquiposLogic = ({ routeDivisionId } = {}) => {
       Number(targetDivisionId) !== Number(activeDivisionId)
     ) {
       deleteEquipoLocal(teamId);
+      useEquiposStore.getState().invalidateDivisionCache(targetDivisionId);
     }
   };
 

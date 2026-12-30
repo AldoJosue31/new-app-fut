@@ -1,4 +1,4 @@
-import React from "react";
+import React, { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import styled from "styled-components";
 import {
@@ -12,11 +12,24 @@ import { ContentContainer } from "../atomos/ContentContainer";
 import { PageHeader } from "../moleculas/PageHeader";
 import { SegmentedViewSelector } from "../moleculas/TabsNavigation";
 import { EmptyState } from "../organismos/EmptyState";
+import { Skeleton } from "../atomos/Skeleton";
 import { LigaConfigTab } from "../organismos/tabs/liga/LigaConfigTab";
 import { LigaDivisionsTab } from "../organismos/tabs/liga/LigaDivisionsTab";
 import { LigaRefereesTab } from "../organismos/tabs/liga/LigaRefereesTab";
 import { LigaRulesTab } from "../organismos/tabs/liga/LigaRulesTab";
-import { LigaSponsorsTab } from "../organismos/tabs/liga/LigaSponsorsTab";
+
+const importSponsorsTab = () =>
+  import("../organismos/tabs/liga/LigaSponsorsTab").then((module) => ({
+    default: module.LigaSponsorsTab,
+  }));
+
+const LigaSponsorsTab = lazy(importSponsorsTab);
+
+const preloadLigaTab = (tabId) => {
+  if (tabId === "sponsors") {
+    void importSponsorsTab().catch(() => {});
+  }
+};
 
 const leagueTabs = [
   { id: "general", label: "Configuración", mobileLabel: "Config.", icon: <RiSettings4Line /> },
@@ -54,13 +67,43 @@ export function LigaTemplate({
   setState,
 }) {
   const pathname = usePathname();
-  const activeTab = getLeagueTab(pathname, routeTab);
+  const routeActiveTab = getLeagueTab(pathname, routeTab);
+  const [optimisticTab, setOptimisticTab] = useState(null);
+  const activeTab =
+    optimisticTab && optimisticTab.sourcePathname === pathname
+      ? optimisticTab.tabId
+      : routeActiveTab;
+  const [hasVisitedSponsors, setHasVisitedSponsors] = useState(
+    () => activeTab === "sponsors",
+  );
 
-  const handleTabChange = (newTabId) => {
-    if (newTabId === getLeagueTab(window.location.pathname, routeTab)) return;
-    window.history.pushState(null, "", `/liga/${newTabId}`);
-    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
-  };
+  useEffect(() => {
+    const syncFromHistory = () => {
+      const nextTab = getLeagueTab(window.location.pathname, routeTab);
+      setOptimisticTab({ sourcePathname: pathname, tabId: nextTab });
+      if (nextTab === "sponsors") {
+        setHasVisitedSponsors(true);
+      }
+    };
+
+    window.addEventListener("popstate", syncFromHistory);
+    return () => window.removeEventListener("popstate", syncFromHistory);
+  }, [pathname, routeTab]);
+
+  const handleTabChange = useCallback(
+    (newTabId) => {
+      if (newTabId === activeTab && newTabId === getLeagueTab(window.location.pathname, routeTab)) {
+        return;
+      }
+      if (activeTab === "sponsors" || newTabId === "sponsors") {
+        setHasVisitedSponsors(true);
+      }
+      setOptimisticTab({ sourcePathname: pathname, tabId: newTabId });
+      window.history.pushState(null, "", `/liga/${newTabId}`);
+      window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+    },
+    [activeTab, pathname, routeTab],
+  );
 
   if (!loading && !leagueData) {
     return (
@@ -92,6 +135,7 @@ export function LigaTemplate({
             tabs={leagueTabs}
             activeTab={activeTab}
             setActiveTab={handleTabChange}
+            onTabPreload={preloadLigaTab}
             ariaLabel="Vistas de la liga"
           />
         }
@@ -106,9 +150,12 @@ export function LigaTemplate({
             loading={loading}
           />
 
-          {activeTab === "rules" && (
-            <LigaRulesTab data={leagueData} onUpdate={onUpdateLeague} loading={loading} />
-          )}
+          <LigaRulesTab
+            active={activeTab === "rules"}
+            data={leagueData}
+            onUpdate={onUpdateLeague}
+            loading={loading}
+          />
 
           {activeTab === "divisions" && (
             <LigaDivisionsTab
@@ -131,8 +178,21 @@ export function LigaTemplate({
               loading={loading}
             />
           )}
-          {activeTab === "sponsors" && leagueData && (
-            <LigaSponsorsTab key={leagueData.id} league={leagueData} />
+
+          {(hasVisitedSponsors || activeTab === "sponsors") && leagueData && (
+            <Suspense
+              fallback={
+                activeTab === "sponsors" ? (
+                  <Skeleton width="100%" height="420px" radius="14px" />
+                ) : null
+              }
+            >
+              <LigaSponsorsTab
+                key={leagueData.id}
+                active={activeTab === "sponsors"}
+                league={leagueData}
+              />
+            </Suspense>
           )}
         </ContentGrid>
       </StyledContentContainer>

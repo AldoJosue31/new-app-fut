@@ -1,14 +1,98 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { supabase } from "../../lib/supabase/browserClient.js";
 import { notify } from "../../lib/notifications/notify.js";
 import { deleteDivisionById } from "../../services/divisions.js";
 import { useAuthStore } from "../../store/AuthStore";
+import { invalidateHomeDashboardCache } from "./useHomeDashboard.js";
 
-let ligaCache = {
+const EMPTY_LIGA_CACHE = Object.freeze({
+  userId: null,
   isFetched: false,
   leagueData: null,
   allDivisions: [],
   referees: [],
+});
+
+let ligaCache = { ...EMPTY_LIGA_CACHE };
+let inFlightLigaRequest = null;
+
+export const resetLigaCache = () => {
+  ligaCache = { ...EMPTY_LIGA_CACHE };
+  inFlightLigaRequest = null;
+};
+
+const fetchLigaBundle = async (userId) => {
+  if (!userId) return { ...EMPTY_LIGA_CACHE };
+
+  const { data: league, error: leagueError } = await supabase
+    .from("leagues")
+    .select("*")
+    .eq("owner_id", userId)
+    .single();
+
+  if (leagueError && leagueError.code !== "PGRST116") throw leagueError;
+
+  if (!league) {
+    return {
+      userId,
+      isFetched: true,
+      leagueData: null,
+      allDivisions: [],
+      referees: [],
+    };
+  }
+
+  const [{ data: divisions, error: divError }, { data: refs, error: refError }] =
+    await Promise.all([
+      supabase
+        .from("divisions")
+        .select("*")
+        .eq("league_id", league.id)
+        .order("id", { ascending: true }),
+      supabase
+        .from("referees")
+        .select("*")
+        .eq("league_id", league.id)
+        .order("created_at", { ascending: false }),
+    ]);
+
+  if (divError) throw divError;
+  if (refError) throw refError;
+
+  return {
+    userId,
+    isFetched: true,
+    leagueData: league,
+    allDivisions: divisions || [],
+    referees: refs || [],
+  };
+};
+
+export const prefetchLigaData = (userId) => {
+  if (!userId) return Promise.resolve(null);
+  if (ligaCache.isFetched && ligaCache.userId === userId) {
+    return Promise.resolve(ligaCache);
+  }
+  if (inFlightLigaRequest?.userId === userId) {
+    return inFlightLigaRequest.promise;
+  }
+
+  const promise = fetchLigaBundle(userId)
+    .then((bundle) => {
+      if (inFlightLigaRequest?.promise === promise) {
+        ligaCache = bundle;
+      }
+      return bundle;
+    })
+    .catch(() => null)
+    .finally(() => {
+      if (inFlightLigaRequest?.promise === promise) {
+        inFlightLigaRequest = null;
+      }
+    });
+
+  inFlightLigaRequest = { userId, promise };
+  return promise;
 };
 
 function notifyDeleteError(error, dependencyMessage, fallbackMessage) {
@@ -24,78 +108,83 @@ function notifyDeleteError(error, dependencyMessage, fallbackMessage) {
 
 export const useLigaLogic = () => {
   const { user } = useAuthStore();
-  const [loading, setLoading] = useState(!ligaCache.isFetched);
-  const [leagueData, setLeagueData] = useState(ligaCache.leagueData);
-  const [allDivisions, setAllDivisions] = useState(ligaCache.allDivisions);
-  const [referees, setReferees] = useState(ligaCache.referees);
+  const userId = user?.id || null;
+  const isCacheValidForUser = Boolean(
+    userId && ligaCache.isFetched && ligaCache.userId === userId,
+  );
+
+  const [loading, setLoading] = useState(!isCacheValidForUser);
+  const [leagueData, setLeagueData] = useState(
+    isCacheValidForUser ? ligaCache.leagueData : null,
+  );
+  const [allDivisions, setAllDivisions] = useState(
+    isCacheValidForUser ? ligaCache.allDivisions : [],
+  );
+  const [referees, setReferees] = useState(
+    isCacheValidForUser ? ligaCache.referees : [],
+  );
+  const requestSequenceRef = useRef(0);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const fetchData = useCallback(async () => {
-    try {
-      if (!ligaCache.isFetched) {
-        setLoading(true);
-      }
+    const requestId = ++requestSequenceRef.current;
 
-      if (!user?.id) return;
-
-      const { data: league, error: leagueError } = await supabase
-        .from("leagues")
-        .select("*")
-        .eq("owner_id", user.id)
-        .single();
-
-      if (leagueError && leagueError.code !== "PGRST116") throw leagueError;
-
-      if (!league) {
-        ligaCache = {
-          isFetched: true,
-          leagueData: null,
-          allDivisions: [],
-          referees: [],
-        };
+    if (!userId) {
+      if (isMountedRef.current) {
         setLeagueData(null);
         setAllDivisions([]);
         setReferees([]);
         setLoading(false);
+      }
+      return;
+    }
+
+    const cacheMatchesUser =
+      ligaCache.isFetched && ligaCache.userId === userId;
+    if (!cacheMatchesUser) {
+      setLoading(true);
+    }
+
+    try {
+      const bundle =
+        inFlightLigaRequest?.userId === userId
+          ? await inFlightLigaRequest.promise
+          : await fetchLigaBundle(userId);
+
+      if (
+        !bundle ||
+        !isMountedRef.current ||
+        requestId !== requestSequenceRef.current
+      ) {
         return;
       }
 
-      const [{ data: divisions, error: divError }, { data: refs, error: refError }] =
-        await Promise.all([
-        supabase
-          .from("divisions")
-          .select("*")
-          .eq("league_id", league.id)
-          .order("id", { ascending: true }),
-        supabase
-          .from("referees")
-          .select("*")
-          .eq("league_id", league.id)
-          .order("created_at", { ascending: false }),
-      ]);
-
-      if (divError) throw divError;
-      if (refError) throw refError;
-
-      ligaCache = {
-        isFetched: true,
-        leagueData: league,
-        allDivisions: divisions || [],
-        referees: refs || [],
-      };
-
-      setLeagueData(ligaCache.leagueData);
-      setAllDivisions(ligaCache.allDivisions);
-      setReferees(ligaCache.referees);
+      ligaCache = bundle;
+      setLeagueData(bundle.leagueData);
+      setAllDivisions(bundle.allDivisions);
+      setReferees(bundle.referees);
     } catch (error) {
+      if (!isMountedRef.current || requestId !== requestSequenceRef.current) {
+        return;
+      }
       console.error("Error cargando datos:", error);
-      alert("Error al cargar la información de la liga.");
+      notify.error("Error al cargar la información de la liga.");
     } finally {
-      setLoading(false);
+      if (isMountedRef.current && requestId === requestSequenceRef.current) {
+        setLoading(false);
+      }
     }
-  }, [user?.id]);
+  }, [userId]);
 
   useEffect(() => {
-    fetchData();
+    void fetchData();
   }, [fetchData]);
 
   const handleUpdateLeague = async (updates) => {
@@ -110,12 +199,14 @@ export const useLigaLogic = () => {
       if (error) throw error;
 
       const updatedInfo = { ...leagueData, ...savedLeague };
-      ligaCache.leagueData = updatedInfo;
+      if (ligaCache.userId === userId) {
+        ligaCache.leagueData = updatedInfo;
+      }
       setLeagueData(updatedInfo);
       return true;
     } catch (error) {
       console.error(error);
-      alert("Error al actualizar liga");
+      notify.error("Error al actualizar la liga.");
       return false;
     }
   };
@@ -129,6 +220,7 @@ export const useLigaLogic = () => {
         .single();
 
       if (error) throw error;
+      invalidateHomeDashboardCache();
       return true;
     } catch (error) {
       console.error(error);
@@ -147,6 +239,7 @@ export const useLigaLogic = () => {
         .select("id")
         .single();
       if (error) throw error;
+      invalidateHomeDashboardCache();
       return true;
     } catch (error) {
       console.error(error);
@@ -165,6 +258,7 @@ export const useLigaLogic = () => {
         .select("id")
         .single();
       if (error) throw error;
+      invalidateHomeDashboardCache();
       return true;
     } catch (error) {
       notifyDeleteError(
@@ -193,8 +287,12 @@ export const useLigaLogic = () => {
 
       if (error) throw error;
 
-      ligaCache.allDivisions = [...allDivisions, data];
-      setAllDivisions(ligaCache.allDivisions);
+      const nextDivisions = [...allDivisions, data];
+      if (ligaCache.userId === userId) {
+        ligaCache.allDivisions = nextDivisions;
+      }
+      setAllDivisions(nextDivisions);
+      invalidateHomeDashboardCache();
       return true;
     } catch (error) {
       console.error("Error al crear división:", error);
@@ -219,10 +317,14 @@ export const useLigaLogic = () => {
 
       if (error) throw error;
 
-      ligaCache.allDivisions = allDivisions.map((division) =>
-        division.id === id ? data : division
+      const nextDivisions = allDivisions.map((division) =>
+        division.id === id ? data : division,
       );
-      setAllDivisions(ligaCache.allDivisions);
+      if (ligaCache.userId === userId) {
+        ligaCache.allDivisions = nextDivisions;
+      }
+      setAllDivisions(nextDivisions);
+      invalidateHomeDashboardCache();
       return true;
     } catch (error) {
       console.error("Error al editar división:", error);
@@ -235,8 +337,12 @@ export const useLigaLogic = () => {
     try {
       await deleteDivisionById(id, leagueData.id);
 
-      ligaCache.allDivisions = allDivisions.filter((division) => division.id !== id);
-      setAllDivisions(ligaCache.allDivisions);
+      const nextDivisions = allDivisions.filter((division) => division.id !== id);
+      if (ligaCache.userId === userId) {
+        ligaCache.allDivisions = nextDivisions;
+      }
+      setAllDivisions(nextDivisions);
+      invalidateHomeDashboardCache();
       return true;
     } catch (error) {
       notifyDeleteError(
@@ -258,11 +364,16 @@ export const useLigaLogic = () => {
 
       if (error) throw error;
 
-      ligaCache.referees = [data, ...referees];
-      setReferees(ligaCache.referees);
+      const nextReferees = [data, ...referees];
+      if (ligaCache.userId === userId) {
+        ligaCache.referees = nextReferees;
+      }
+      setReferees(nextReferees);
+      return true;
     } catch (error) {
       console.error(error);
-      alert("Error al agregar árbitro");
+      notify.error("Error al agregar árbitro.");
+      return false;
     }
   };
 
@@ -275,13 +386,18 @@ export const useLigaLogic = () => {
 
       if (error) throw error;
 
-      ligaCache.referees = referees.map((referee) =>
-        referee.id === id ? { ...referee, ...refereeData } : referee
+      const nextReferees = referees.map((referee) =>
+        referee.id === id ? { ...referee, ...refereeData } : referee,
       );
-      setReferees(ligaCache.referees);
+      if (ligaCache.userId === userId) {
+        ligaCache.referees = nextReferees;
+      }
+      setReferees(nextReferees);
+      return true;
     } catch (error) {
       console.error(error);
-      alert("Error al editar árbitro");
+      notify.error("Error al editar árbitro.");
+      return false;
     }
   };
 
@@ -290,11 +406,16 @@ export const useLigaLogic = () => {
       const { error } = await supabase.from("referees").delete().eq("id", id);
       if (error) throw error;
 
-      ligaCache.referees = referees.filter((referee) => referee.id !== id);
-      setReferees(ligaCache.referees);
+      const nextReferees = referees.filter((referee) => referee.id !== id);
+      if (ligaCache.userId === userId) {
+        ligaCache.referees = nextReferees;
+      }
+      setReferees(nextReferees);
+      return true;
     } catch (error) {
       console.error(error);
-      alert("Error al eliminar árbitro");
+      notify.error("Error al eliminar árbitro.");
+      return false;
     }
   };
 

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { supabase } from "../lib/supabase/browserClient.js";
 
+const FRESH_TTL_MS = 20_000;
 let latestStructureRequest = 0;
 
 export const useDivisionStore = create(
@@ -12,16 +13,30 @@ export const useDivisionStore = create(
       divisiones: [],
       selectedDivision: null,
       isLoading: false,
+      lastFetchedAt: 0,
 
       // ACCIONES
-      fetchDivisiones: async () => {
+      fetchDivisiones: async ({ force = false, silent = false } = {}) => {
+        const currentState = get();
+        if (
+          !force &&
+          currentState.divisiones.length > 0 &&
+          Date.now() - (currentState.lastFetchedAt || 0) < FRESH_TTL_MS
+        ) {
+          return true;
+        }
+
         const requestId = ++latestStructureRequest;
-        set({ isLoading: true });
+        const shouldShowLoading = !silent && currentState.divisiones.length === 0;
+        if (shouldShowLoading) {
+          set({ isLoading: true });
+        }
+
         try {
           const { data: { user } } = await supabase.auth.getUser();
           if (!user) {
             if (requestId === latestStructureRequest) {
-              set({ categorias: [], divisiones: [], selectedDivision: null });
+              set({ categorias: [], divisiones: [], selectedDivision: null, lastFetchedAt: 0 });
             }
             return false;
           }
@@ -48,14 +63,21 @@ export const useDivisionStore = create(
 
           if (requestId === latestStructureRequest) {
             const selectedDivision = divData.find(d => d.id === get().selectedDivision?.id) ?? divData[0] ?? null;
-            set({ categorias: catData, divisiones: divData, selectedDivision });
+            set({
+              categorias: catData,
+              divisiones: divData,
+              selectedDivision,
+              lastFetchedAt: Date.now(),
+            });
           }
           return true;
         } catch (error) {
           console.error("Error cargando estructura:", error.message);
           return false;
         } finally {
-          if (requestId === latestStructureRequest) set({ isLoading: false });
+          if (requestId === latestStructureRequest && shouldShowLoading) {
+            set({ isLoading: false });
+          }
         }
       },
 
@@ -81,12 +103,23 @@ export const useDivisionStore = create(
 
       resetStore: () => {
         latestStructureRequest++;
-        set({ categorias: [], divisiones: [], selectedDivision: null, isLoading: false });
+        set({
+          categorias: [],
+          divisiones: [],
+          selectedDivision: null,
+          isLoading: false,
+          lastFetchedAt: 0,
+        });
       }
     }),
     {
       name: 'division-storage',
       skipHydration: true,
+      partialize: (state) => ({
+        categorias: state.categorias,
+        divisiones: state.divisiones,
+        selectedDivision: state.selectedDivision,
+      }),
     }
   )
 );

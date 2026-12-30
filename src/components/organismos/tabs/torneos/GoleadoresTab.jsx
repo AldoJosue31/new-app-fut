@@ -10,6 +10,7 @@ import { StandingsJornadaSelector } from './StandingsJornadaSelector';
 import { useTorneoGoleadoresLogic } from '../../../../hooks/useTorneoGoleadoresLogic';
 import { Skeleton } from '../../../atomos/Skeleton';
 import { updateTournamentFieldsService } from '../../../../services/torneos';
+import { notify } from '../../../../lib/notifications/notify';
 
 const DEFAULT_SKELETON_ROW_COUNT = 6;
 
@@ -79,20 +80,17 @@ export const GoleadoresTab = ({
     goalEventsProp: goalEvents,
   });
 
-  const [showSkeleton, setShowSkeleton] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(() => Boolean(isLoading));
 
   useEffect(() => {
     if (isLoading) {
       setShowSkeleton(true);
-      return;
+      return undefined;
     }
 
-    const timer = setTimeout(() => {
-      setShowSkeleton(false);
-    }, 300);
-
-    return () => clearTimeout(timer);
-  }, [isLoading, selectedJornadaView]);
+    setShowSkeleton(false);
+    return undefined;
+  }, [isLoading]);
 
   useLayoutEffect(() => {
     if (!showSkeleton) return undefined;
@@ -157,7 +155,7 @@ export const GoleadoresTab = ({
       if (onRefresh) onRefresh();
     } catch (error) {
       console.error(error);
-      alert('No se pudo actualizar el estado.');
+      notify.error('No se pudo actualizar el estado.');
     } finally {
       setUpdating(false);
     }

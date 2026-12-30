@@ -23,28 +23,41 @@ import { getTopScorersService } from "../../services/estadisticas";
 import {
   buildTournamentPath,
   parseTournamentRoute,
+  resolveVisibleTournamentId,
 } from "../../lib/navigation/tournamentRoutes.js";
 
-const TorneoDefinicionTab = lazy(() =>
-  import("../organismos/tabs/torneos/TorneoDefinicionTab").then((module) => ({
-    default: module.TorneoDefinicionTab,
-  })),
-);
-const TorneoJornadasTab = lazy(() =>
-  import("../organismos/tabs/torneos/TorneoJornadasTab").then((module) => ({
-    default: module.TorneoJornadasTab,
-  })),
-);
-const TorneosStandingsTab = lazy(() =>
-  import("../organismos/tabs/torneos/TorneosStandingsTab").then((module) => ({
-    default: module.TorneosStandingsTab,
-  })),
-);
-const GoleadoresTab = lazy(() =>
-  import("../organismos/tabs/torneos/GoleadoresTab").then((module) => ({
-    default: module.GoleadoresTab,
-  })),
-);
+const TOURNAMENT_TAB_IMPORTERS = {
+  definir: () =>
+    import("../organismos/tabs/torneos/TorneoDefinicionTab").then((module) => ({
+      default: module.TorneoDefinicionTab,
+    })),
+  jornadas: () =>
+    import("../organismos/tabs/torneos/TorneoJornadasTab").then((module) => ({
+      default: module.TorneoJornadasTab,
+    })),
+  standings: () =>
+    import("../organismos/tabs/torneos/TorneosStandingsTab").then((module) => ({
+      default: module.TorneosStandingsTab,
+    })),
+  goleadores: () =>
+    import("../organismos/tabs/torneos/GoleadoresTab").then((module) => ({
+      default: module.GoleadoresTab,
+    })),
+};
+
+export const preloadTournamentTab = (tabId) => {
+  const loader = TOURNAMENT_TAB_IMPORTERS[tabId];
+  if (loader) void loader().catch(() => {});
+};
+
+export const preloadTournamentTabs = () => {
+  Object.keys(TOURNAMENT_TAB_IMPORTERS).forEach(preloadTournamentTab);
+};
+
+const TorneoDefinicionTab = lazy(TOURNAMENT_TAB_IMPORTERS.definir);
+const TorneoJornadasTab = lazy(TOURNAMENT_TAB_IMPORTERS.jornadas);
+const TorneosStandingsTab = lazy(TOURNAMENT_TAB_IMPORTERS.standings);
+const GoleadoresTab = lazy(TOURNAMENT_TAB_IMPORTERS.goleadores);
 
 function TournamentTabIcon({ children }) {
   return (
@@ -157,7 +170,11 @@ export function TorneosTemplate({
   const resetSetupDraftRef = useRef(onResetSetupDraft);
   const canResetOnUnmountRef = useRef(false);
   const visibleDivisionId = routeDivisionId || currentDivisionId;
-  const visibleTournamentId = activeTournament?.id || routeTournamentId;
+  const visibleTournamentId = resolveVisibleTournamentId({
+    activeTournamentId: activeTournament?.id,
+    routeTournamentId,
+    isLoadingData,
+  });
   const getTorneosPath = useCallback(
     (
       nextTabId,
@@ -203,6 +220,17 @@ export function TorneosTemplate({
   }, []);
 
   useEffect(() => {
+    if (typeof window.requestIdleCallback === "function") {
+      const idleId = window.requestIdleCallback(() => preloadTournamentTabs(), {
+        timeout: 1500,
+      });
+      return () => window.cancelIdleCallback(idleId);
+    }
+    const timerId = window.setTimeout(preloadTournamentTabs, 180);
+    return () => window.clearTimeout(timerId);
+  }, []);
+
+  useEffect(() => {
     activeTournamentRef.current = activeTournament;
     resetSetupDraftRef.current = onResetSetupDraft;
   }, [activeTournament, onResetSetupDraft]);
@@ -244,6 +272,16 @@ export function TorneosTemplate({
       return;
     }
 
+    if (
+      routeDivisionId &&
+      !isLoadingData &&
+      !activeTournament &&
+      routeTournamentId
+    ) {
+      navigateWithinTournament(getTorneosPath(activeTab), { replace: true });
+      return;
+    }
+
     if (tournamentRoute.needsRouteCleanup) {
       navigateWithinTournament(getTorneosPath(activeTab), { replace: true });
       return;
@@ -259,12 +297,21 @@ export function TorneosTemplate({
   const isPreparingActiveTab = isLoadingData && activeTournament && participatingIds.length > 0 && participatingTeamsObj.length === 0;
 
   const [goleadores, setGoleadores] = useState([]);
+  const loadedGoleadoresKeyRef = useRef("");
   const headerMeasureRef = useRef(null);
   const [headerHeight, setHeaderHeight] = useState(118);
 
-  const fetchGoleadores = useCallback(async ({ signal = null } = {}) => {
+  const goleadoresCacheKey = activeTournament?.id
+    ? `${activeTournament.id}:${Array.isArray(partidos) ? partidos.length : 0}`
+    : "";
+
+  const fetchGoleadores = useCallback(async ({ signal = null, force = false } = {}) => {
     if (!activeTournament?.id) {
+      loadedGoleadoresKeyRef.current = "";
       setGoleadores([]);
+      return;
+    }
+    if (!force && loadedGoleadoresKeyRef.current === goleadoresCacheKey) {
       return;
     }
     try {
@@ -274,13 +321,14 @@ export function TorneosTemplate({
         signal,
       });
       if (signal?.aborted) return;
+      loadedGoleadoresKeyRef.current = goleadoresCacheKey;
       setGoleadores(data || []);
     } catch (err) {
       if (signal?.aborted) return;
       console.error("Error obteniendo goleadores:", getErrorDetails(err));
       setGoleadores([]);
     }
-  }, [activeTournament?.id]);
+  }, [activeTournament?.id, goleadoresCacheKey]);
 
   useEffect(() => {
     if (!["definir", "goleadores"].includes(activeTab)) return;
@@ -330,6 +378,7 @@ export function TorneosTemplate({
       tabs={TOURNAMENT_TAB_LIST}
       activeTab={activeTab}
       setActiveTab={handleTabChange}
+      onTabPreload={preloadTournamentTab}
       ariaLabel="Vistas del torneo"
     />
   );
@@ -470,10 +519,11 @@ export function TorneosTemplate({
                     estadisticas={standings} 
                     reglas={reglas}
                     partidos={partidos}
+                    jornadas={activeTournament?.jornadas || []}
                     isLoading={isLoadingData}
                     onRefresh={() => {
                       if (refreshStandings) refreshStandings();
-                      fetchGoleadores();
+                      fetchGoleadores({ force: true });
                     }}
                 />
               ) : (
@@ -492,11 +542,12 @@ export function TorneosTemplate({
                    goleadores={goleadores}
                    partidos={partidos}
                    equipos={participatingTeamsObj}
+                   jornadas={activeTournament?.jornadas || []}
                    reglas={reglas}
                    isPublic={false}
                    onRefresh={() => {
                      if (refreshStandings) refreshStandings();
-                     fetchGoleadores();
+                     fetchGoleadores({ force: true });
                    }}
                 />
               ) : (

@@ -318,10 +318,16 @@ export const EquiposTemplate = ({
   const teamGridLayersReadyRef = useRef(false);
   const invitationRequestSequenceRef = useRef(0);
   const basicInvitationGenerationRef = useRef(false);
+  const visibleTeamIdSetRef = useRef(new Set());
+  const loadDelegateInvitationsRef = useRef(null);
 
   useEffect(() => {
     pendingTeamFilterRef.current = "all";
     setTeamFilter("all");
+    setIsInvitationsModalOpen(false);
+    setIsGlobalRequestsOpen(false);
+    setIsTransferModalOpen(false);
+    setTeamToTransfer(null);
   }, [visibleDivisionId]);
 
   const showToast = (msg, type = "success") =>
@@ -370,14 +376,16 @@ export const EquiposTemplate = ({
         invitationsInitialLoading));
   const teamsDivisionKey = String(visibleDivisionId ?? "");
   const hasLoadedTeamCards = loadedTeamsDivisionId === teamsDivisionKey;
-  if (!teamCardsLoading && !hasLoadedTeamCards) {
-    setLoadedTeamsDivisionId(teamsDivisionKey);
-  }
+  useLayoutEffect(() => {
+    if (!teamCardsLoading && !hasLoadedTeamCards) {
+      setLoadedTeamsDivisionId(teamsDivisionKey);
+    }
+  }, [hasLoadedTeamCards, teamCardsLoading, teamsDivisionKey]);
   const showTeamSkeletons = loading || (teamCardsLoading && !hasLoadedTeamCards);
   const isDivisionContentReady =
     !teamCardsLoading &&
     Boolean(division) &&
-    String(division?.id || "") === String(routeDivisionId || "");
+    String(division?.id || "") === String(visibleDivisionId || "");
 
   useDivisionNavigationCompletion({
     divisionId: division?.id,
@@ -688,8 +696,20 @@ export const EquiposTemplate = ({
   }, [delegateInvitations, invitationStatusClock]);
 
   useEffect(() => {
+    visibleTeamIdSetRef.current = new Set(visibleTeamIds.map((id) => String(id)));
+  }, [visibleTeamIds]);
 
-    const visibleTeamIdSet = new Set(visibleTeamIds.map((id) => String(id)));
+  useEffect(() => {
+    loadDelegateInvitationsRef.current = loadDelegateInvitations;
+  }, [loadDelegateInvitations]);
+
+  const hasVisibleTeamIds = visibleTeamIds.length > 0;
+
+  useEffect(() => {
+    if (isDelegateView || !hasVisibleTeamIds) {
+      return undefined;
+    }
+
     let refreshTimeoutId;
     let isActive = true;
 
@@ -697,11 +717,16 @@ export const EquiposTemplate = ({
       if (!isActive) return;
 
       const changedTeamId = payload.new?.team_id || payload.old?.team_id;
-      if (changedTeamId && !visibleTeamIdSet.has(String(changedTeamId))) return;
+      if (
+        changedTeamId &&
+        !visibleTeamIdSetRef.current.has(String(changedTeamId))
+      ) {
+        return;
+      }
 
       window.clearTimeout(refreshTimeoutId);
       refreshTimeoutId = window.setTimeout(() => {
-        loadDelegateInvitations({ silent: true });
+        loadDelegateInvitationsRef.current?.({ silent: true });
       }, 120);
     };
 
@@ -716,24 +741,14 @@ export const EquiposTemplate = ({
         },
         refreshFromRealtime
       )
-      .subscribe((status) => {
-        if (!isActive) return;
-
-        if (status === "SUBSCRIBED") {
-          loadDelegateInvitations({ silent: true });
-        }
-      });
+      .subscribe();
 
     return () => {
       isActive = false;
       window.clearTimeout(refreshTimeoutId);
       supabase.removeChannel(channel);
     };
-  }, [
-    loadDelegateInvitations,
-    visibleDivisionId,
-    visibleTeamIds,
-  ]);
+  }, [hasVisibleTeamIds, isDelegateView, visibleDivisionId]);
 
   useEffect(() => {
     if (!isInvitationsModalOpen || !invitationsError) return undefined;
@@ -894,7 +909,7 @@ export const EquiposTemplate = ({
   useEffect(() => {
     if (!routeDivisionId && division?.id && !isDelegateView) {
       navigate(getEquiposPath(teamId, initialView), {
-        clientOnly: isCreateRoute,
+        clientOnly: true,
         replace: true,
         preventScrollReset: true,
       });
@@ -903,11 +918,40 @@ export const EquiposTemplate = ({
     division?.id,
     getEquiposPath,
     initialView,
-    isCreateRoute,
     isDelegateView,
     navigate,
     routeDivisionId,
     teamId,
+  ]);
+
+  useEffect(() => {
+    if (
+      !isDelegateView &&
+      !loading &&
+      !teamCardsLoading &&
+      !isCreateRoute &&
+      teamId &&
+      division &&
+      String(division.id) === String(visibleDivisionId) &&
+      !teamFromUrl
+    ) {
+      navigate(getEquiposPath(), {
+        clientOnly: true,
+        replace: true,
+        preventScrollReset: true,
+      });
+    }
+  }, [
+    division,
+    getEquiposPath,
+    isCreateRoute,
+    isDelegateView,
+    loading,
+    navigate,
+    teamCardsLoading,
+    teamFromUrl,
+    teamId,
+    visibleDivisionId,
   ]);
 
   useEffect(() => {

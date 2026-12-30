@@ -181,3 +181,13 @@ export const buildTournamentDivisionSwitchPath = ({
     tab: tournamentRoute.tab || "definir",
   });
 };
+
+export const resolveVisibleTournamentId = ({
+  activeTournamentId,
+  routeTournamentId,
+  isLoadingData,
+} = {}) => {
+  if (hasSegment(activeTournamentId)) return String(activeTournamentId);
+  if (isLoadingData && hasSegment(routeTournamentId)) return String(routeTournamentId);
+  return "";
+};

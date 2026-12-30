@@ -16,7 +16,7 @@ const exampleStandings = exampleTeams.map((name, index) => ({ id: index, nombre:
 const exampleScorers = ['Mateo García', 'Luis Romero', 'Daniel Cruz', 'Diego Ruiz', 'Juan Torres'].map((name, index) => ({ id: index, first_name: name.split(' ')[0], last_name: name.split(' ')[1], team_name: exampleTeams[index], goals: 12 - index * 2 }));
 const exportLabels = { standings: 'Tabla general', goleadores: 'Goleadores' };
 
-export function LigaSponsorsTab({ league }) {
+export function LigaSponsorsTab({ active = true, league }) {
   const leagueId = league.id;
   const theme = useTheme();
   const [sponsors, setSponsors] = useState([]);
@@ -133,6 +133,8 @@ export function LigaSponsorsTab({ league }) {
     finally { setBusy(false); setDragged(null); }
   };
 
+  if (!active) return null;
+
   return (
     <Workspace $hasDrafts={Boolean(dirtyTypes.length && !form)}>
       <header className="heading">
@@ -227,8 +229,10 @@ function SponsorBarsPreview({ league, dark, story, bands }) {
   });
 
   useEffect(() => {
+    const element = area.current;
+    if (!element || typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(([entry]) => setWidth(Math.max(1, entry.contentRect.width)));
-    observer.observe(area.current);
+    observer.observe(element);
     return () => observer.disconnect();
   }, []);
 
@@ -258,8 +262,11 @@ function ExpandedBarsPreview({ league, dark, story, bands, onClose }) {
   const dialog = useRef(null);
   useEffect(() => {
     const element = dialog.current;
-    element.showModal();
-    return () => element.close();
+    if (!element) return undefined;
+    if (!element.open) element.showModal();
+    return () => {
+      if (element.open) element.close();
+    };
   }, []);
   return <BarsPreviewDialog ref={dialog} aria-labelledby="sponsor-expanded-title" onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <header><div><h3 id="sponsor-expanded-title">Vista previa de las barras</h3><p>Revisa la distribución y el espacio entre cada logo.</p></div><button type="button" onClick={onClose} aria-label="Cerrar vista previa"><RiCloseLine /></button></header>
@@ -292,8 +299,11 @@ function SponsorPreview({ league, exportType, dark, story, bands }) {
   const area = useRef(null);
   const [width, setWidth] = useState(320);
   useEffect(() => {
+    const element = area.current;
+    if (!element || typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(([entry]) => setWidth(Math.min(story ? 370 : 460, entry.contentRect.width)));
-    observer.observe(area.current); return () => observer.disconnect();
+    observer.observe(element);
+    return () => observer.disconnect();
   }, [story]);
   const scale = width / 1080;
   const Layout = exportType === 'standings' ? StandingsExportLayout : GoleadoresExportLayout;

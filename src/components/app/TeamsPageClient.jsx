@@ -29,7 +29,9 @@ export default function TeamsPageClient({
       ? ""
       : `${window.location.pathname}${window.location.search}`;
   const isClientRouteOverrideCurrent =
-    clientRouteOverride?.href === browserHref;
+    clientRouteOverride?.href === browserHref &&
+    clientRouteOverride?.sourcePathname === pathname &&
+    clientRouteOverride?.sourceRouteDivisionId === routeDivisionId;
   const clientRoute = isClientRouteOverrideCurrent
     ? clientRouteOverride.route
     : routeFromPathname;
@@ -39,17 +41,19 @@ export default function TeamsPageClient({
 
   useEffect(() => {
     const restoreBrowserRoute = () => {
-      const { pathname, search } = window.location;
+      const { pathname: locPathname, search } = window.location;
       setClientRouteOverride({
-        href: `${pathname}${search}`,
+        href: `${locPathname}${search}`,
         initialView: sanitizeTeamDetailView(new URLSearchParams(search).get("view")),
-        route: parseTeamsPathname(pathname),
+        route: parseTeamsPathname(locPathname),
+        sourcePathname: pathname,
+        sourceRouteDivisionId: routeDivisionId,
       });
     };
 
     window.addEventListener("popstate", restoreBrowserRoute);
     return () => window.removeEventListener("popstate", restoreBrowserRoute);
-  }, []);
+  }, [pathname, routeDivisionId]);
 
   const navigate = useCallback(
     (
@@ -73,6 +77,8 @@ export default function TeamsPageClient({
           href: `${url.pathname}${url.search}`,
           initialView: sanitizeTeamDetailView(url.searchParams.get("view")),
           route,
+          sourcePathname: pathname,
+          sourceRouteDivisionId: routeDivisionId,
         });
         const historyMethod = replace ? "replaceState" : "pushState";
         const nativeHistoryMethod =
@@ -98,7 +104,7 @@ export default function TeamsPageClient({
         router.push(href, options);
       }
     },
-    [router],
+    [pathname, routeDivisionId, router],
   );
 
   return (

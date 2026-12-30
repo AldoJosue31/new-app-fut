@@ -1,9 +1,10 @@
 "use client";
 
-import React from "react";
+import React, { useCallback } from "react";
 import { TorneosTemplate } from "../components/template/TorneosTemplate";
 import { useTorneosLogic } from "../hooks/pages/useTorneosLogic"; 
 import { useDivisionNavigationCompletion } from "../hooks/useDivisionNavigationCompletion";
+import { invalidateHomeDashboardCache } from "../hooks/pages/useHomeDashboard";
 
 export function Torneos({
   jornadaId,
@@ -19,15 +20,26 @@ export function Torneos({
   const { state, actions, formData } = useTorneosLogic({
     routeDivisionId,
   });
+  const targetDivisionId = routeDivisionId || state.divisionId;
   const isDivisionContentReady =
     !state.isLoadingData &&
-    Boolean(state.divisionName) &&
-    String(state.divisionId || "") === String(routeDivisionId || "");
+    state.hasResolvedDivision &&
+    Boolean(targetDivisionId) &&
+    String(state.divisionId || "") === String(targetDivisionId);
 
   useDivisionNavigationCompletion({
-    divisionId: state.divisionId,
+    divisionId: targetDivisionId,
     isReady: isDivisionContentReady,
   });
+
+  const handleRefreshStandings = useCallback(
+    () => actions.refreshData({ silent: true }),
+    [actions],
+  );
+  const handleTournamentReset = useCallback(() => {
+    invalidateHomeDashboardCache();
+    return actions.refreshData({ silent: false });
+  }, [actions]);
 
   return (
     <TorneosTemplate
@@ -63,8 +75,8 @@ export function Torneos({
         onSubmit={actions.handleSubmit}
         setReglas={actions.setReglas}
         onApplyParticipants={actions.applyParticipants}
-        refreshStandings={actions.refreshData}
-        onTournamentReset={actions.refreshData}
+        refreshStandings={handleRefreshStandings}
+        onTournamentReset={handleTournamentReset}
         onResetSetupDraft={actions.resetDraftToLeagueRules}
     />
   );

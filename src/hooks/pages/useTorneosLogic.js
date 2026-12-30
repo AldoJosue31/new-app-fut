@@ -17,6 +17,7 @@ import {
   TOURNAMENT_RULES_DRAFT_STORAGE_KEY,
 } from "../../utils/storageKeys";
 import { notify } from "../../lib/notifications/notify";
+import { invalidateHomeDashboardCache } from "./useHomeDashboard";
 
 const getParsedLeagueConfig = (leagueData) => {
   if (!leagueData?.default_config) return {};
@@ -191,6 +192,7 @@ export const useTorneosLogic = ({ routeDivisionId } = {}) => {
   const [activeTournament, setActiveTournament] = useState(null);
   const [leagueData, setLeagueData] = useState(null); 
   const [divisionContext, setDivisionContext] = useState(null);
+  const [resolvedDivisionId, setResolvedDivisionId] = useState(null);
   const [allTeams, setAllTeams] = useState([]);
   const [participatingIds, setParticipatingIds] = useState([]); 
   const [hasAppliedParticipants, setHasAppliedParticipants] = useState(false);
@@ -202,6 +204,12 @@ export const useTorneosLogic = ({ routeDivisionId } = {}) => {
   const [form, setForm] = useState(createDefaultTournamentForm);
   const selectedDivisionRef = useRef(selectedDivision);
   const formRef = useRef(form);
+  const latestFetchIdRef = useRef(0);
+  const resolvedDivisionIdRef = useRef(null);
+  const isDivisionMismatch = Boolean(
+    activeDivisionId &&
+      String(resolvedDivisionId ?? "") !== String(activeDivisionId),
+  );
   const effectiveDivision =
     divisionContext ||
     (activeDivisionId && selectedDivision?.id !== activeDivisionId ? null : selectedDivision);
@@ -277,15 +285,27 @@ export const useTorneosLogic = ({ routeDivisionId } = {}) => {
     );
   }, [activeTournament, allTeams, form.minPlayersToRegister, hasAppliedParticipants, participatingIds]);
 
-  const fetchData = useCallback(async () => {
-    if (!activeDivisionId) {
+  const fetchData = useCallback(async ({ silent = false } = {}) => {
+    const requestId = ++latestFetchIdRef.current;
+    const targetDivisionId = activeDivisionId;
+
+    if (!targetDivisionId) {
+      resolvedDivisionIdRef.current = null;
+      setResolvedDivisionId(null);
       setIsLoadingData(false);
       return;
     }
-    
-    setIsLoadingData(true); 
+
+    const isSameResolvedDivision =
+      String(resolvedDivisionIdRef.current ?? "") === String(targetDivisionId);
+    if (!silent || !isSameResolvedDivision) {
+      setIsLoadingData(true);
+    }
+
     try {
-      const workspace = await getDivisionWorkspace(activeDivisionId);
+      const workspace = await getDivisionWorkspace(targetDivisionId);
+      if (requestId !== latestFetchIdRef.current) return;
+
       const selectedDivisionSnapshot = selectedDivisionRef.current;
       const resolvedDivision = workspace?.division || selectedDivisionSnapshot;
       const torneo = workspace?.activeTournament || null;
@@ -362,7 +382,7 @@ export const useTorneosLogic = ({ routeDivisionId } = {}) => {
       } else {
         setStandings([]);
         setPartidos([]);
-        const storedIds = readStoredTournamentParticipants(activeDivisionId);
+        const storedIds = readStoredTournamentParticipants(targetDivisionId);
         setHasAppliedParticipants(storedIds !== null);
 
         if (storedIds !== null) {
@@ -381,12 +401,26 @@ export const useTorneosLogic = ({ routeDivisionId } = {}) => {
         }
       }
 
+      resolvedDivisionIdRef.current = targetDivisionId;
+      setResolvedDivisionId(targetDivisionId);
     } catch (error) {
+      if (requestId !== latestFetchIdRef.current) return;
       console.error("Error fetching data:", error);
-      setDivisionContext(null);
+      if (String(resolvedDivisionIdRef.current ?? "") !== String(targetDivisionId)) {
+        setDivisionContext(null);
+        setActiveTournament(null);
+        setAllTeams([]);
+        setParticipatingIds([]);
+        setStandings([]);
+        setPartidos([]);
+      }
+      resolvedDivisionIdRef.current = targetDivisionId;
+      setResolvedDivisionId(targetDivisionId);
       showToast("Error al cargar datos: " + error.message, "error");
     } finally {
-      setIsLoadingData(false);
+      if (requestId === latestFetchIdRef.current) {
+        setIsLoadingData(false);
+      }
     }
   }, [activeDivisionId, setDivision]);
 
@@ -580,6 +614,7 @@ export const useTorneosLogic = ({ routeDivisionId } = {}) => {
       }, fixtureData);
 
       writeStoredTournamentParticipants(effectiveDivision.id, null);
+      invalidateHomeDashboardCache();
       showToast("¡Torneo iniciado correctamente!", "success");
       await fetchData(); 
 
@@ -594,15 +629,16 @@ export const useTorneosLogic = ({ routeDivisionId } = {}) => {
   return {
     state: {
       loading,
-      isLoadingData,
-      activeTournament,
+      isLoadingData: isLoadingData || isDivisionMismatch,
+      hasResolvedDivision: !isDivisionMismatch && !isLoadingData,
+      activeTournament: isDivisionMismatch ? null : activeTournament,
       leagueData, 
-      allTeams,
-      participatingIds,
-      standings,
-      partidos,
-      divisionId: effectiveDivision?.id || activeDivisionId,
-      divisionName: effectiveDivision?.name
+      allTeams: isDivisionMismatch ? [] : allTeams,
+      participatingIds: isDivisionMismatch ? [] : participatingIds,
+      standings: isDivisionMismatch ? [] : standings,
+      partidos: isDivisionMismatch ? [] : partidos,
+      divisionId: isDivisionMismatch ? activeDivisionId : (effectiveDivision?.id || activeDivisionId),
+      divisionName: isDivisionMismatch ? "" : effectiveDivision?.name
     },
     actions: {
       handleSubmit, 

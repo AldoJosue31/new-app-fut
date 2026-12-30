@@ -15,6 +15,7 @@ import { useTorneoStandingsLogic } from '../../../../hooks/useTorneoStandingsLog
 import { getStandingsViewStorageKey } from '../../../../hooks/useTorneoStandingsLogic';
 import { updateTournamentFieldsService } from '../../../../services/torneos';
 import { useAuthStore } from '../../../../store/AuthStore';
+import { notify } from '../../../../lib/notifications/notify';
 
 export const TorneosStandingsTab = ({
   torneo = {},
@@ -39,7 +40,7 @@ export const TorneosStandingsTab = ({
   const [selectedJornadaView, setSelectedJornadaView] = useState('recent');
 
   useEffect(() => {
-    if (onRefresh && !isPublic) {
+    if (onRefresh && !isPublic && !isLoading) {
       onRefresh();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -94,7 +95,7 @@ export const TorneosStandingsTab = ({
   });
 
   const isDataLoading = isLoading || isCalculating;
-  const [showSkeleton, setShowSkeleton] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(() => Boolean(isDataLoading));
   const tournamentConfig = useMemo(() => {
     if (typeof torneo?.config === 'string') {
       try {
@@ -129,15 +130,12 @@ export const TorneosStandingsTab = ({
   useEffect(() => {
     if (isDataLoading) {
       setShowSkeleton(true);
-      return;
+      return undefined;
     }
 
-    const timer = setTimeout(() => {
-      setShowSkeleton(false);
-    }, 300);
-
-    return () => clearTimeout(timer);
-  }, [isDataLoading, selectedJornadaView]);
+    setShowSkeleton(false);
+    return undefined;
+  }, [isDataLoading]);
 
   const handleTogglePublic = async () => {
     if (updating) return;
@@ -151,7 +149,7 @@ export const TorneosStandingsTab = ({
         
     } catch (error) {
         console.error("Error updating public status:", error);
-        alert("No se pudo actualizar el estado del enlace.");
+        notify.error("No se pudo actualizar el estado del enlace.");
     } finally {
         setUpdating(false);
     }

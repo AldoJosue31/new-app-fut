@@ -27,7 +27,9 @@ export default function TournamentsPageClient({
       ? ""
       : `${window.location.pathname}${window.location.search}`;
   const isClientRouteOverrideCurrent =
-    clientRouteOverride?.href === browserHref;
+    clientRouteOverride?.href === browserHref &&
+    clientRouteOverride?.sourcePathname === pathname &&
+    clientRouteOverride?.sourceRouteDivisionId === routeDivisionId;
   const clientRoute = isClientRouteOverrideCurrent
     ? clientRouteOverride.route
     : routeFromPathname;
@@ -41,11 +43,13 @@ export default function TournamentsPageClient({
         href: `${window.location.pathname}${window.location.search}`,
         pathname: window.location.pathname,
         route: parseTournamentPathname(window.location.pathname),
+        sourcePathname: pathname,
+        sourceRouteDivisionId: routeDivisionId,
       });
     };
     window.addEventListener("popstate", restoreBrowserRoute);
     return () => window.removeEventListener("popstate", restoreBrowserRoute);
-  }, []);
+  }, [pathname, routeDivisionId]);
 
   const navigate = useCallback(
     (
@@ -68,6 +72,8 @@ export default function TournamentsPageClient({
           href: `${url.pathname}${url.search}`,
           pathname: url.pathname,
           route: parseTournamentPathname(url.pathname),
+          sourcePathname: pathname,
+          sourceRouteDivisionId: routeDivisionId,
         });
         const historyMethod = replace ? "replaceState" : "pushState";
         const nativeHistoryMethod =
@@ -93,7 +99,7 @@ export default function TournamentsPageClient({
         router.push(href, options);
       }
     },
-    [router],
+    [pathname, routeDivisionId, router],
   );
 
   return (

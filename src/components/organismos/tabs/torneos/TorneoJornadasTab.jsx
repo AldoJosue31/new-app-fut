@@ -464,7 +464,10 @@ export function TorneoJornadasTab({
   const selectedJornadaIdRef = useRef(null);
   const routeJornadaMatchesRequestRef = useRef(0);
   const tournamentDataLoadRef = useRef({ tournamentId: null, promise: null });
+  const loadGenerationRef = useRef(0);
   const fixtureEditorRequestRef = useRef(null);
+  const isTournamentSynced =
+    String(activeTournament?.id ?? "") === String(initialTournament?.id ?? "");
   const isEditorOpen = Boolean(fixtureEditor && fixtureEditor.tournamentId === activeTournament?.id);
   const editorData = isEditorOpen ? fixtureEditor.data : null;
   const FixturePreviewModal = isEditorOpen ? fixtureEditor.Component : null;
@@ -665,6 +668,13 @@ export function TorneoJornadasTab({
   };
 
   const loadTournamentData = async ({ preserveData = false } = {}) => {
+      const targetTournamentId = initialTournament?.id ?? activeTournament?.id;
+      if (!targetTournamentId) return;
+
+      const requestGeneration = ++loadGenerationRef.current;
+      const isCurrentGeneration = () =>
+        requestGeneration === loadGenerationRef.current;
+
       setLoading(true);
       if (!preserveData) {
         setJornadas([]);
@@ -675,18 +685,36 @@ export function TorneoJornadasTab({
       }
 
       try {
-        const [updatedMappings, tournamentMatches] = await Promise.all([
-          fetchTournamentConfig(),
-          fetchAllTournamentMatches(),
-        ]);
-        const jornadasResult = await fetchJornadas(
-          routeJornadaId,
-          tournamentMatches
-        );
-        const sortedJornadas = jornadasResult?.jornadas || [];
-        const selectedJornada = jornadasResult?.selectedJornada || null;
+        const [updatedMappings, tournamentMatches, rawJornadas] =
+          await Promise.all([
+            fetchTournamentConfig(targetTournamentId, isCurrentGeneration),
+            fetchAllTournamentMatches({
+              tournamentId: targetTournamentId,
+              isCurrent: isCurrentGeneration,
+            }),
+            getJornadas(targetTournamentId).catch((error) => {
+              console.error("Error fetchJornadas:", error);
+              return null;
+            }),
+          ]);
 
-        if (selectedJornada?.id) {
+        if (!isCurrentGeneration()) return;
+
+        let sortedJornadas = [];
+        let selectedJornada = null;
+        if (Array.isArray(rawJornadas)) {
+          sortedJornadas = sortJornadas(rawJornadas);
+          setJornadas(sortedJornadas);
+          const resolved = resolveSelectedJornada(
+            sortedJornadas,
+            routeJornadaId,
+            tournamentMatches,
+          );
+          selectedJornada = resolved.selectedJornada;
+          setCurrentJornadaIndex(resolved.selectedIndex);
+        }
+
+        if (selectedJornada?.id && isCurrentGeneration()) {
           await fetchCurrentJornadaMatches(
             selectedJornada.id,
             sortedJornadas,
@@ -696,24 +724,28 @@ export function TorneoJornadasTab({
           );
         }
       } finally {
-        setLoading(false);
+        if (isCurrentGeneration()) {
+          setLoading(false);
+        }
       }
   };
 
   const fetchAllTournamentMatches = async ({
     preserveOnError = false,
     throwOnError = false,
+    tournamentId = activeTournament.id,
+    isCurrent = () => true,
   } = {}) => {
-      const tournamentId = activeTournament.id;
       try {
           const data = await getAllMatchesByTournament(tournamentId);
+          if (!isCurrent()) return null;
           const matches = data || [];
           setTournamentMatchesSnapshot({ tournamentId, matches });
           setGlobalPendingMatches(resolveGlobalPendingMatches(matches));
           return matches;
       } catch (error) {
           console.error("Error fetchAllTournamentMatches:", error);
-          if (!preserveOnError) {
+          if (!preserveOnError && isCurrent()) {
             setTournamentMatchesSnapshot(null);
             setGlobalPendingMatches([]);
           }
@@ -722,9 +754,15 @@ export function TorneoJornadasTab({
       }
   };
 
-  const fetchTournamentConfig = async () => {
+  const fetchTournamentConfig = async (
+    tournamentId = activeTournament.id,
+    isCurrent = () => true,
+  ) => {
     try {
-      const nextConfig = await getTournamentConfigService(activeTournament.id);
+      const nextConfig = await getTournamentConfigService(tournamentId);
+      if (!isCurrent()) {
+        return { jornadaMappings: [], matchMappings: [] };
+      }
 
       const nextMappings = Array.isArray(nextConfig.repositionMappings)
         ? nextConfig.repositionMappings
@@ -736,13 +774,17 @@ export function TorneoJornadasTab({
       setRepositionMappings(nextMappings);
       setRepositionMatchMappings(nextMatchMappings);
 
-      setActiveTournament((prev) => ({
-        ...prev,
-        config: {
-          ...(prev?.config || {}),
-          ...nextConfig,
-        },
-      }));
+      setActiveTournament((prev) =>
+        String(prev?.id ?? "") === String(tournamentId)
+          ? {
+              ...prev,
+              config: {
+                ...(prev?.config || {}),
+                ...nextConfig,
+              },
+            }
+          : prev,
+      );
 
       return {
         jornadaMappings: nextMappings,
@@ -750,8 +792,10 @@ export function TorneoJornadasTab({
       };
     } catch (error) {
       console.error("Error fetchTournamentConfig:", error);
-      setRepositionMappings([]);
-      setRepositionMatchMappings([]);
+      if (isCurrent()) {
+        setRepositionMappings([]);
+        setRepositionMatchMappings([]);
+      }
       return {
         jornadaMappings: [],
         matchMappings: [],
@@ -911,7 +955,7 @@ export function TorneoJornadasTab({
   };
 
   const loadTournamentDataEvent = useEffectEvent(() => {
-    const tournamentId = activeTournament?.id;
+    const tournamentId = initialTournament?.id ?? activeTournament?.id;
     const currentLoad = tournamentDataLoadRef.current;
 
     if (
@@ -935,10 +979,10 @@ export function TorneoJornadasTab({
   );
 
   useEffect(() => {
-    if (activeTournament?.id) {
+    if (initialTournament?.id) {
       loadTournamentDataEvent();
     }
-  }, [activeTournament?.id]);
+  }, [initialTournament?.id]);
 
   const canPreloadFixture = !loading && currentMatchesJornadaId !== null &&
     jornadas[currentJornadaIndex]?.status !== "Finalizada";
@@ -2126,6 +2170,7 @@ export function TorneoJornadasTab({
     String(currentMatchesJornadaId || "") === String(currentJornada.id);
   
   if (
+    !isTournamentSynced ||
     jornadas.length === 0 ||
     !currentJornada ||
     (loading && !isEditorOpen) ||

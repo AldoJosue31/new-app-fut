@@ -27,10 +27,12 @@ const EMPTY_TRANSITION = Object.freeze({
   targetPath: "",
 });
 
-const normalizePath = (path = "") => {
-  const pathname = String(path).split(/[?#]/, 1)[0] || "/";
-  return pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
-};
+import {
+  normalizeNavigationPath as normalizePath,
+  shouldAutoCompleteNavigation,
+} from "../../lib/navigation/navigationProgress.js";
+
+export { shouldAutoCompleteNavigation };
 
 export function NavigationProgressProvider({ children }) {
   const pathname = usePathname() || "/";
@@ -87,12 +89,10 @@ export function NavigationProgressProvider({ children }) {
         targetPath: targetPath ? normalizePath(targetPath) : "",
       });
 
-      if (kind !== "division") {
-        fallbackTimerRef.current = window.setTimeout(() => {
-          setTransition(EMPTY_TRANSITION);
-          fallbackTimerRef.current = null;
-        }, 10000);
-      }
+      fallbackTimerRef.current = window.setTimeout(() => {
+        setTransition(EMPTY_TRANSITION);
+        fallbackTimerRef.current = null;
+      }, kind === "division" ? 12000 : 10000);
     },
     [clearTimers, pathname],
   );
@@ -103,12 +103,7 @@ export function NavigationProgressProvider({ children }) {
   }, [clearTimers]);
 
   useEffect(() => {
-    if (
-      !transition.isVisible ||
-      transition.isDone ||
-      transition.kind === "division" ||
-      normalizePath(pathname) === transition.startedPath
-    ) {
+    if (!shouldAutoCompleteNavigation(transition, pathname)) {
       return undefined;
     }
 
@@ -117,10 +112,7 @@ export function NavigationProgressProvider({ children }) {
   }, [
     completeNavigation,
     pathname,
-    transition.isDone,
-    transition.isVisible,
-    transition.kind,
-    transition.startedPath,
+    transition,
   ]);
 
   useEffect(() => clearTimers, [clearTimers]);
