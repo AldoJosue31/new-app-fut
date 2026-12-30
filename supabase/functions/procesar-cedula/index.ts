@@ -8,7 +8,8 @@ import {
   selectGeminiModel,
   selectGeminiThinkingLevel,
 } from "./scanErrors.ts";
-import { authorizeScanRequest, createScanQuotaGate, ScanRequestError } from "./scanAuthorization.ts";
+import { authorizeScanRequest, ScanRequestError } from "./scanAuthorization.ts";
+import { createScanLedger, isScanId, ledgerError, parseScanMatchId, requireClaim } from "./scanLedger.ts";
 import { createProviderResourceKey, runScanWithFallback, ScanProviderCircuitBreaker } from "./scanProvider.ts";
 import { createScanRequestFingerprint, EphemeralScanCache } from "./scanCache.ts";
 import {
@@ -24,7 +25,6 @@ import { normalizeScannedPlayers } from "./playerScan.ts";
 import { sanitizeMatchObservations } from "./scanObservations.ts";
 import { type GeminiScan, parseGeminiScan } from "./scanResponse.ts";
 import {
-  authorizeRateLimitedRequest,
   corsJsonResponse,
   type CorsDecision,
   resolveCors,
@@ -33,6 +33,7 @@ import {
 const MAX_BASE64_LENGTH = 17_500_000;
 const MAX_DETAIL_IMAGES = 2;
 const MAX_DETAIL_IMAGE_BYTES = 2.5 * 1024 * 1024;
+const MAX_SCAN_REQUEST_BYTES = 18 * 1024 * 1024;
 // Deja margen para el prompt y el JSON dentro del límite de 20 MB de Gemini.
 const MAX_INLINE_IMAGE_BYTES = 14_500_000;
 const ALLOWED_MIME_TYPES = new Set([
@@ -190,11 +191,12 @@ const createScanInteraction = (
   detailImages: GeminiDetailImage[],
   timeoutMs = 45_000,
   signal?: AbortSignal,
+  thinkingLevel = selectGeminiThinkingLevel(model),
 ) => client.interactions.create({
   model,
   store: false,
   generation_config: {
-    thinking_level: selectGeminiThinkingLevel(model),
+    thinking_level: thinkingLevel,
   },
   input: [
     { type: "text", text: scanInstructions },
@@ -326,25 +328,20 @@ ${JSON.stringify(candidateData)}
 </candidatos_registrados_json>${buildOcrHint(ocr)}`;
 };
 
-const toNonNegativeInteger = (value: unknown, maximum = 99) => {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.min(maximum, Math.max(0, Math.trunc(parsed))) : 0;
-};
-
 const normalizeGeminiScan = (raw: GeminiScan) => {
   const firstBlock = raw.teamBlocks.find(block => block.block === "first");
   const secondBlock = raw.teamBlocks.find(block => block.block === "second");
   const first = {
     block: "first",
     name: sanitizeCandidateText(firstBlock?.name),
-    score: toNonNegativeInteger(firstBlock?.score, 99),
-    penaltyScore: toNonNegativeInteger(firstBlock?.penaltyScore, 99),
+    score: firstBlock?.score ?? null,
+    penaltyScore: firstBlock?.penaltyScore ?? null,
   };
   const second = {
     block: "second",
     name: sanitizeCandidateText(secondBlock?.name),
-    score: toNonNegativeInteger(secondBlock?.score, 99),
-    penaltyScore: toNonNegativeInteger(secondBlock?.penaltyScore, 99),
+    score: secondBlock?.score ?? null,
+    penaltyScore: secondBlock?.penaltyScore ?? null,
   };
   const blockToLegacySide = {
     first: "local",
@@ -375,6 +372,7 @@ const normalizeGeminiScan = (raw: GeminiScan) => {
       evidence: String(walkover.evidence || "").replace(/[\u0000-\u001f<>]/g, " ").trim().slice(0, 300),
     },
     penalties: { local: first.penaltyScore, visitor: second.penaltyScore },
+    needsWalkoverReview: Boolean(raw.needsWalkoverReview),
     players: [
       ...firstPlayers.map(player => ({ ...player, team: "local", participated: true })),
       ...secondPlayers.map(player => ({ ...player, team: "visitor", participated: true })),
@@ -392,6 +390,9 @@ const scanResultCache = new EphemeralScanCache<CachedScanResult>({
   maxEntries: 24,
 });
 const providerCircuit = new ScanProviderCircuitBreaker();
+class SavedScan extends Error {
+  constructor(readonly status: number, readonly body: Record<string, unknown>) { super("Saved scan"); }
+}
 
 const bytesToBase64 = (bytes: Uint8Array) =>
   Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
@@ -416,33 +417,108 @@ const fingerprintContext = (context: ScanContext) => ({
     })),
 });
 
+const HEIC_HEIF_BRANDS = new Set([
+  "heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1",
+]);
+
+const readAscii = (bytes: Uint8Array, start: number, end: number) =>
+  String.fromCharCode(...bytes.subarray(start, end));
+
+const detectAllowedImageMimeType = (bytes: Uint8Array, declaredMimeType = ""): string | null => {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+    bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  if (bytes.length >= 12 && readAscii(bytes, 0, 4) === "RIFF" && readAscii(bytes, 8, 12) === "WEBP") {
+    return "image/webp";
+  }
+  if (bytes.length >= 12 && readAscii(bytes, 4, 8) === "ftyp") {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const boxSize = view.getUint32(0, false);
+    const limit = Math.min(bytes.length, boxSize || 64, 64);
+    const majorBrand = readAscii(bytes, 8, 12).toLowerCase();
+    if (HEIC_HEIF_BRANDS.has(majorBrand)) {
+      return declaredMimeType === "image/heic" ? "image/heic" : "image/heif";
+    }
+    for (let offset = 16; offset + 4 <= limit; offset += 4) {
+      const brand = readAscii(bytes, offset, offset + 4).toLowerCase();
+      if (HEIC_HEIF_BRANDS.has(brand)) {
+        return declaredMimeType === "image/heic" ? "image/heic" : "image/heif";
+      }
+    }
+  }
+  return null;
+};
+
+const readBoundedRequest = async (req: Request, maxBytes: number): Promise<Request> => {
+  if (!req.body) throw new Error("EMPTY_BODY");
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    totalBytes += value.byteLength;
+    if (totalBytes > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw Object.assign(new Error("REQUEST_TOO_LARGE"), { code: "REQUEST_TOO_LARGE" });
+    }
+    chunks.push(value);
+  }
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new Request(req.url, { method: req.method, headers: req.headers, body: combined });
+};
+
 const readImageRequest = async (req: Request) => {
-  const contentType = req.headers.get("content-type") || "";
+  const boundedReq = await readBoundedRequest(req, MAX_SCAN_REQUEST_BYTES);
+  const contentType = boundedReq.headers.get("content-type") || "";
   if (contentType.includes("multipart/form-data")) {
-    const formData = await req.formData();
+    const formData = await boundedReq.formData();
     const image = formData.get("image");
     if (!(image instanceof File)) throw new Error("INVALID_IMAGE_FILE");
     if (!image.size || image.size > 12 * 1024 * 1024) throw new Error("INVALID_IMAGE_SIZE");
-    const mimeType = String(formData.get("mimeType") || image.type || "").toLowerCase();
+    const rawMimeType = String(formData.get("mimeType") || image.type || "").toLowerCase();
     const imageBytes = new Uint8Array(await image.arrayBuffer());
+    const detectedMimeType = detectAllowedImageMimeType(imageBytes, rawMimeType);
+    if (!detectedMimeType || (rawMimeType && !ALLOWED_MIME_TYPES.has(rawMimeType))) {
+      throw Object.assign(new Error("UNSUPPORTED_IMAGE_TYPE"), { code: "UNSUPPORTED_IMAGE_TYPE" });
+    }
     const rawDetailImages = formData.getAll("detailImages")
       .filter((entry): entry is File => entry instanceof File)
       .slice(0, MAX_DETAIL_IMAGES);
     let detailInputBytes = 0;
     const detailImages: ScanDetailImage[] = [];
     for (const [index, detail] of rawDetailImages.entries()) {
-      const detailMimeType = String(detail.type || "").toLowerCase();
-      if (!ALLOWED_MIME_TYPES.has(detailMimeType)) throw new Error("INVALID_DETAIL_IMAGE_TYPE");
+      const rawDetailMimeType = String(detail.type || "").toLowerCase();
+      if (rawDetailMimeType && !ALLOWED_MIME_TYPES.has(rawDetailMimeType)) {
+        throw Object.assign(new Error("UNSUPPORTED_IMAGE_TYPE"), { code: "UNSUPPORTED_IMAGE_TYPE" });
+      }
       if (!detail.size || detail.size > MAX_DETAIL_IMAGE_BYTES) throw new Error("INVALID_DETAIL_IMAGE_SIZE");
       if (imageBytes.byteLength + detailInputBytes + detail.size > MAX_INLINE_IMAGE_BYTES) continue;
       detailInputBytes += detail.size;
       const bytes = new Uint8Array(await detail.arrayBuffer());
+      const detectedDetailMime = detectAllowedImageMimeType(bytes, rawDetailMimeType);
+      if (!detectedDetailMime) {
+        throw Object.assign(new Error("UNSUPPORTED_IMAGE_TYPE"), { code: "UNSUPPORTED_IMAGE_TYPE" });
+      }
       const namedBlock = detail.name.match(/^(first|second)-player-table\./i)?.[1].toLowerCase();
       const positionalBlock = index === 0 ? "first" : "second";
       const block = namedBlock === "first" || namedBlock === "second" ? namedBlock : positionalBlock;
       detailImages.push({
         bytes,
-        mimeType: detailMimeType,
+        mimeType: detectedDetailMime,
         inputBytes: bytes.byteLength,
         block,
         label: block === "first"
@@ -453,34 +529,43 @@ const readImageRequest = async (req: Request) => {
     return {
       imageBytes,
       imageBase64: null,
-      mimeType,
+      mimeType: detectedMimeType,
       inputBytes: imageBytes.byteLength,
       detailImages,
+      matchId: String(formData.get("matchId") || "").slice(0, 40),
       matchContext: normalizeScanContext(formData.get("matchContext")),
       clientOcr: formData.get("clientOcr"),
     };
   }
 
-  const { imageBase64: rawBase64, mimeType, matchContext, clientOcr } = await req.json();
+  const { imageBase64: rawBase64, mimeType: rawMimeInput, matchContext, clientOcr, matchId } = await boundedReq.json();
   if (typeof rawBase64 !== "string" || !rawBase64.length || rawBase64.length > MAX_BASE64_LENGTH) throw new Error("INVALID_IMAGE_SIZE");
   const imageBase64 = rawBase64.replace(/^data:[^;,]+;base64,/i, "").replace(/\s+/g, "");
   const imageBytes = base64ToBytes(imageBase64);
   if (!imageBytes.length || imageBytes.length > 12 * 1024 * 1024) throw new Error("INVALID_IMAGE_SIZE");
+  const rawMimeType = String(rawMimeInput || "").toLowerCase();
+  const detectedMimeType = detectAllowedImageMimeType(imageBytes, rawMimeType);
+  if (!detectedMimeType || (rawMimeType && !ALLOWED_MIME_TYPES.has(rawMimeType))) {
+    throw Object.assign(new Error("UNSUPPORTED_IMAGE_TYPE"), { code: "UNSUPPORTED_IMAGE_TYPE" });
+  }
   return {
     imageBytes,
     imageBase64,
-    mimeType: String(mimeType || "").toLowerCase(),
+    mimeType: detectedMimeType,
     inputBytes: imageBytes.byteLength,
     detailImages: [] as ScanDetailImage[],
+    matchId: String(matchId || "").slice(0, 40),
     matchContext: normalizeScanContext(matchContext),
     clientOcr,
   };
 };
 
 Deno.serve(async (req) => {
+  const startedAt = performance.now();
   const cors = resolveCors(req, {
     exposeHeaders: "Retry-After, X-Request-Id, X-Scan-Cache, X-Scan-Provider",
   });
+  cors.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS";
   const jsonResponse = createJsonResponse(cors);
   if (req.method === "OPTIONS") {
     return cors.allowed
@@ -490,21 +575,67 @@ Deno.serve(async (req) => {
   if (!cors.allowed) {
     return jsonResponse({ error: "Origen no permitido." }, 403);
   }
-  const requestId = req.headers.get("x-request-id") || crypto.randomUUID();
-  const responseHeaders = { "X-Request-Id": requestId };
-  if (req.method !== "POST") {
+  const incomingId = req.headers.get("x-request-id")?.slice(0, 100) || "";
+  const requestId = incomingId || crypto.randomUUID();
+  const responseHeaders = { "X-Request-Id": requestId, "Cache-Control": "private, no-store" };
+  if (req.method !== "POST" && req.method !== "GET") {
     return jsonResponse({ error: "Metodo no permitido.", requestId }, 405, responseHeaders);
   }
 
+  const scanId = req.method === "GET" ? new URL(req.url).searchParams.get("scanId") || "" : incomingId;
+  const ledger = createScanLedger(req);
+  let actor = "";
+  let fingerprint = "";
+  let claimed = false;
+  let stage = "profile";
+  const reply = async (body: Record<string, unknown>, status: number, headers: HeadersInit = responseHeaders) => {
+    if (claimed) {
+      claimed = false;
+      const retryAfter = Number(body.retryAfterSeconds) || 0;
+      const completion = ledger.finish(actor, scanId, fingerprint, status, {
+        ...body, ...(retryAfter ? { retryAt: Date.now() + retryAfter * 1000 } : {}),
+      }).catch(() => console.error("procesar-cedula: estado no guardado", JSON.stringify({ requestId, status })));
+      const runtime = (globalThis as typeof globalThis & {
+        EdgeRuntime?: { waitUntil: (task: Promise<unknown>) => void };
+      }).EdgeRuntime;
+      if (status === 200 && runtime?.waitUntil) runtime.waitUntil(completion);
+      else await completion;
+    }
+    if (req.method === "POST" || (status >= 400 && body.code !== "SCAN_IN_PROGRESS")) {
+      console.info("procesar-cedula: solicitud", JSON.stringify({
+        requestId, stage, status, code: body.code, durationMs: Math.round(performance.now() - startedAt),
+      }));
+    }
+    return jsonResponse({ ...body, requestId }, status, headers);
+  };
+
   try {
-    const actor = await authorizeScanRequest(req);
-    const apiKey = Deno.env.get("GEMINI_API_KEY");
+    actor = await authorizeScanRequest(req);
+    if (req.method === "GET") {
+      stage = "recovery";
+      if (!isScanId(scanId)) throw ledgerError(400, "SCAN_INVALID_ID", "La referencia del escaneo no es válida.");
+      const saved = await ledger.read(scanId);
+      if (saved.state === "finished" && saved.status && saved.body) throw new SavedScan(saved.status, saved.body);
+      requireClaim(saved);
+    }
+    stage = "image";
+    if (Number(req.headers.get("Content-Length")) > MAX_SCAN_REQUEST_BYTES) {
+      return reply({ code: "SCAN_IMAGE_TOO_LARGE", error: "La foto y sus recortes exceden el tamaño permitido." }, 413);
+    }
     const fallbackApiKey = Deno.env.get("GEMINI_FALLBACK_API_KEY");
+    const apiKey = Deno.env.get("GEMINI_API_KEY") || fallbackApiKey;
     let imageRequest;
     try {
       imageRequest = await readImageRequest(req);
-    } catch {
-      return jsonResponse({ error: "No se pudo leer la imagen enviada.", requestId }, 400, responseHeaders);
+    } catch (readError) {
+      const code = (readError as { code?: unknown })?.code;
+      if (code === "REQUEST_TOO_LARGE") {
+        return reply({ code: "SCAN_IMAGE_TOO_LARGE", error: "La foto y sus recortes exceden el tamaño permitido." }, 413);
+      }
+      if (code === "UNSUPPORTED_IMAGE_TYPE") {
+        return reply({ code: "SCAN_UNSUPPORTED_IMAGE", error: "Formato de imagen no admitido." }, 400);
+      }
+      return reply({ code: "SCAN_INVALID_IMAGE", error: "No se pudo leer la imagen enviada." }, 400);
     }
     const {
       imageBytes,
@@ -512,11 +643,13 @@ Deno.serve(async (req) => {
       mimeType,
       inputBytes,
       detailImages,
+      matchId,
       matchContext,
       clientOcr,
     } = imageRequest;
+    const parsedMatchId = parseScanMatchId(matchId);
     if (!ALLOWED_MIME_TYPES.has(mimeType)) {
-      return jsonResponse({ error: "Formato de imagen no admitido.", requestId }, 400, responseHeaders);
+      return reply({ code: "SCAN_UNSUPPORTED_IMAGE", error: "Formato de imagen no admitido." }, 400);
     }
     const normalizedClientOcr = normalizeClientOcr(clientOcr);
     const ocrPolicy = normalizeDocumentOcrPolicy(Deno.env.get("CEDULA_OCR_PROVIDER"), "client-only");
@@ -528,15 +661,21 @@ Deno.serve(async (req) => {
     const extraFallbackModel = selectGeminiExtraFallbackModel(
       Deno.env.get("GEMINI_CEDULA_EXTRA_FALLBACK_MODEL"), model, fallbackModel,
     );
-    const cacheKey = await createScanRequestFingerprint(imageBytes, mimeType, {
+    const primaryThinking = Deno.env.get("GEMINI_CEDULA_THINKING_LEVEL");
+    const thinkingLevel = (targetModel: string) => targetModel === model &&
+        (primaryThinking === "low" || primaryThinking === "medium")
+      ? primaryThinking
+      : selectGeminiThinkingLevel(targetModel);
+    const trackScan = isScanId(scanId);
+    fingerprint = await createScanRequestFingerprint(imageBytes, mimeType, {
       actor,
+      matchId,
       matchContext: fingerprintContext(matchContext),
       detailBlocks: detailImages.map(detail => detail.block),
-      ocrPolicy,
-      modelProfile: {
+      ...(trackScan ? {} : { ocrPolicy, modelProfile: {
         model, fallbackModel, extraFallbackModel,
-        thinkingLevels: [model, fallbackModel, extraFallbackModel].map(selectGeminiThinkingLevel),
-      },
+        thinkingLevels: [model, fallbackModel, extraFallbackModel].map(thinkingLevel),
+      } }),
       clientOcr: normalizedClientOcr
         ? {
           // Debe coincidir con el maximo que buildOcrHint incorpora al prompt;
@@ -546,14 +685,25 @@ Deno.serve(async (req) => {
           structuredScan: normalizedClientOcr.structuredScan,
         }
         : null,
-    }, detailImages.map(detail => ({ bytes: detail.bytes, mimeType: detail.mimeType })));
+    }, detailImages.map(detail => ({ bytes: detail.bytes, mimeType: detail.mimeType })),
+      trackScan ? "cedula-request-v1" : undefined);
+    const cacheKey = trackScan ? `${fingerprint}:${scanId}` : fingerprint;
     const cachedResult = await scanResultCache.getOrCreate(cacheKey, async () => {
       // Autorizacion previa para cada API externa, con un solo consumo por
       // lectura nueva. Los hits y solicitudes coalescidas no entran aqui.
-      const ensureRateLimit = createScanQuotaGate(() => authorizeRateLimitedRequest(req, {
-        scope: "procesar-cedula",
-        fetcher: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(6_000) }),
-      }));
+      let reservation: Promise<void> | undefined;
+      const ensureRateLimit = () => {
+        stage = "quota";
+        const claimId = trackScan ? scanId : crypto.randomUUID();
+        return reservation ||= ledger.claim(claimId, fingerprint, {
+          matchId: parsedMatchId,
+          persist: trackScan,
+        }).then(saved => {
+          if (saved.state === "finished" && saved.status && saved.body) throw new SavedScan(saved.status, saved.body);
+          requireClaim(saved);
+          claimed = trackScan;
+        });
+      };
       const visionApiKey = Deno.env.get("GOOGLE_CLOUD_VISION_API_KEY") || "";
       const willReadVision = !normalizedClientOcr && Boolean(visionApiKey.trim()) && ["auto", "google-vision"].includes(ocrPolicy);
       let providerImageBase64 = imageBase64;
@@ -561,6 +711,7 @@ Deno.serve(async (req) => {
         // Este rechazo debe propagarse; no es un fallo OCR recuperable.
         await ensureRateLimit();
       }
+      stage = "ocr";
       let ocrResult: DocumentOcrResult | null = null;
       let ocrAttempted = false;
       try {
@@ -625,12 +776,21 @@ Deno.serve(async (req) => {
       ]);
       let encodedDetails: GeminiDetailImage[] | undefined;
       const providerResult = await runScanWithFallback({
-        primary: { model, resourceKey: primaryResourceKey },
-        fallback: fallbackModel ? { model: fallbackModel, resourceKey: fallbackResourceKey } : undefined,
-        additionalFallback: extraFallbackModel ? { model: extraFallbackModel, resourceKey: extraFallbackResourceKey } : undefined,
+        attemptTimeoutMs: (() => {
+          const configured = Number(Deno.env.get("GEMINI_CEDULA_ATTEMPT_TIMEOUT_MS"));
+          return configured >= 12_000 && configured <= 45_000 ? Math.round(configured) : undefined;
+        })(),
+        primary: { model, resourceKey: primaryResourceKey, credentialKey: primaryResourceKey.split(":")[0] },
+        fallback: fallbackModel ? {
+          model: fallbackModel, resourceKey: fallbackResourceKey, credentialKey: fallbackResourceKey.split(":")[0],
+        } : undefined,
+        additionalFallback: extraFallbackModel ? {
+          model: extraFallbackModel, resourceKey: extraFallbackResourceKey, credentialKey: extraFallbackResourceKey.split(":")[0],
+        } : undefined,
         circuit: providerCircuit,
         beforeExecute: ensureRateLimit,
         execute: async (target, timeoutMs, signal) => {
+          stage = "gemini";
           const interaction = await createScanInteraction(
             target.resourceKey === primaryResourceKey ? client : fallbackClient,
             target.model,
@@ -643,6 +803,7 @@ Deno.serve(async (req) => {
             })),
             timeoutMs,
             signal,
+            thinkingLevel(target.model),
           );
           return { scan: normalizeGeminiScan(parseGeminiScan(interaction.output_text)), usage: interaction.usage };
         },
@@ -668,7 +829,7 @@ Deno.serve(async (req) => {
         detailImageCount: detailImages.length,
         detailInputBytes: detailImages.reduce((total, detail) => total + detail.inputBytes, 0),
         mimeType,
-        thinkingLevel: selectGeminiThinkingLevel(activeModel),
+        thinkingLevel: thinkingLevel(activeModel),
         visualResolution: fullImageResolution,
         inputTokens: usage?.total_input_tokens,
         thoughtTokens: usage?.total_thought_tokens,
@@ -676,12 +837,16 @@ Deno.serve(async (req) => {
       }));
       return {
         scan,
-        scanMeta: createScanMeta({
-          provider: "gemini",
-          fallbackUsed: ocrAttempted || activeModel !== model,
-          confidence: null,
-          ocrResult,
-        }),
+        scanMeta: {
+          ...createScanMeta({
+            provider: "gemini",
+            fallbackUsed: ocrAttempted || activeModel !== model,
+            confidence: null,
+            ocrResult,
+          }),
+          primaryThinkingLevel: thinkingLevel(model),
+          activeThinkingLevel: thinkingLevel(activeModel),
+        },
       };
     });
 
@@ -689,7 +854,7 @@ Deno.serve(async (req) => {
     if (cachedResult.source !== "miss") {
       console.info("procesar-cedula: cache", JSON.stringify({ requestId, source: cachedResult.source }));
     }
-    return jsonResponse({
+    return reply({
       scan: cachedResult.value.scan,
       scanMeta: cachedResult.value.scanMeta,
       requestId,
@@ -700,17 +865,27 @@ Deno.serve(async (req) => {
       "X-Scan-Provider": cachedResult.value.scanMeta.provider,
     });
   } catch (error) {
+    if (error instanceof SavedScan) {
+      const { retryAt, ...body } = error.body;
+      const remaining = Number(retryAt) ? Math.max(0, Math.ceil((Number(retryAt) - Date.now()) / 1000)) : 0;
+      if (Object.hasOwn(body, "retryAfterSeconds")) body.retryAfterSeconds = remaining;
+      return reply({ ...body, ...(error.status === 200 ? { cached: true } : {}) }, error.status, {
+        ...responseHeaders,
+        "X-Scan-Cache": "REPLAY",
+        ...(remaining ? { "Retry-After": String(remaining) } : {}),
+      });
+    }
     if (error instanceof ScanRequestError) {
       const { decision } = error;
       const retryAfterSeconds = Number(decision.headers?.["Retry-After"]) || undefined;
-      return jsonResponse({
+      return reply({
         ...decision.body, requestId,
         retryable: Boolean(retryAfterSeconds),
         ...(retryAfterSeconds ? { retryAfterSeconds } : {}),
       }, decision.status || 503, { ...responseHeaders, ...decision.headers });
     }
     if ((error as { code?: unknown })?.code === "MISSING_GEMINI_KEY") {
-      return jsonResponse({
+      return reply({
         error: "GEMINI_API_KEY no esta configurada y el OCR local no produjo una lectura completa.",
         code: "SCAN_CONFIGURATION_ERROR",
         retryable: false,
@@ -730,7 +905,7 @@ Deno.serve(async (req) => {
     const retryHeaders = classified.retryAfterSeconds
       ? { ...responseHeaders, "Retry-After": String(classified.retryAfterSeconds) }
       : responseHeaders;
-    return jsonResponse({
+    return reply({
       error: classified.responseMessage,
       code: classified.responseCode,
       retryable: classified.retryable,

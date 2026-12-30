@@ -76,7 +76,7 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
   const [rosterLocal, setRosterLocal] = useState([]);
   const [rosterVisit, setRosterVisit] = useState([]);
   const [playerSearchDrafts, setPlayerSearchDrafts] = useState({});
-  const [participationStats, setParticipationStats] = useState({ local: {}, visit: {} });
+  const [participationStats, setParticipationStats] = useState(null);
 
   // Configuración de Torneo
   const tournamentConfig = useMemo(() => {
@@ -199,7 +199,7 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
     setRosterLocal(buildEmptyRoster('l'));
     setRosterVisit(buildEmptyRoster('v'));
     setPlayerSearchDrafts({});
-    setParticipationStats({ local: {}, visit: {} });
+    setParticipationStats(null);
   }, [buildEmptyRoster, resetScanExit]);
 
   const fetchAllDataEvent = useEffectEvent(fetchAllData);
@@ -302,11 +302,6 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
         supabase.from('match_events').select('*').eq('match_id', matchId)
       ]);
       if (requestId !== latestLoadRequestRef.current) return;
-      const [localParticipation, visitParticipation] = await Promise.all([
-        fetchParticipationCounts(localRes.data || [], matchId),
-        fetchParticipationCounts(visitRes.data || [], matchId)
-      ]);
-      if (requestId !== latestLoadRequestRef.current) return;
       
       const obs = freshMatch.observations || "";
       const nextIsDoubleWalkover = isDoubleWalkoverObservation(obs);
@@ -365,7 +360,12 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
       setLocalPlayers(localRes.data || []);
       setVisitPlayers(visitRes.data || []);
       setSelectedReferee(freshMatch.referee_id || "");
-      setParticipationStats({ local: localParticipation, visit: visitParticipation });
+      void Promise.all([
+        fetchParticipationCounts(localRes.data || [], matchId),
+        fetchParticipationCounts(visitRes.data || [], matchId),
+      ]).then(([local, visit]) => {
+        if (requestId === latestLoadRequestRef.current) setParticipationStats({ local, visit });
+      });
       setIsWalkover(nextIsWalkover);
       setWoWinnerId(nextWoWinnerId);
       setPenalties(nextPenalties);
@@ -483,6 +483,7 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
     const isLocal = team === 'local';
     const roster = isLocal ? rosterLocal : rosterVisit;
     const players = isLocal ? localPlayers : visitPlayers;
+    if (!participationStats) return;
     const teamParticipationStats = isLocal ? participationStats.local : participationStats.visit;
     const setter = isLocal ? setRosterLocal : setRosterVisit;
 
@@ -544,7 +545,7 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
           ? "Se agrego 1 titular segun asistencias."
           : `Se agregaron ${playersAdded} titulares segun asistencias.`,
     );
-  }, [handlePlayerSearchDraftChange, localPlayers, participationStats.local, participationStats.visit, playerSearchDrafts, rosterLocal, rosterVisit, visitPlayers]);
+  }, [handlePlayerSearchDraftChange, localPlayers, participationStats, playerSearchDrafts, rosterLocal, rosterVisit, visitPlayers]);
 
   const handleClearRoster = useCallback((team) => {
     const isLocal = team === 'local';
@@ -895,6 +896,12 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
             currentTime={matchTime}
             onBack={() => requestExit(() => setShowCedulaScanner(false))}
             onScanningChange={setScanActive}
+            onManual={async (file) => {
+              if (file) await selectCedulaPhoto(file);
+              setShowCedulaScanner(false);
+              setActiveTab("general");
+              setShowCedulaReference(true);
+            }}
             onApply={handleApplyCedulaScan}
             showToast={(message, type = "error") => notify.show(message, { type })}
           />
@@ -948,7 +955,7 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
                                 savingPlayerSlot={savingPlayerSlot}
                                 searchDrafts={playerSearchDrafts.local}
                                 onSearchDraftChange={handlePlayerSearchDraftChange}
-                                onAutoFillStarters={handleAutoFillStarters}
+                                onAutoFillStarters={participationStats ? handleAutoFillStarters : undefined}
                                 onClearRoster={handleClearRoster}
                               />
                           </TabContent>
@@ -967,7 +974,7 @@ export function ResultModal({ isOpen, onClose, onBack, match, onSave, activeTour
                                   savingPlayerSlot={savingPlayerSlot}
                                   searchDrafts={playerSearchDrafts.visit}
                                   onSearchDraftChange={handlePlayerSearchDraftChange}
-                                  onAutoFillStarters={handleAutoFillStarters}
+                                  onAutoFillStarters={participationStats ? handleAutoFillStarters : undefined}
                                   onClearRoster={handleClearRoster}
                                  />
                           </TabContent>

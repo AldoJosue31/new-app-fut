@@ -4,6 +4,7 @@ import { createClient, FunctionsFetchError, FunctionsHttpError } from "@supabase
 import {
   DEFAULT_CEDULA_SCAN_TIMEOUT_MS,
   invokeCedulaScan,
+  isCedulaQuotaError,
   waitForCedulaScan,
 } from "../src/utils/cedulaScanClient.js";
 import {
@@ -41,6 +42,25 @@ const httpFailure = (status, body, headers = {}) => {
 };
 
 test.beforeEach(() => resetCedulaScanRequestCache());
+
+test("reintenta un 503 del gateway con código y consulta el escaneo pendiente sin volver a subir la foto", async () => {
+  const scanId = "a0000000-0000-4000-8000-000000000001";
+  const calls = [];
+  const client = clientFor(async (name, options) => {
+    calls.push({ name, options });
+    if (calls.length === 1) return httpFailure(503, "", { "sb-error-code": "GATEWAY_UNAVAILABLE" });
+    if (calls.length === 2) {
+      return httpFailure(409, { requestId: scanId, code: "SCAN_IN_PROGRESS", retryAfterSeconds: 1 });
+    }
+    return { data: scanResult };
+  });
+  assert.equal(await invokeCedulaScan(client, image, context, { requestId: scanId }), scanResult);
+  assert.equal(calls[0].options.body, calls[1].options.body);
+  assert.equal(calls[2].name, `procesar-cedula?scanId=${scanId}`);
+  assert.equal(calls[2].options.method, "GET");
+  assert.equal(calls[2].options.body, undefined);
+  assert.ok(calls.every(call => call.options.headers["x-request-id"] === scanId));
+});
 
 test("envía imagen y detalles con FormData, identificador y señal; libera el plazo al completar", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -301,4 +321,13 @@ test("la espera transmite resultado o error y retira el listener del suscriptor"
   const error = new Error("edge failure");
   await assert.rejects(waitForCedulaScan(Promise.reject(error), new AbortController().signal), (caught) => caught === error);
   assert.strictEqual(await waitForCedulaScan(Promise.resolve(scanResult)), scanResult);
+});
+
+test("isCedulaQuotaError incluye SCAN_BILLING_LIMIT y excluye fallos temporales o timeouts", () => {
+  assert.equal(isCedulaQuotaError({ code: "SCAN_BILLING_LIMIT" }), true);
+  assert.equal(isCedulaQuotaError({ code: "SCAN_DAILY_QUOTA_EXCEEDED" }), true);
+  assert.equal(isCedulaQuotaError({ code: "SCAN_RATE_LIMITED" }), true);
+  assert.equal(isCedulaQuotaError({ code: "EDGE_RATE_LIMITED" }), true);
+  assert.equal(isCedulaQuotaError({ code: "SCAN_TEMPORARY_ERROR" }), false);
+  assert.equal(isCedulaQuotaError({ code: "SCAN_TIMEOUT" }), false);
 });

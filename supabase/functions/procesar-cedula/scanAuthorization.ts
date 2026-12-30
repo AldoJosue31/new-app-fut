@@ -49,10 +49,19 @@ export const authorizeScanRequest = async (req: Request, options: {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 6_000);
   try {
-    const response = await (options.fetcher || fetch)(
+    const readProfile = (signal: AbortSignal) => (options.fetcher || fetch)(
       `${url.replace(/\/$/, "")}/rest/v1/profiles?select=id,is_suspended,is_deleted&id=eq.${encodeURIComponent(actor)}&limit=1`,
-      { headers: { apikey: key, Authorization: authorization }, signal: controller.signal },
+      { headers: { apikey: key, Authorization: authorization }, signal },
     );
+    const firstSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(3_500)]);
+    const first = await readProfile(firstSignal).catch(() => null);
+    let response = first;
+    if (!first || [502, 503, 504].includes(first.status)) {
+      await first?.body?.cancel().catch(() => {});
+      await new Promise(resolve => setTimeout(resolve, 200 + Math.random() * 100));
+      response = await readProfile(controller.signal);
+    }
+    if (!response) return reject(503, "No se pudo validar tu sesion. Intenta nuevamente en unos segundos.", "EDGE_AUTH_UNAVAILABLE", 5);
     if ([401, 403].includes(response.status)) return reject(response.status, "Tu sesion no tiene acceso al escaner.", "EDGE_AUTH_REJECTED");
     if (!response.ok) return reject(503, "No se pudo validar tu sesion. Intenta nuevamente en unos segundos.", "EDGE_AUTH_UNAVAILABLE", 5);
     const result = await response.json();

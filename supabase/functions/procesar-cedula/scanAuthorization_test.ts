@@ -42,6 +42,17 @@ Deno.test("una firma JWT invalida no obtiene resultados de cache", async () => {
   assertEquals(result.body?.code, "EDGE_AUTH_REJECTED");
 });
 
+Deno.test("reintenta la lectura de perfil una vez cuando PostgREST responde 503", async () => {
+  let requests = 0;
+  const result = await authorizeScanRequest(request(), {
+    getEnv,
+    fetcher: () => Promise.resolve(++requests === 1 ? new Response(null, { status: 503 })
+      : Response.json([{ id: actor, is_suspended: false, is_deleted: false }])),
+  });
+  assertEquals(requests, 2);
+  assertEquals(result, actor);
+});
+
 Deno.test("rechaza perfiles suspendidos, eliminados o no visibles por RLS", async () => {
   for (const profiles of [[], [{ id: actor, is_suspended: true }], [{ id: actor, is_deleted: true }]]) {
     const result = await rejection(() => authorizeScanRequest(request(), {

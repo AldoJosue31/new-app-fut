@@ -43,12 +43,16 @@ Deno.test("rechaza respuestas vacías, truncadas y bloques duplicados", () => {
   }
 });
 
-Deno.test("evita aceptar un marcador ausente y permite walkover con evidencia visible", () => {
+Deno.test("conserva lecturas parciales y exige evidencia para marcar un walkover", () => {
   const unreadable = { ...scan, teamBlocks: scan.teamBlocks.map(block => ({ ...block, score: null })) };
-  assertScanError(JSON.stringify(unreadable), "SCAN_UNREADABLE_DOCUMENT");
+  const partial = parseGeminiScan(JSON.stringify({ ...unreadable, time: null }));
+  if (partial.time !== "" || partial.teamBlocks.some(block => block.score !== null)) {
+    throw new Error("Una lectura parcial debe conservar los marcadores ausentes.");
+  }
   assertScanError(JSON.stringify({ ...unreadable, teamBlocks: [] }), "SCAN_UNREADABLE_DOCUMENT");
   const walkover = { detected: true, absentTeamBlock: "second", absentTeamName: "Leones", evidence: "No se presentó Leones" };
-  assertScanError(JSON.stringify({ ...unreadable, walkover: { ...walkover, evidence: "" } }), "SCAN_UNREADABLE_DOCUMENT");
+  const unconfirmed = parseGeminiScan(JSON.stringify({ ...unreadable, walkover: { ...walkover, evidence: "" } }));
+  if (unconfirmed.walkover.detected || !unconfirmed.needsWalkoverReview) throw new Error("Un W.O. sin evidencia requiere revisión.");
   const result = parseGeminiScan(JSON.stringify({ ...unreadable, walkover }));
   if (!result.walkover.detected || result.teamBlocks.some(block => block.score !== null)) {
     throw new Error("El walkover explícito debe poder leerse sin un marcador.");

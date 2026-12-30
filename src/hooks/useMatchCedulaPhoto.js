@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase/browserClient.js';
-import { compressCedulaPhoto } from '../utils/cedulaPhotoUtils.js';
+import { prepareCedulaArchivePhoto } from '../utils/cedulaPhotoUtils.js';
 import { loadCedulaPhoto, removeCedulaPhoto, saveCedulaPhoto } from '../services/cedulaPhotos.js';
 
 export function useMatchCedulaPhoto({ isOpen, matchId, tournament, client = supabase }) {
@@ -81,7 +81,7 @@ export function useMatchCedulaPhoto({ isOpen, matchId, tournament, client = supa
   }, []);
 
   const selectFile = useCallback((file) => runOperation(async (_context, generation) => {
-    const blob = await compressCedulaPhoto(file);
+    const blob = await prepareCedulaArchivePhoto(file);
     if (generation === generationRef.current) updatePhoto(blob, true);
   }), [runOperation, updatePhoto]);
 

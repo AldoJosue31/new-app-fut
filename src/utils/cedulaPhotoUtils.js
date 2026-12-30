@@ -47,3 +47,18 @@ export const compressCedulaPhoto = async (file) => {
     decoded.release();
   }
 };
+
+const preparedPhotos = new WeakMap();
+
+export const prepareCedulaArchivePhoto = (file) => {
+  if (!file) return compressCedulaPhoto(file);
+  let pending = preparedPhotos.get(file);
+  if (!pending) {
+    pending = compressCedulaPhoto(file).catch(error => {
+      preparedPhotos.delete(file);
+      throw error;
+    });
+    preparedPhotos.set(file, pending);
+  }
+  return pending;
+};

@@ -1,4 +1,4 @@
-export const CEDULA_SCAN_CACHE_VERSION = "cedula-scan-v5-validated-score";
+export const CEDULA_SCAN_CACHE_VERSION = "cedula-scan-v6-partial-score";
 
 type CacheEntry<T> = {
   value: T;
@@ -11,10 +11,11 @@ const bytesToHex = (bytes: Uint8Array) =>
   [...bytes].map(byte => byte.toString(16).padStart(2, "0")).join("");
 
 const sha256Hex = async (bytes: Uint8Array) => {
-  const digestInput = new Uint8Array(bytes.byteLength);
-  digestInput.set(bytes);
+  const digestInput = bytes.buffer instanceof ArrayBuffer
+    ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    : new Uint8Array(bytes);
   return bytesToHex(
-    new Uint8Array(await crypto.subtle.digest("SHA-256", digestInput.buffer)),
+    new Uint8Array(await crypto.subtle.digest("SHA-256", digestInput)),
   );
 };
 
@@ -34,6 +35,7 @@ export const createScanRequestFingerprint = async (
   mimeType: string,
   scope: unknown,
   attachments: Array<{ bytes: Uint8Array; mimeType: string }> = [],
+  version = CEDULA_SCAN_CACHE_VERSION,
 ) => {
   const imageHash = await sha256Hex(imageBytes);
   const attachmentHashes = await Promise.all(
@@ -43,7 +45,7 @@ export const createScanRequestFingerprint = async (
     })),
   );
   const descriptor = JSON.stringify(canonicalize({
-    version: CEDULA_SCAN_CACHE_VERSION,
+    version,
     imageHash,
     mimeType: String(mimeType || "").toLowerCase(),
     attachments: attachmentHashes,

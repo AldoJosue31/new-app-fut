@@ -3,6 +3,9 @@ const toGoalCount = (value) => {
   return Number.isFinite(parsed) ? Math.max(0, Math.trunc(parsed)) : 0;
 };
 
+export const readCedulaScore = (value) =>
+  Number.isInteger(value) && value >= 0 && value <= 99 ? value : null;
+
 export const getScannedPlayerScoreTotals = (players = []) => players.reduce(
   (totals, player) => {
     if (player?.side === "local") {
@@ -30,8 +33,8 @@ export const getCedulaWalkoverWinnerSide = (absentSide, scores) => {
 export const getCedulaScoreDiscrepancies = (scores = {}, players = [], walkover = {}) => {
   if (walkover.detected) return [];
   const teamScores = {
-    local: toGoalCount(scores.local),
-    visit: toGoalCount(scores.visit),
+    local: readCedulaScore(scores.local),
+    visit: readCedulaScore(scores.visit),
   };
   const assignablePlayers = players.filter(player => (
     !Object.hasOwn(player || {}, "matched") || Boolean(player?.matched)
@@ -49,7 +52,7 @@ export const getCedulaScoreDiscrepancies = (scores = {}, players = [], walkover 
   }
 
   return ["local", "visit"].flatMap(side => (
-    !sidesWithMatchedContributions.has(side) || teamScores[side] === playerScores[side]
+    teamScores[side] === null || !sidesWithMatchedContributions.has(side) || teamScores[side] === playerScores[side]
       ? []
       : [{
           side,
@@ -71,13 +74,14 @@ export const resolveCedulaScores = (scores = {}, players = [], resolutions = {},
     !Object.hasOwn(player || {}, "matched") || Boolean(player?.matched)
   )));
   return {
-    local: resolutions.local === "players" ? playerScores.local : toGoalCount(scores.local),
-    visit: resolutions.visit === "players" ? playerScores.visit : toGoalCount(scores.visit),
+    local: scores.local == null ? null : resolutions.local === "players" ? playerScores.local : readCedulaScore(scores.local),
+    visit: scores.visit == null ? null : resolutions.visit === "players" ? playerScores.visit : readCedulaScore(scores.visit),
   };
 };
 
 export const getCedulaShootoutResult = (scores, penalties, isExtraPointEnabled, walkover = {}) => {
-  if (walkover.detected || !isExtraPointEnabled || scores.local !== scores.visit) return null;
+  if (walkover.detected || !isExtraPointEnabled || scores.local == null || scores.local !== scores.visit) return null;
+  if (penalties?.local == null || penalties?.visit == null) return null;
   const local = toGoalCount(penalties?.local);
   const visit = toGoalCount(penalties?.visit);
   if (!local && !visit) return null;

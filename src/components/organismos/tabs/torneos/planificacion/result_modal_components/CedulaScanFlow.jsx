@@ -33,6 +33,7 @@ import {
   getCedulaScoreDiscrepancies,
   getCedulaShootoutResult,
   getCedulaWalkoverWinnerSide,
+  readCedulaScore,
   resolveCedulaScores,
 } from "../../../../../../utils/cedulaScoreResolution";
 import {
@@ -40,15 +41,12 @@ import {
   getOrCreateCedulaScanRequest,
   getCachedCedulaScanResult,
 } from "../../../../../../utils/cedulaScanRequestCache";
-import { invokeCedulaScan, waitForCedulaScan } from "../../../../../../utils/cedulaScanClient.js";
 import {
-  CEDULA_PLAYER_DETAIL_VERSION,
-  getCedulaPlayerDetailRegions,
-} from "../../../../../../utils/cedulaPlayerDetailRegions";
-import {
-  canvasToBlob,
-  prepareImageForScan,
-} from "../../../../../../utils/scanImageUtils";
+  createCedulaScanId, invokeCedulaScan, isCedulaQuotaError, waitForCedulaScan,
+} from "../../../../../../utils/cedulaScanClient.js";
+import { CEDULA_PLAYER_DETAIL_VERSION } from "../../../../../../utils/cedulaPlayerDetailRegions";
+import { prepareCedulaScanImage } from "../../../../../../utils/cedulaScanImage.js";
+import { prepareCedulaArchivePhoto } from "../../../../../../utils/cedulaPhotoUtils.js";
 import { useCedulaImageInput } from "../../../../../../hooks/useCedulaImageInput.js";
 import { useCedulaPreviewZoom } from "../../../../../../hooks/useCedulaPreviewZoom.js";
 import { useScanEnterShortcut } from "../../../../../../hooks/useScanEnterShortcut.js";
@@ -60,9 +58,8 @@ import {
   ReviewSidebar, ReviewScrollArea, PreviewFallback, ScanningOverlay,
 } from "./CedulaFlowPrimitives";
 
-const MAX_PLAYER_DETAIL_SIDE = 2400;
-const MAX_PLAYER_DETAIL_BYTES = 2.5 * 1024 * 1024;
-const SCAN_COOLDOWN_STORAGE_KEY = "cedula-scan-cooldown-until-v3";
+const SCAN_COOLDOWN_STORAGE_KEY = "cedula-scan-cooldown-until-v4";
+const CEDULA_DETAIL_SCALE = process.env.NEXT_PUBLIC_CEDULA_DETAIL_SCALE === "1" ? 1 : 2;
 const SCAN_COOLDOWN_EVENT = "cedula-scan-cooldown";
 const cooldowns = new Map();
 
@@ -204,56 +201,6 @@ function PlayerMatchReview({ player, scannedName, disabled, onDecide }) {
   );
 }
 
-const createPlayerDetailImages = async (decoded) => {
-  const regions = getCedulaPlayerDetailRegions(decoded.width, decoded.height);
-  const details = await Promise.allSettled(regions.map(async (region) => {
-    const scale = Math.min(
-      2,
-      MAX_PLAYER_DETAIL_SIDE / Math.max(region.width, region.height),
-    );
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(region.width * scale));
-    canvas.height = Math.max(1, Math.round(region.height * scale));
-    const context = canvas.getContext("2d");
-    if (!context) return null;
-    context.imageSmoothingEnabled = true;
-    context.imageSmoothingQuality = "high";
-    context.fillStyle = "#fff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(
-      decoded.source,
-      region.x,
-      region.y,
-      region.width,
-      region.height,
-      0,
-      0,
-      canvas.width,
-      canvas.height,
-    );
-
-    let blob = await canvasToBlob(canvas, "image/jpeg", 0.9);
-    if (blob?.size > MAX_PLAYER_DETAIL_BYTES) {
-      blob = await canvasToBlob(canvas, "image/jpeg", 0.78);
-    }
-    if (!blob || blob.size > MAX_PLAYER_DETAIL_BYTES) return null;
-    return {
-      blob,
-      mimeType: "image/jpeg",
-      fileName: `${region.id}.jpg`,
-      label: region.label,
-    };
-  }));
-
-  return details.flatMap(detail => detail.status === "fulfilled" && detail.value ? [detail.value] : []);
-};
-
-const fileToScanPayload = (file) => prepareImageForScan(file, {
-  fallbackName: "cedula",
-  optimizedName: "cedula-optimizada",
-  createDetailImages: createPlayerDetailImages,
-});
-
 const prepareFileForScan = (file) => {
   let timer;
   const deadline = new Promise((_, reject) => {
@@ -262,7 +209,7 @@ const prepareFileForScan = (file) => {
       { code: "SCAN_IMAGE_TIMEOUT", retryable: true },
     )), 20_000);
   });
-  return Promise.race([fileToScanPayload(file), deadline])
+  return Promise.race([prepareCedulaScanImage(file, { detailScale: CEDULA_DETAIL_SCALE }), deadline])
     .then(payload => ({ payload, error: null }))
     .catch(error => ({ payload: null, error }))
     .finally(() => window.clearTimeout(timer));
@@ -286,14 +233,14 @@ const getPreparedFingerprint = (preparation, context) => {
 };
 
 const emptyScan = {
-  localTeam: { name: "", score: 0 },
-  visitorTeam: { name: "", score: 0 },
+  localTeam: { name: "", score: null },
+  visitorTeam: { name: "", score: null },
   referee: "",
   date: "",
   time: "",
   observations: "",
   walkover: { detected: false, absentTeam: "none", absentTeamName: "", evidence: "" },
-  penalties: { local: 0, visitor: 0 },
+  penalties: { local: null, visitor: null },
   players: [],
 };
 
@@ -309,6 +256,7 @@ export function CedulaScanFlow({
   onBack,
   onScanningChange,
   onApply,
+  onManual,
   showToast,
 }) {
   const [file, setFile] = useState(() => savedPhoto?.blob
@@ -334,6 +282,8 @@ export function CedulaScanFlow({
   const [applyScannedTime, setApplyScannedTime] = useState(false);
   const [copyUnlinkedByTeam, setCopyUnlinkedByTeam] = useState({});
   const [scoreResolutions, setScoreResolutions] = useState({});
+  const [manualScores, setManualScores] = useState({});
+  const [manualFirstSide, setManualFirstSide] = useState(null);
   const [playerDecisions, setPlayerDecisions] = useState({});
   const reviewPanelRef = useRef(null);
   const [hasAcceptedTeamMismatch, setHasAcceptedTeamMismatch] = useState(false);
@@ -390,6 +340,7 @@ export function CedulaScanFlow({
   }, [scanScope, onScanningChange]);
 
   const scanContext = useMemo(() => ({
+    matchId: match?.id || match?.match_id || match?.partido_id || "",
     teams: [
       {
         side: "local",
@@ -516,11 +467,17 @@ export function CedulaScanFlow({
       { side: "local", id: match?.local?.id, name: match?.local?.name || "Local" },
       { side: "visit", id: match?.visitante?.id, name: match?.visitante?.name || "Visitante" },
     ];
-    const teamAssignment = resolveScannedTeamSides(
+    const inferredAssignment = resolveScannedTeamSides(
       rawScan.localTeam?.name,
       rawScan.visitorTeam?.name,
       actualTeams,
     );
+    const teamAssignment = manualFirstSide ? {
+      firstSide: manualFirstSide,
+      secondSide: manualFirstSide === "local" ? "visit" : "local",
+      swapped: manualFirstSide === "visit",
+      ambiguous: false,
+    } : inferredAssignment;
     const localSide = teamAssignment.firstSide;
     const visitorSide = teamAssignment.secondSide;
     const refereeMatch = findBestScanMatch(rawScan.referee, referees, refereeName, {
@@ -575,12 +532,14 @@ export function CedulaScanFlow({
       visitPlayers.length === 0 ? "no-registered-players" : null,
     );
     resolveRows(scannedRows.filter(row => !row.side), [], "unassigned-team");
-    const scores = { local: 0, visit: 0 };
-    scores[localSide] = Number(rawScan.localTeam?.score) || 0;
-    scores[visitorSide] = Number(rawScan.visitorTeam?.score) || 0;
-    const penalties = { local: 0, visit: 0 };
-    penalties[localSide] = Number(rawScan.penalties?.local) || 0;
-    penalties[visitorSide] = Number(rawScan.penalties?.visitor) || 0;
+    const scores = {
+      [localSide]: readCedulaScore(rawScan.localTeam?.score),
+      [visitorSide]: readCedulaScore(rawScan.visitorTeam?.score),
+    };
+    const penalties = {
+      [localSide]: readCedulaScore(rawScan.penalties?.local),
+      [visitorSide]: readCedulaScore(rawScan.penalties?.visitor),
+    };
     const scannedWalkover = rawScan.walkover || {};
     let absentSide = null;
     if (scannedWalkover.absentTeam === "local") absentSide = localSide;
@@ -615,7 +574,7 @@ export function CedulaScanFlow({
       time: rawScan.time || "",
       observations: rawScan.observations || "",
     };
-  }, [localPlayers, match, rawScan, referees, visitPlayers]);
+  }, [localPlayers, manualFirstSide, match, rawScan, referees, visitPlayers]);
 
   const interpretation = scanInterpretation && {
     ...scanInterpretation,
@@ -634,6 +593,8 @@ export function CedulaScanFlow({
     setApplyScannedTime(false);
     setCopyUnlinkedByTeam({});
     setScoreResolutions({});
+    setManualScores({});
+    setManualFirstSide(null);
     setHasAcceptedTeamMismatch(false);
     setScanning(true);
     onScanningChange?.(true);
@@ -664,16 +625,24 @@ export function CedulaScanFlow({
           code: "SCAN_COOLDOWN", retryable: true, retryAfterSeconds: remaining,
         });
         try {
-          return await invokeCedulaScan(supabase, image, scanContext);
+          const requestId = preparation.requestId ||= createCedulaScanId();
+          return await invokeCedulaScan(supabase, image, scanContext, { requestId });
         } catch (error) {
           // La solicitud compartida puede terminar después de salir de esta vista.
-          if (error.retryAfterSeconds > 0) storeScanCooldownUntil(scanScope, Date.now() + error.retryAfterSeconds * 1000);
+          if (isCedulaQuotaError(error) && error.retryAfterSeconds > 0) {
+            storeScanCooldownUntil(scanScope, Date.now() + error.retryAfterSeconds * 1000);
+          }
+          if (!error.gatewayFailure &&
+            !["SCAN_CLIENT_TIMEOUT", "SCAN_NETWORK_ERROR", "SCAN_IN_PROGRESS", "EDGE_SCAN_STATE_UNAVAILABLE"].includes(error.code)) {
+            preparation.requestId = null;
+          }
           throw error;
         }
       };
       const request = fingerprint
         ? getOrCreateCedulaScanRequest(fingerprint, requestFactory)
         : requestFactory();
+      if (savePhoto && !usingSavedPhoto) void prepareCedulaArchivePhoto(file).catch(() => {});
       const data = await waitForCedulaScan(request, controller.signal);
       if (!isCurrent()) return;
       setScanProgress(100);
@@ -682,7 +651,7 @@ export function CedulaScanFlow({
       setHasCachedScan(Boolean(fingerprint));
     } catch (error) {
       if (!isCurrent() || error.code === "SCAN_CANCELLED") return;
-      if (error?.retryAfterSeconds > 0) startScanCooldown(error.retryAfterSeconds);
+      if (isCedulaQuotaError(error) && error.retryAfterSeconds > 0) startScanCooldown(error.retryAfterSeconds);
       const message = error?.message || "No se pudo escanear la cedula.";
       setScanError({ message, retryable: error.retryable, requestId: error.requestId });
       showToast(message, "error");
@@ -696,6 +665,17 @@ export function CedulaScanFlow({
         setScanning(false);
         onScanningChange?.(false);
       }
+    }
+  };
+
+  const continueManually = async () => {
+    setApplying(true);
+    try {
+      await onManual?.(usingSavedPhoto ? null : file);
+    } catch (error) {
+      showToast(error.message, "error");
+    } finally {
+      setApplying(false);
     }
   };
 
@@ -798,6 +778,11 @@ export function CedulaScanFlow({
           )}
         </ScanBody>
         <ModalFooter>
+          {scanError && onManual && (
+            <SecondaryAction type="button" disabled={scanning || applying} onClick={continueManually}>
+              Capturar con esta foto
+            </SecondaryAction>
+          )}
           {!coarseDevice && !scanning && cooldownSeconds === 0 && (
             <ScanShortcut aria-hidden="true">
               Presiona <kbd>Enter</kbd> para escanear
@@ -829,6 +814,19 @@ export function CedulaScanFlow({
   }
 
   const isWalkover = interpretation.walkover.detected;
+  const scoresForReview = Object.fromEntries(["local", "visit"].map(side => [
+    side,
+    interpretation.scores[side] ?? (/^\d{1,2}$/.test(manualScores[side] || "")
+      ? Number(manualScores[side]) : null),
+  ]));
+  const hasMissingScores = !isWalkover && Object.values(scoresForReview).some(score => score === null);
+  const needsTeamAssignment = interpretation.teamAssignment.ambiguous;
+  const needsManualResult = rawScan.needsWalkoverReview ||
+    (isWalkover && !interpretation.walkover.winnerSide);
+  const setManualScore = (side, value) => {
+    setManualScores(current => ({ ...current, [side]: value }));
+    setScoreResolutions({});
+  };
   const pendingCount = interpretation.players.filter(player => player.reviewStatus === "pending").length;
   const copyablePlayers = getUnlinkedScanPlayers(interpretation.players, { includeGoals: !isWalkover });
   const copyPlayersLabel = isWalkover ? "Copiar nombres" : "Copiar nombres y goles";
@@ -852,7 +850,7 @@ export function CedulaScanFlow({
     setScoreResolutions({});
   };
   const teamsWithoutMatchedPlayers = interpretation.teams.filter(team => (
-    !isWalkover && Number(interpretation.scores[team.side]) > 0
+    !isWalkover && Number(scoresForReview[team.side]) > 0
     && !interpretation.players.some(player => player.side === team.side && (player.matched || player.reviewStatus === "pending"))
   ));
   const automaticallyUnassignedSides = new Set(
@@ -877,7 +875,7 @@ export function CedulaScanFlow({
     !isWalkover && (player.goalsLegible === false || player.goalsConfidence === "low")
   ));
   const scoreDiscrepancies = getCedulaScoreDiscrepancies(
-    interpretation.scores,
+    scoresForReview,
     playersForScore,
     interpretation.walkover,
   );
@@ -885,12 +883,16 @@ export function CedulaScanFlow({
     discrepancy => !scoreResolutions[discrepancy.side],
   );
   const resolvedScores = resolveCedulaScores(
-    interpretation.scores,
+    scoresForReview,
     playersForScore,
     scoreResolutions,
     interpretation.walkover,
   );
   const shootout = getCedulaShootoutResult(resolvedScores, interpretation.penalties, isExtraPointEnabled, interpretation.walkover);
+  const needsManualPenalties = !isWalkover && isExtraPointEnabled && resolvedScores.local != null &&
+    resolvedScores.local === resolvedScores.visit &&
+    Object.values(interpretation.penalties).some(score => score === null) &&
+    Object.values(interpretation.penalties).some(score => score > 0);
   const teamNameMismatches = getScannedTeamNameMismatches(
     rawScan.localTeam?.name,
     rawScan.visitorTeam?.name,
@@ -953,7 +955,8 @@ export function CedulaScanFlow({
   const scannedLocalTeam = scannedTeamsBySide.local || {};
   const scannedVisitTeam = scannedTeamsBySide.visit || {};
   const formatTeamScore = (team, fallbackName) => {
-    const score = Number(team?.score) || 0;
+    const score = readCedulaScore(team?.score);
+    if (score === null) return `${team?.name || fallbackName} · Sin leer`;
     return `${team?.name || fallbackName} · ${score} ${score === 1 ? "gol" : "goles"}`;
   };
   const winnerSide = isWalkover ? interpretation.walkover.winnerSide : shootout?.winnerSide;
@@ -973,7 +976,8 @@ export function CedulaScanFlow({
       ? `Penales / shootouts ${shootout.local}–${shootout.visit} (Local - Visitante)`
       : "Resultado regular";
   const applyScan = async () => {
-    if (applying || pendingCount || hasUnresolvedScores) return;
+    if (applying || pendingCount || hasUnresolvedScores || hasMissingScores ||
+      needsTeamAssignment || needsManualResult || needsManualPenalties) return;
     setApplying(true);
     try {
       await onApply({
@@ -1017,13 +1021,13 @@ export function CedulaScanFlow({
         position: "first",
         label: "Equipo detectado 1",
         name: rawScan.localTeam?.name || "Sin detectar",
-        score: Number(rawScan.localTeam?.score) || 0,
+        score: readCedulaScore(rawScan.localTeam?.score),
       },
       {
         position: "second",
         label: "Equipo detectado 2",
         name: rawScan.visitorTeam?.name || "Sin detectar",
-        score: Number(rawScan.visitorTeam?.score) || 0,
+        score: readCedulaScore(rawScan.visitorTeam?.score),
       },
     ];
     const scheduledTeams = [
@@ -1079,7 +1083,7 @@ export function CedulaScanFlow({
                         <strong>{team.name}</strong>
                       </div>
                       {doesNotMatch && <span className="mismatch-label">No coincide</span>}
-                      <span className="detected-score" aria-label={`${team.score} goles`}>{team.score}</span>
+                      <span className="detected-score">{team.score == null ? "Sin leer" : team.score}</span>
                     </DetectedTeamRow>
                   );
                 })}
@@ -1185,18 +1189,37 @@ export function CedulaScanFlow({
           <ReviewSidebar>
             <ReviewDataPanel aria-labelledby="review-data-title">
               <h5 id="review-data-title">Datos del partido</h5>
+              {needsTeamAssignment && (
+                <ScheduleOptions aria-label="Confirmar el orden de los equipos">
+                  <strong>¿Qué equipo aparece primero en la foto?</strong>
+                  {interpretation.teams.map(team => (
+                    <SecondaryAction key={team.side} type="button" onClick={() => {
+                      setManualFirstSide(team.side);
+                      setPlayerDecisions({});
+                      setManualScores({});
+                      setScoreResolutions({});
+                    }}>
+                      {team.name}
+                    </SecondaryAction>
+                  ))}
+                </ScheduleOptions>
+              )}
               <MatchDataColumns role="group" aria-label="Marcador interpretado del partido">
                 <TeamScoreColumn
                   sideLabel="Local"
                   teamName={match?.local?.name || "Local"}
                   score={resolvedScores.local}
                   scannedValue={formatTeamScore(scannedLocalTeam, "Sin detectar")}
+                  manualScore={!isWalkover && interpretation.scores.local === null ? manualScores.local ?? "" : undefined}
+                  onScoreChange={value => setManualScore("local", value)}
                 />
                 <TeamScoreColumn
                   sideLabel="Visitante"
                   teamName={match?.visitante?.name || "Visitante"}
                   score={resolvedScores.visit}
                   scannedValue={formatTeamScore(scannedVisitTeam, "Sin detectar")}
+                  manualScore={!isWalkover && interpretation.scores.visit === null ? manualScores.visit ?? "" : undefined}
+                  onScoreChange={value => setManualScore("visit", value)}
                 />
               </MatchDataColumns>
               <DataRow
@@ -1368,8 +1391,8 @@ export function CedulaScanFlow({
                     {group.registeredPlayerCount === 0 && (
                       <PlayerGroupEmpty>
                         Este equipo no tiene jugadores registrados. Se omite la interpretacion de nombres
-                        {!isWalkover && Number(interpretation.scores[group.side]) > 0
-                          ? " y sus " + interpretation.scores[group.side] + " " + (Number(interpretation.scores[group.side]) === 1 ? "gol quedara" : "goles quedaran") + " sin asignar."
+                        {!isWalkover && Number(scoresForReview[group.side]) > 0
+                          ? " y sus " + scoresForReview[group.side] + " " + (Number(scoresForReview[group.side]) === 1 ? "gol quedara" : "goles quedaran") + " sin asignar."
                           : " y no se asignaran estadisticas individuales."}
                       </PlayerGroupEmpty>
                     )}
@@ -1500,15 +1523,23 @@ export function CedulaScanFlow({
           </PhotoRetentionChoice>
         )}
         <SecondaryAction type="button" onClick={onBack} disabled={applying}>Cancelar</SecondaryAction>
+        {(needsManualResult || needsManualPenalties) && onManual && (
+          <SecondaryAction type="button" onClick={continueManually} disabled={applying}>
+            Capturar con esta foto
+          </SecondaryAction>
+        )}
         <PrimaryAction
           type="button"
-          disabled={(!pendingCount && hasUnresolvedScores) || applying}
+          disabled={needsTeamAssignment ||
+            (!pendingCount && (hasUnresolvedScores || hasMissingScores || needsManualResult || needsManualPenalties)) || applying}
           title={!pendingCount && hasUnresolvedScores ? "Resuelve las diferencias de goles antes de continuar" : undefined}
           onClick={pendingCount ? focusPendingPlayer : applyScan}
         >
-          {applying ? "Preparando foto…" : pendingCount
+          {applying ? "Preparando foto…" : needsTeamAssignment ? "Confirma los equipos" : pendingCount
             ? `Revisar ${pendingCount} ${pendingCount === 1 ? "nombre" : "nombres"}`
-            : hasUnresolvedScores ? "Elige cómo guardar los goles" : "Aplicar escaneo"}
+            : needsManualResult || needsManualPenalties ? "Resultado por confirmar"
+              : hasMissingScores ? "Completa el marcador"
+                : hasUnresolvedScores ? "Elige cómo guardar los goles" : "Aplicar escaneo"}
         </PrimaryAction>
       </ScanReviewFooter>
     </ScanShell>
@@ -1558,21 +1589,37 @@ function MatchDataColumn({ label, value, scannedValue, warning = false }) {
   );
 }
 
-function TeamScoreColumn({ sideLabel, teamName, score, scannedValue }) {
-  const scoreValue = Math.max(0, toStatNumber(score));
+function TeamScoreColumn({ sideLabel, teamName, score, scannedValue, manualScore, onScoreChange }) {
 
   return (
     <DataColumn>
       <span className="field-label">{sideLabel}</span>
       <strong className="team-name">{teamName}</strong>
       <span className="score-value">
-        <strong>{scoreValue}</strong>
-        <span>{scoreValue === 1 ? "gol" : "goles"}</span>
+        {manualScore !== undefined ? (
+          <ScoreCorrectionInput
+            type="text" inputMode="numeric" maxLength={2} value={manualScore}
+            placeholder="Sin leer" aria-label={`Completar marcador de ${teamName} (${sideLabel})`}
+            onChange={event => {
+              if (/^\d{0,2}$/.test(event.target.value)) onScoreChange(event.target.value);
+            }}
+          />
+        ) : <strong>{score == null ? "Sin leer" : score}</strong>}
+        {score != null && <span>{score === 1 ? "gol" : "goles"}</span>}
       </span>
       {scannedValue && <small>Escaneado: {scannedValue}</small>}
     </DataColumn>
   );
 }
+
+const ScoreCorrectionInput = styled.input`
+  width: 7ch;
+  padding: .4em;
+  border: 1px solid ${({theme})=>theme.bg4};
+  border-radius: 8px;
+  color: ${({theme})=>theme.text};
+  background: ${({theme})=>theme.bgcards};
+`;
 
 const SavedPhotoHint = styled.p`
   margin:0;

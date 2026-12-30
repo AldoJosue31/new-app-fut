@@ -50,9 +50,8 @@ const comparable = (value: unknown) =>
     .trim();
 
 const boundedCount = (value: unknown, maximum = 99) => {
-  const parsed = Number(value);
-  return Number.isInteger(parsed) && parsed >= 0 && parsed <= maximum
-    ? parsed
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= maximum
+    ? value
     : null;
 };
 
@@ -97,12 +96,20 @@ const normalizePlayer = (
   if ([goals, ownGoals, yellowCards, redCards].some((count) => count === null)) {
     return null;
   }
+  const ownGoalEvidence = cleanText(raw.ownGoalEvidence ?? raw.goalEvidence, 80);
+  if (ownGoals && !/(?:\bA\.?\s*G\.?\b|autogol)/i.test(ownGoalEvidence)) return null;
   return {
     name: registered[0],
     goals,
     ownGoals,
     yellowCards,
     redCards,
+    ownGoalEvidence,
+    goalEvidence: cleanText(raw.goalEvidence, 80),
+    goalLocation: cleanText(raw.goalLocation, 20),
+    jerseyNumber: cleanText(raw.jerseyNumber, 8),
+    rowNumber: boundedCount(raw.rowNumber, 60),
+    goalsLegible: raw.goalsLegible !== false,
   };
 };
 
@@ -135,8 +142,8 @@ export const validateClientCedulaScan = (
       ? 0
       : boundedCount(block.penaltyScore, 30);
     if (!team || score === null || penaltyScore === null) return null;
-    const rawPlayers = Array.isArray(block.players) ? block.players : [];
-    const players = rawPlayers.map((player) => normalizePlayer(player, team));
+    if (!Array.isArray(block.players)) return null;
+    const players = block.players.map((player) => normalizePlayer(player, team));
     if (players.some((player) => !player)) return null;
     return {
       block: expectedBlock as "first" | "second",
