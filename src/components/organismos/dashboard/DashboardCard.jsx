@@ -1,10 +1,20 @@
 import styled from "styled-components";
 import { v } from "../../../styles/variables";
 
-export const DashboardCard = ({ title, subtitle, icon, onClick, stats, footerText, color }) => (
+export const DashboardCard = ({ title, subtitle, icon, onClick, onPrewarm, stats, footerText, color }) => (
     <CardContainer $color={color}>
         <IconWrapper aria-hidden="true">{icon}</IconWrapper>
-        <Title><button type="button" onClick={onClick} aria-label={`${title}, ${footerText || subtitle}`}>{title}</button></Title>
+        <Title>
+            <button
+                type="button"
+                onClick={onClick}
+                onPointerEnter={onPrewarm}
+                onFocus={onPrewarm}
+                aria-label={`${title}, ${footerText || subtitle}`}
+            >
+                {title}
+            </button>
+        </Title>
         <Subtitle>{subtitle}</Subtitle>
         {stats && <Stat><strong>{stats.value}</strong><small>{stats.label}</small></Stat>}
         {footerText && <Footer>{footerText}<span aria-hidden="true"><v.iconoflechaderecha /></span></Footer>}

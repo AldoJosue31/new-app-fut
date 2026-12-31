@@ -11,27 +11,49 @@ import { InputText2 } from "../../formularios/InputText2";
 import { Btnsave } from "../../../moleculas/Btnsave";
 import { ConfirmModal } from "../../ConfirmModal";
 import { Skeleton } from "../../../atomos/Skeleton";
+import { notify } from "../../../../lib/notifications/notify.js";
 
 export function LigaRefereesTab({ referees, onAdd, onEdit, onDelete, loading }) {
   const [modal, setModal] = useState({ open: false, type: 'add', data: null });
   const [deleteModal, setDeleteModal] = useState({ open: false, id: null, name: '' });
   const [form, setForm] = useState({ full_name: "", phone: "" });
+  const [submitting, setSubmitting] = useState(false);
 
   const handleOpen = (type, data = null) => {
     setModal({ open: true, type, data });
     setForm(data ? { full_name: data.full_name, phone: data.phone } : { full_name: "", phone: "" });
   };
 
-  const handleSubmit = () => {
-    if (!form.full_name.trim()) return alert("Nombre requerido");
-    if (modal.type === 'add') onAdd(form);
-    else onEdit(modal.data.id, form);
-    setModal({ ...modal, open: false });
+  const handleSubmit = async () => {
+    if (submitting) return;
+    if (!form.full_name.trim()) {
+      notify.warning("Escribe el nombre del árbitro.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const ok = modal.type === 'add'
+        ? await onAdd(form)
+        : await onEdit(modal.data.id, form);
+      if (ok !== false) {
+        setModal({ ...modal, open: false });
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const confirmDelete = () => {
-    onDelete(deleteModal.id);
-    setDeleteModal({ ...deleteModal, open: false });
+  const confirmDelete = async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      const ok = await onDelete(deleteModal.id);
+      if (ok !== false) {
+        setDeleteModal({ ...deleteModal, open: false });
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   // --- MODO SKELETON MIENTRAS CARGA ---
@@ -129,16 +151,17 @@ export function LigaRefereesTab({ referees, onAdd, onEdit, onDelete, loading }) 
                </InputText2>
 
                <div className="footer-modal">
-                   <Btnsave titulo="Guardar" bgcolor={v.colorPrincipal} funcion={handleSubmit} />
+                   <Btnsave titulo="Guardar" bgcolor={v.colorPrincipal} funcion={handleSubmit} loading={submitting} disabled={submitting} />
                </div>
            </ModalContent>
         </Modal>
 
         <ConfirmModal 
-            isOpen={deleteModal.open} onClose={() => setDeleteModal({...deleteModal, open:false})}
+            isOpen={deleteModal.open} onClose={() => !submitting && setDeleteModal({...deleteModal, open:false})}
             onConfirm={confirmDelete} 
             title="Eliminar Árbitro" 
             message={`¿Eliminar a "${deleteModal.name}"?`}
+            loading={submitting}
         />
     </Card>
   );

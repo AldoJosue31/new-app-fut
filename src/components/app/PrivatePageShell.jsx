@@ -51,7 +51,11 @@ function PrivatePageLayout({ children, setSidebarOpen }) {
           currentPath={currentPath}
         />
       </section>
-      <section className="contentRouters">{children}</section>
+      <section className="contentRouters">
+        <ErrorBoundary resetKey={currentPath} variant="inline">
+          {children}
+        </ErrorBoundary>
+      </section>
     </Container>
   );
 }

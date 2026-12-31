@@ -2,7 +2,9 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import styled, { css } from "styled-components";
 import { v } from "../../styles/variables";
+import { useAuthStore } from "../../store/AuthStore";
 import { useDivisionStore } from "../../store/DivisionStore";
+import { prefetchLeagueCapacity } from "../../services/leagueCapacity.js";
 import {
   createDivisionForCurrentUser,
   deleteDivisionById,
@@ -20,6 +22,7 @@ import { prefetchDivisionWorkspace } from "../../services/divisionWorkspace.js";
 
 export function DivisionSelector({ isOpen, currentPath = "/" }) {
   const router = useRouter();
+  const userId = useAuthStore((store) => store.user?.id || null);
   const divisiones = useDivisionStore((store) => store.divisiones);
   const selectedDivision = useDivisionStore(
     (store) => store.selectedDivision,
@@ -101,6 +104,14 @@ export function DivisionSelector({ isOpen, currentPath = "/" }) {
     if (!destination) return;
 
     router.prefetch(destination);
+    if (destination.includes("/equipos")) {
+      void prefetchLeagueCapacity({
+        userId,
+        leagueId: division?.league_id ?? null,
+        divisionId: division?.id ?? null,
+      });
+      return;
+    }
     if (!destination.includes("/torneos")) return;
 
     void prefetchDivisionWorkspace(division.id).catch(() => {

@@ -1,8 +1,23 @@
+import { useRouter } from "next/navigation";
 import styled from "styled-components";
 import { v } from "../../../styles/variables";
 import { BtnNormal } from "../../moleculas/BtnNormal";
+import { useNavigationProgress } from "../../app/NavigationProgress";
 
 export const WelcomeDashboard = ({ userName }) => {
+    const router = useRouter();
+    const { startNavigation } = useNavigationProgress();
+
+    const handleStartClick = () => {
+        startNavigation({
+            kind: "view",
+            label: "Abriendo Divisiones",
+            doneLabel: "Divisiones abiertas",
+            targetPath: "/liga/divisions",
+        });
+        router.push("/liga/divisions");
+    };
+
     return (
         <Container>
             <Content>
@@ -34,7 +49,7 @@ export const WelcomeDashboard = ({ userName }) => {
 
                 <ActionButtons>
                 <BtnNormal 
-                  funcion={() => window.location.assign('/liga/divisions')}
+                  funcion={handleStartClick}
                   titulo="Comenzar Ahora"
                 />
                         

@@ -37,7 +37,8 @@ export function LigaDivisionsTab({
   const { categorias, divisiones, isLoading, fetchDivisiones, updateDivisionTiers } = useDivisionStore();
 
   useEffect(() => {
-    void fetchDivisiones();
+    void fetchDivisiones({ silent: divisiones.length > 0 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchDivisiones]);
 
   const [modal, setModal] = useState({ open: false, type: '', data: null, targetCategory: null });
@@ -66,7 +67,7 @@ export function LigaDivisionsTab({
   };
 
   const refreshStructure = async () => {
-    const refreshed = await fetchDivisiones();
+    const refreshed = await fetchDivisiones({ force: true, silent: true });
     if (refreshed === false) {
       notify.warning("Se guardó el cambio. Recarga la página para ver la estructura actualizada.");
     }

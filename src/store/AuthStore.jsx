@@ -8,6 +8,9 @@ import {
 } from "../lib/navigation/routes.js";
 import { useDivisionStore } from './DivisionStore';
 import { useEquiposStore } from './EquiposStore';
+import { invalidateHomeDashboardCache } from '../hooks/pages/useHomeDashboard.js';
+import { resetLigaCache } from '../hooks/pages/useLigaLogic.js';
+import { resetEquiposMetaCaches } from '../hooks/pages/useEquiposLogic.js';
 import { ROLES } from '../utils/constants';
 import {
   normalizeRecoveryEmail,
@@ -27,6 +30,9 @@ export const useAuthStore = create((set, get) => {
     });
     useDivisionStore.getState().resetStore();
     useEquiposStore.getState().resetStore();
+    resetEquiposMetaCaches();
+    resetLigaCache();
+    invalidateHomeDashboardCache();
   };
 
   const discardUnauthorizedSession = async () => {

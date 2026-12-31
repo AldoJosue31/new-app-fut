@@ -6,10 +6,12 @@ import { SummaryDashboard } from "../organismos/dashboard/SummaryDashboard";
 import { ContentContainer } from "../atomos/ContentContainer";
 import { Skeleton } from "../atomos/Skeleton";
 import { PageHeader } from "../moleculas/PageHeader";
+import { EmptyState } from "../organismos/EmptyState";
+import { BtnNormal } from "../moleculas/BtnNormal";
 import { useAuthStore } from "../../store/AuthStore";
 
 export function HomeTemplate({ state, setState }) {
-    const { stats, loading, user } = useHomeDashboard();
+    const { stats, loading, error, retry, user } = useHomeDashboard();
     const { profile } = useAuthStore();
     const VIEW_MAX_WIDTH = "1400px";
 
@@ -61,6 +63,14 @@ export function HomeTemplate({ state, setState }) {
                                 ))}
                             </div>
                         </DashboardLoading>
+                    ) : error && !hasData ? (
+                        <EmptyState
+                            title="No pudimos cargar tu panel"
+                            description="Revisa tu conexión e inténtalo nuevamente."
+                            actionComponent={
+                                <BtnNormal funcion={retry} titulo="Reintentar" />
+                            }
+                        />
                     ) : hasData ? (
                         <SummaryDashboard stats={stats} userName={userName} />
                     ) : (

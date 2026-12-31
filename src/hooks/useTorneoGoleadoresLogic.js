@@ -57,6 +57,38 @@ const sortScorers = (a, b) => {
   return fullNameA.localeCompare(fullNameB, 'es', { sensitivity: 'base' });
 };
 
+const GOAL_EVENTS_CACHE_TTL_MS = 15_000;
+const MAX_GOAL_EVENTS_CACHE_ENTRIES = 12;
+const goalEventsCache = new Map();
+
+const buildFinishedMatchesSignature = (partidos = []) => {
+  if (!Array.isArray(partidos) || partidos.length === 0) return '0';
+  return partidos
+    .map((m) => `${m?.id ?? ''}:${m?.status ?? ''}:${m?.goals1 ?? ''}-${m?.goals2 ?? ''}`)
+    .sort()
+    .join('|');
+};
+
+const readGoalEventsCache = (key) => {
+  if (!key) return null;
+  const entry = goalEventsCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.fetchedAt > GOAL_EVENTS_CACHE_TTL_MS) {
+    goalEventsCache.delete(key);
+    return null;
+  }
+  return entry.data;
+};
+
+const writeGoalEventsCache = (key, data) => {
+  if (!key) return;
+  goalEventsCache.delete(key);
+  goalEventsCache.set(key, { data, fetchedAt: Date.now() });
+  while (goalEventsCache.size > MAX_GOAL_EVENTS_CACHE_ENTRIES) {
+    goalEventsCache.delete(goalEventsCache.keys().next().value);
+  }
+};
+
 export const useTorneoGoleadoresLogic = ({
   torneo,
   equipos = [],
@@ -67,9 +99,24 @@ export const useTorneoGoleadoresLogic = ({
   goleadoresFallback = [],
   goalEventsProp = null,
 }) => {
-  const [goalEvents, setGoalEvents] = useState([]);
+  const finishedSignature = useMemo(
+    () => buildFinishedMatchesSignature(partidos),
+    [partidos],
+  );
+  const cacheKey = torneo?.id ? `${torneo.id}:${finishedSignature}` : '';
+  const initialCachedEvents =
+    !Array.isArray(goalEventsProp) && cacheKey
+      ? readGoalEventsCache(cacheKey)
+      : null;
+  const [goalEvents, setGoalEvents] = useState(() =>
+    Array.isArray(goalEventsProp)
+      ? goalEventsProp
+      : initialCachedEvents || [],
+  );
   const [isLoadingEvents, setIsLoadingEvents] = useState(false);
-  const [eventsReady, setEventsReady] = useState(false);
+  const [eventsReady, setEventsReady] = useState(() =>
+    Boolean(Array.isArray(goalEventsProp) || initialCachedEvents),
+  );
 
   const {
     effectiveJornada,
@@ -111,6 +158,16 @@ export const useTorneoGoleadoresLogic = ({
         return;
       }
 
+      const cachedEvents = readGoalEventsCache(cacheKey);
+      if (cachedEvents) {
+        if (mounted) {
+          setGoalEvents(cachedEvents);
+          setEventsReady(true);
+          setIsLoadingEvents(false);
+        }
+        return;
+      }
+
       try {
         setIsLoadingEvents(true);
 
@@ -119,7 +176,9 @@ export const useTorneoGoleadoresLogic = ({
         });
 
         if (mounted && !abortController.signal.aborted) {
-          setGoalEvents(Array.isArray(data) ? data : []);
+          const normalized = Array.isArray(data) ? data : [];
+          writeGoalEventsCache(cacheKey, normalized);
+          setGoalEvents(normalized);
           setEventsReady(true);
         }
       } catch (error) {
@@ -143,7 +202,7 @@ export const useTorneoGoleadoresLogic = ({
       mounted = false;
       abortController.abort();
     };
-  }, [goalEventsProp, torneo?.id]);
+  }, [cacheKey, goalEventsProp, torneo?.id]);
 
   const equiposById = useMemo(() => {
     const nextMap = new Map();

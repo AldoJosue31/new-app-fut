@@ -1,19 +1,61 @@
+import { useRouter } from "next/navigation";
 import styled from "styled-components";
 import { v } from "../../../styles/variables";
 import { DashboardCard } from "./DashboardCard";
+import { useAuthStore } from "../../../store/AuthStore";
 import { useDivisionStore } from "../../../store/DivisionStore";
+import { useEquiposStore } from "../../../store/EquiposStore";
+import { useNavigationProgress } from "../../app/NavigationProgress";
+import { buildTeamsPath } from "../../../lib/navigation/teamRoutes.js";
+import { buildTournamentPath } from "../../../lib/navigation/tournamentRoutes.js";
+import { prefetchDivisionWorkspace } from "../../../services/divisionWorkspace.js";
+import { prefetchLeagueCapacity } from "../../../services/leagueCapacity.js";
 
 export const SummaryDashboard = ({ stats, userName }) => {
+    const router = useRouter();
+    const userId = useAuthStore((store) => store.user?.id || null);
     const { setDivision } = useDivisionStore();
+    const { startNavigation } = useNavigationProgress();
+
+    const getDivisionDestination = (division) =>
+        division.activeTournament
+            ? buildTournamentPath({ divisionId: division.id })
+            : buildTeamsPath({ divisionId: division.id });
+
+    const prewarmDivision = (division) => {
+        if (!division?.id) return;
+        if (division.activeTournament) {
+            void prefetchDivisionWorkspace(division.id).catch(() => {});
+            return;
+        }
+        void prefetchLeagueCapacity({
+            userId,
+            leagueId: division.league_id ?? null,
+            divisionId: division.id,
+        });
+        void useEquiposStore.getState().fetchEquipos(division.id);
+    };
 
     const handleDivisionClick = (division) => {
+        const destination = getDivisionDestination(division);
         setDivision(division);
-        // Si hay torneo activo, vamos a torneos, si no, a equipos
-        if (division.activeTournament) {
-            window.location.assign('/torneos');
-        } else {
-            window.location.assign('/equipos');
-        }
+        startNavigation({
+            kind: "view",
+            label: `Abriendo ${division.name}`,
+            doneLabel: `${division.name} abierta`,
+            targetPath: destination,
+        });
+        router.push(destination);
+    };
+
+    const handleAddDivisionClick = () => {
+        startNavigation({
+            kind: "view",
+            label: "Abriendo Divisiones",
+            doneLabel: "Divisiones abiertas",
+            targetPath: "/liga/divisions",
+        });
+        router.push("/liga/divisions");
     };
 
     return (
@@ -52,12 +94,13 @@ export const SummaryDashboard = ({ stats, userName }) => {
                             ? `${div.activeTournament.name} • ${div.activeTournament.jornada}`
                             : "Gestionar Equipos"
                         }
+                        onPrewarm={() => prewarmDivision(div)}
                         onClick={() => handleDivisionClick(div)}
                     />
                 ))}
                 
                 {/* Tarjeta para agregar nueva división */}
-                <AddCard type="button" onClick={() => window.location.assign('/liga/divisions')}>
+                <AddCard type="button" onClick={handleAddDivisionClick}>
                     <v.agregar />
                     <span>Nueva División</span>
                 </AddCard>

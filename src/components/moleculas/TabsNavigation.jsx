@@ -7,6 +7,7 @@ export function TabsNavigation({
   tabs,
   activeTab,
   setActiveTab,
+  onTabPreload,
   showLabelsOnMobile = false,
   equalWidth = false,
   compact = false,
@@ -148,6 +149,8 @@ export function TabsNavigation({
           $equalWidth={equalWidth}
           onClick={() => setActiveTab(tab.id)}
           onKeyDown={(event) => handleTabKeyDown(event, tab.id)}
+          onPointerEnter={onTabPreload ? () => onTabPreload(tab.id) : undefined}
+          onFocus={onTabPreload ? () => onTabPreload(tab.id) : undefined}
           type="button"
           role="tab"
           aria-selected={activeTab === tab.id}

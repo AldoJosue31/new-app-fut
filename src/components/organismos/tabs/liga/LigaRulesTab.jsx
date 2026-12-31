@@ -10,7 +10,7 @@ import { Skeleton } from "../../../atomos/Skeleton";
 import { notify } from "../../../../lib/notifications/notify.js";
 import { parseTournamentConfig } from "../../../../services/torneos/config.js";
 
-export function LigaRulesTab({ data, onUpdate, loading }) {
+export function LigaRulesTab({ active = true, data, onUpdate, loading }) {
   const [config, setConfig] = useState({
     minPlayers: 7,
     maxPlayers: 25,
@@ -73,6 +73,8 @@ export function LigaRulesTab({ data, onUpdate, loading }) {
       setIsSaving(false);
     }
   };
+
+  if (!active) return null;
 
   if (loading) return <Skeleton width="100%" height="400px" radius="12px" />;
 

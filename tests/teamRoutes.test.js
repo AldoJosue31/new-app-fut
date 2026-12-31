@@ -19,6 +19,14 @@ test("construye rutas legacy y canonicas de equipos", () => {
     buildTeamsPath({
       divisionId: 94,
       teamId: 79,
+      view: "players",
+    }),
+    "/division/94/equipos/79?view=players",
+  );
+  assert.equal(
+    buildTeamsPath({
+      divisionId: 94,
+      teamId: 79,
       view: "delegate-requests",
     }),
     "/division/94/equipos/79?view=delegate-requests",
@@ -26,6 +34,7 @@ test("construye rutas legacy y canonicas de equipos", () => {
 });
 
 test("view solo acepta vistas de detalle conocidas", () => {
+  assert.equal(sanitizeTeamDetailView("players"), "players");
   assert.equal(sanitizeTeamDetailView("stats"), "stats");
   assert.equal(
     sanitizeTeamDetailView("delegate-requests"),

@@ -28,7 +28,10 @@ import {
 import { TeamForm } from "../organismos/formularios/TeamForm";
 import { TeamTransferModal } from "../organismos/equipos/TeamTransferModal";
 import { ActiveDelegateInvitationsModal } from "../organismos/equipos/ActiveDelegateInvitationsModal";
-import { TeamDetailModal } from "../organismos/TeamDetailModal";
+import {
+  TeamDetailModal,
+  preloadTeamDetailPlayersView,
+} from "../organismos/TeamDetailModal";
 import { PlayerManager } from "../organismos/formularios/PlayerManager";
 import { Card } from "../moleculas/Card";
 import { Modal } from "../organismos/Modal";
@@ -45,6 +48,14 @@ import {
   reviewDelegateChangeRequest,
   settleInvitationBatches,
 } from "../../services/delegates";
+import {
+  adjustCachedLeaguePlayers,
+  computeAvailablePlayerSlots,
+  peekLeagueCapacity,
+  readLeagueCapacity,
+} from "../../services/leagueCapacity.js";
+import { prefetchTeamDetailTarget } from "../../services/teamDetailCache.js";
+import { useAuthStore } from "../../store/AuthStore";
 import { useDivisionStore } from "../../store/DivisionStore";
 import { useEquiposStore } from "../../store/EquiposStore";
 import {
@@ -155,6 +166,9 @@ export const EquiposTemplate = ({
   },
 }) => {
   const shouldReduceMotion = useReducedMotion();
+  const userId = useAuthStore((store) => store.user?.id || null);
+  const divisiones = useDivisionStore((store) => store.divisiones);
+  const selectedStoreDivision = useDivisionStore((store) => store.selectedDivision);
   const refreshPlayerCount = useEquiposStore((store) => store.refreshPlayerCount);
   const [globalRequests, setGlobalRequests] = useState([]);
   const [loadingGlobalRequests, setLoadingGlobalRequests] = useState(false);
@@ -162,17 +176,45 @@ export const EquiposTemplate = ({
   const visibleDivisionId = routeDivisionId || division?.id;
   const isCreateRoute = teamId === "crear";
   const isDelegateView = accessRole === ROLES.DELEGATE;
-  const leagueId = isDelegateView ? null : division?.league_id;
-  const divisionPlayerCount = (equipos || []).reduce(
-    (total, team) => total + (team.playerCount ?? 0),
-    0,
+  const matchedStoreDivision = useMemo(() => {
+    if (visibleDivisionId) {
+      return (
+        (divisiones || []).find(
+          (item) => String(item?.id) === String(visibleDivisionId),
+        ) || null
+      );
+    }
+    return selectedStoreDivision || null;
+  }, [divisiones, selectedStoreDivision, visibleDivisionId]);
+  const leagueId = isDelegateView
+    ? null
+    : division?.league_id ?? matchedStoreDivision?.league_id ?? null;
+  const [fetchedCapacity, setFetchedCapacity] = useState(() =>
+    isDelegateView ? null : peekLeagueCapacity({ userId, leagueId }),
   );
-  const [leagueCapacity, setLeagueCapacity] = useState(null);
-  const availablePlayerSlots =
-    leagueCapacity?.leagueId === leagueId &&
-    leagueCapacity?.divisionPlayerCount === divisionPlayerCount
-      ? leagueCapacity.availableSlots
-      : null;
+  const cachedCapacity = useMemo(
+    () => (isDelegateView ? null : peekLeagueCapacity({ userId, leagueId })),
+    [isDelegateView, leagueId, userId],
+  );
+  const activeCapacity = useMemo(() => {
+    if (isDelegateView) return null;
+
+    const isFetchedValid = Boolean(
+      fetchedCapacity &&
+        (!userId || !fetchedCapacity.userId || fetchedCapacity.userId === userId) &&
+        (leagueId == null || String(fetchedCapacity.leagueId) === String(leagueId)),
+    );
+
+    if (
+      isFetchedValid &&
+      (!cachedCapacity || (fetchedCapacity.updatedAt ?? 0) >= (cachedCapacity.updatedAt ?? 0))
+    ) {
+      return fetchedCapacity;
+    }
+
+    return cachedCapacity;
+  }, [cachedCapacity, fetchedCapacity, isDelegateView, leagueId, userId]);
+  const availablePlayerSlots = computeAvailablePlayerSlots(activeCapacity);
   const delegateTeam = isDelegateView ? equipos?.[0] : null;
   const delegateChangesRequireApproval =
     delegateTeam?.league?.delegate_changes_require_approval ?? true;
@@ -185,45 +227,48 @@ export const EquiposTemplate = ({
   const teamFromUrlDivision = teamFromUrl?.division || division;
 
   useEffect(() => {
-    if (!leagueId || loading) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    let latestRequest = 0;
+    if (isDelegateView || (!leagueId && !userId && !visibleDivisionId)) {
+      return undefined;
+    }
 
-    const loadLeagueCapacity = async () => {
-      const requestId = ++latestRequest;
-      const storeCapacity = (availableSlots) => {
-        if (!signal.aborted && requestId === latestRequest) {
-          setLeagueCapacity({ leagueId, divisionPlayerCount, availableSlots });
-        }
-      };
+    const controller = new AbortController();
+    let active = true;
+
+    const syncCapacity = async ({ force = false } = {}) => {
       try {
-        const [league, roster] = await Promise.all([
-          supabase.from("leagues").select("max_players_total").eq("id", leagueId)
-            .single().abortSignal(signal),
-          supabase.from("players")
-            .select("id, teams!inner(divisions!inner(league_id))", { count: "exact", head: true })
-            .eq("teams.divisions.league_id", leagueId).abortSignal(signal),
-        ]);
-        if (league.error || roster.error) throw league.error || roster.error;
-        const limit = league.data?.max_players_total;
-        storeCapacity(Number.isInteger(limit) && Number.isInteger(roster.count)
-          ? Math.max(0, limit - roster.count)
-          : null);
+        const snapshot = await readLeagueCapacity({
+          userId,
+          leagueId,
+          divisionId: visibleDivisionId,
+          signal: controller.signal,
+          force,
+          onCachedData: (cached) => {
+            if (active && cached) setFetchedCapacity(cached);
+          },
+        });
+        if (active && snapshot) {
+          setFetchedCapacity(snapshot);
+        }
       } catch (error) {
-        if (signal.aborted || requestId !== latestRequest) return;
-        storeCapacity(null);
+        if (controller.signal.aborted || error?.name === "AbortError" || !active) {
+          return;
+        }
         console.error("Error al cargar el cupo de jugadores:", error);
       }
     };
 
-    void loadLeagueCapacity();
-    window.addEventListener("focus", loadLeagueCapacity);
-    return () => {
-      controller.abort();
-      window.removeEventListener("focus", loadLeagueCapacity);
+    void syncCapacity();
+    const handleFocus = () => {
+      void syncCapacity({ force: true });
     };
-  }, [divisionPlayerCount, leagueId, loading, visibleDivisionId]);
+    window.addEventListener("focus", handleFocus);
+
+    return () => {
+      active = false;
+      controller.abort();
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, [isDelegateView, leagueId, userId, visibleDivisionId]);
   const hasPendingDelegateRequests = delegateRequestOverview.pendingCount > 0;
 
   const formatPendingTeamsNames = (names) => {
@@ -273,11 +318,16 @@ export const EquiposTemplate = ({
   const teamGridLayersReadyRef = useRef(false);
   const invitationRequestSequenceRef = useRef(0);
   const basicInvitationGenerationRef = useRef(false);
-  const divisiones = useDivisionStore((store) => store.divisiones);
+  const visibleTeamIdSetRef = useRef(new Set());
+  const loadDelegateInvitationsRef = useRef(null);
 
   useEffect(() => {
     pendingTeamFilterRef.current = "all";
     setTeamFilter("all");
+    setIsInvitationsModalOpen(false);
+    setIsGlobalRequestsOpen(false);
+    setIsTransferModalOpen(false);
+    setTeamToTransfer(null);
   }, [visibleDivisionId]);
 
   const showToast = (msg, type = "success") =>
@@ -326,14 +376,16 @@ export const EquiposTemplate = ({
         invitationsInitialLoading));
   const teamsDivisionKey = String(visibleDivisionId ?? "");
   const hasLoadedTeamCards = loadedTeamsDivisionId === teamsDivisionKey;
-  if (!teamCardsLoading && !hasLoadedTeamCards) {
-    setLoadedTeamsDivisionId(teamsDivisionKey);
-  }
+  useLayoutEffect(() => {
+    if (!teamCardsLoading && !hasLoadedTeamCards) {
+      setLoadedTeamsDivisionId(teamsDivisionKey);
+    }
+  }, [hasLoadedTeamCards, teamCardsLoading, teamsDivisionKey]);
   const showTeamSkeletons = loading || (teamCardsLoading && !hasLoadedTeamCards);
   const isDivisionContentReady =
     !teamCardsLoading &&
     Boolean(division) &&
-    String(division?.id || "") === String(routeDivisionId || "");
+    String(division?.id || "") === String(visibleDivisionId || "");
 
   useDivisionNavigationCompletion({
     divisionId: division?.id,
@@ -644,8 +696,20 @@ export const EquiposTemplate = ({
   }, [delegateInvitations, invitationStatusClock]);
 
   useEffect(() => {
+    visibleTeamIdSetRef.current = new Set(visibleTeamIds.map((id) => String(id)));
+  }, [visibleTeamIds]);
 
-    const visibleTeamIdSet = new Set(visibleTeamIds.map((id) => String(id)));
+  useEffect(() => {
+    loadDelegateInvitationsRef.current = loadDelegateInvitations;
+  }, [loadDelegateInvitations]);
+
+  const hasVisibleTeamIds = visibleTeamIds.length > 0;
+
+  useEffect(() => {
+    if (isDelegateView || !hasVisibleTeamIds) {
+      return undefined;
+    }
+
     let refreshTimeoutId;
     let isActive = true;
 
@@ -653,11 +717,16 @@ export const EquiposTemplate = ({
       if (!isActive) return;
 
       const changedTeamId = payload.new?.team_id || payload.old?.team_id;
-      if (changedTeamId && !visibleTeamIdSet.has(String(changedTeamId))) return;
+      if (
+        changedTeamId &&
+        !visibleTeamIdSetRef.current.has(String(changedTeamId))
+      ) {
+        return;
+      }
 
       window.clearTimeout(refreshTimeoutId);
       refreshTimeoutId = window.setTimeout(() => {
-        loadDelegateInvitations({ silent: true });
+        loadDelegateInvitationsRef.current?.({ silent: true });
       }, 120);
     };
 
@@ -672,24 +741,14 @@ export const EquiposTemplate = ({
         },
         refreshFromRealtime
       )
-      .subscribe((status) => {
-        if (!isActive) return;
-
-        if (status === "SUBSCRIBED") {
-          loadDelegateInvitations({ silent: true });
-        }
-      });
+      .subscribe();
 
     return () => {
       isActive = false;
       window.clearTimeout(refreshTimeoutId);
       supabase.removeChannel(channel);
     };
-  }, [
-    loadDelegateInvitations,
-    visibleDivisionId,
-    visibleTeamIds,
-  ]);
+  }, [hasVisibleTeamIds, isDelegateView, visibleDivisionId]);
 
   useEffect(() => {
     if (!isInvitationsModalOpen || !invitationsError) return undefined;
@@ -850,7 +909,7 @@ export const EquiposTemplate = ({
   useEffect(() => {
     if (!routeDivisionId && division?.id && !isDelegateView) {
       navigate(getEquiposPath(teamId, initialView), {
-        clientOnly: isCreateRoute,
+        clientOnly: true,
         replace: true,
         preventScrollReset: true,
       });
@@ -859,11 +918,40 @@ export const EquiposTemplate = ({
     division?.id,
     getEquiposPath,
     initialView,
-    isCreateRoute,
     isDelegateView,
     navigate,
     routeDivisionId,
     teamId,
+  ]);
+
+  useEffect(() => {
+    if (
+      !isDelegateView &&
+      !loading &&
+      !teamCardsLoading &&
+      !isCreateRoute &&
+      teamId &&
+      division &&
+      String(division.id) === String(visibleDivisionId) &&
+      !teamFromUrl
+    ) {
+      navigate(getEquiposPath(), {
+        clientOnly: true,
+        replace: true,
+        preventScrollReset: true,
+      });
+    }
+  }, [
+    division,
+    getEquiposPath,
+    isCreateRoute,
+    isDelegateView,
+    loading,
+    navigate,
+    teamCardsLoading,
+    teamFromUrl,
+    teamId,
+    visibleDivisionId,
   ]);
 
   useEffect(() => {
@@ -939,9 +1027,50 @@ export const EquiposTemplate = ({
     }
   }, [visibleTeamIds.length, isGlobalRequestsOpen, loadGlobalRequests]);
 
-  const handleRequestReviewed = (result, teamId) => {
-    if (teamId && result.status === "applied" && result.player_id) {
-      void refreshPlayerCount(teamId);
+  const handleRosterChange = useCallback(
+    async (changedTeamId) => {
+      if (!changedTeamId) return;
+
+      const previousTeam = useEquiposStore
+        .getState()
+        .equipos.find((team) => String(team.id) === String(changedTeamId));
+      const previousCount = previousTeam?.playerCount ?? 0;
+
+      await refreshPlayerCount(changedTeamId);
+
+      const updatedTeam = useEquiposStore
+        .getState()
+        .equipos.find((team) => String(team.id) === String(changedTeamId));
+      const targetLeagueId = leagueId ?? activeCapacity?.leagueId ?? null;
+
+      if (!isDelegateView && updatedTeam && targetLeagueId) {
+        const delta = (updatedTeam.playerCount ?? 0) - previousCount;
+        if (delta !== 0) {
+          const adjusted = adjustCachedLeaguePlayers({
+            userId,
+            leagueId: targetLeagueId,
+            delta,
+          });
+          if (adjusted) setFetchedCapacity(adjusted);
+        }
+
+        void readLeagueCapacity({
+          userId,
+          leagueId: targetLeagueId,
+          force: true,
+        })
+          .then((fresh) => {
+            if (fresh) setFetchedCapacity(fresh);
+          })
+          .catch(() => {});
+      }
+    },
+    [activeCapacity?.leagueId, isDelegateView, leagueId, refreshPlayerCount, userId],
+  );
+
+  const handleRequestReviewed = (result, reviewedTeamId) => {
+    if (reviewedTeamId && result.status === "applied" && result.player_id) {
+      void handleRosterChange(reviewedTeamId);
     }
     onDelegateRequestSubmitted?.(result);
   };
@@ -954,6 +1083,19 @@ export const EquiposTemplate = ({
     return result;
   };
 
+  const handlePreloadTeamPlayers = useCallback(
+    (targetTeam) => {
+      if (!targetTeam?.id) return;
+      preloadTeamDetailPlayersView();
+      prefetchTeamDetailTarget({
+        teamId: targetTeam.id,
+        divisionId: visibleDivisionId,
+        targetView: TEAM_DETAIL_VIEWS.PLAYERS,
+      });
+    },
+    [visibleDivisionId],
+  );
+
   const handleViewTeam = useCallback((team) => {
     detailScrollPositionRef.current =
       window.scrollY || document.documentElement.scrollTop || 0;
@@ -963,6 +1105,21 @@ export const EquiposTemplate = ({
       preventScrollReset: true,
     });
   }, [getEquiposPath, navigate]);
+
+  const handleViewTeamPlayers = useCallback(
+    (targetTeam) => {
+      if (!targetTeam?.id) return;
+      handlePreloadTeamPlayers(targetTeam);
+      detailScrollPositionRef.current =
+        window.scrollY || document.documentElement.scrollTop || 0;
+      pendingDetailScrollPreserveOnOpenRef.current = true;
+      navigate(getEquiposPath(targetTeam.id, TEAM_DETAIL_VIEWS.PLAYERS), {
+        clientOnly: true,
+        preventScrollReset: true,
+      });
+    },
+    [getEquiposPath, handlePreloadTeamPlayers, navigate],
+  );
 
   const handleTransferTeam = useCallback((currentTeam) => {
     setTeamToTransfer(currentTeam);
@@ -1047,8 +1204,35 @@ export const EquiposTemplate = ({
   };
 
   const handleConfirmDelete = async () => {
+    const beforeTotal = useEquiposStore
+      .getState()
+      .equipos.reduce((total, team) => total + (team.playerCount ?? 0), 0);
     try {
       await onConfirmDelete();
+      const targetLeagueId = leagueId ?? activeCapacity?.leagueId ?? null;
+      if (!isDelegateView && targetLeagueId) {
+        const afterTotal = useEquiposStore
+          .getState()
+          .equipos.reduce((total, team) => total + (team.playerCount ?? 0), 0);
+        const delta = afterTotal - beforeTotal;
+        if (delta !== 0) {
+          const adjusted = adjustCachedLeaguePlayers({
+            userId,
+            leagueId: targetLeagueId,
+            delta,
+          });
+          if (adjusted) setFetchedCapacity(adjusted);
+        }
+        void readLeagueCapacity({
+          userId,
+          leagueId: targetLeagueId,
+          force: true,
+        })
+          .then((fresh) => {
+            if (fresh) setFetchedCapacity(fresh);
+          })
+          .catch(() => {});
+      }
       showToast("Equipo eliminado", "success");
     } catch (error) {
       showToast("Error al eliminar: " + error.message, "error");
@@ -1163,7 +1347,7 @@ export const EquiposTemplate = ({
           primaryAliases: ["plantilla", "jugadores", "roster"],
           keywords: ["equipo", "dorsal"],
           onSelect: () =>
-            navigate(getEquiposPath(teamId), {
+            navigate(getEquiposPath(teamId, TEAM_DETAIL_VIEWS.PLAYERS), {
               clientOnly: true,
               preventScrollReset: true,
             }),
@@ -1495,6 +1679,8 @@ export const EquiposTemplate = ({
                                 )}
                                 onEdit={onEdit}
                                 onView={handleViewTeam}
+                                onViewPlayers={handleViewTeamPlayers}
+                                onPreloadPlayers={handlePreloadTeamPlayers}
                                 onDelete={onDelete}
                                 onTransfer={handleTransferTeam}
                                 isParticipating={isParticipating}
@@ -1612,7 +1798,7 @@ export const EquiposTemplate = ({
             <TabContent>
               <PlayerManager
                 teamId={teamToEdit.id}
-                onRosterChange={refreshPlayerCount}
+                onRosterChange={handleRosterChange}
                 leagueId={teamToEdit?.league?.id || division?.league_id}
                 showToast={showToast}
                 mode={isDelegateView ? "delegate" : "manager"}
