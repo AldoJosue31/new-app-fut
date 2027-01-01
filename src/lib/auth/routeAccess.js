@@ -22,6 +22,7 @@ const PUBLIC_PATTERNS = [
   /^\/$/,
   /^\/landing\/?$/,
   /^\/login\/?$/,
+  /^\/(?:terminos|privacidad|soporte)\/?$/,
   /^\/restablecer-contrasena\/?$/,
   /^\/share\/standings\/[^/]+\/?$/,
   /^\/invitation\/[^/]+\/?$/,

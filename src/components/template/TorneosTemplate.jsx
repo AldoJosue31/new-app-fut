@@ -467,6 +467,7 @@ export function TorneosTemplate({
               <TorneoDefinicionTab 
                   form={form} onChange={onChange} onSubmit={onSubmit} loading={loading}
                   divisionName={divisionName} activeTournament={activeTournament}
+                  divisionId={visibleDivisionId}
                   allTeams={allTeams} participatingIds={participatingIds}
                   onApplyParticipants={onApplyParticipants} minPlayers={minPlayers}
                   isLoading={isLoadingData} reglas={reglas} setReglas={setReglas}

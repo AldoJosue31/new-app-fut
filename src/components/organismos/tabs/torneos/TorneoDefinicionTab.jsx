@@ -156,6 +156,7 @@ const getDivisionMoveKey = (movement, teamId) => `${movement}:${teamId}`;
 
 export function TorneoDefinicionTab({ 
     form, onChange, onSubmit, loading, divisionName, activeTournament, 
+    divisionId,
     allTeams, participatingIds, onApplyParticipants,
     isLoading, reglas, setReglas, onTournamentReset, leagueData,
     onGoToJornadas,
@@ -2130,6 +2131,7 @@ export function TorneoDefinicionTab({
                 onConfirm={handleConfirmFixture}
                 teams={participatingTeams}
                 config={form}
+                scanDivisionId={divisionId}
                 divisionName={activeTournament?.division?.name || activeTournament?.divisions?.name || divisionName || ""}
                 tournamentName={activeTournament?.season || form?.season || ""}
                 isLoading={loading}

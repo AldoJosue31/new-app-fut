@@ -139,7 +139,16 @@ const readScanScope = (value: unknown) => {
       reuseTargets.set(jornadaId, { ...target, jornadaId });
     }
   }
-  return { scanContext, reuseTargets: [...reuseTargets.values()] };
+  return { scanContext, reuseTargets: [...reuseTargets.values()], resource: context };
+};
+
+const resourceId = (value: unknown) => {
+  if (value == null || value === "") return null;
+  if (typeof value !== "string" && typeof value !== "number") throw new Error("Invalid resource");
+  const id = String(value);
+  if (!/^\d{1,19}$/.test(id) || BigInt(id) <= 0n || BigInt(id) > 9223372036854775807n ||
+    (typeof value === "number" && !Number.isSafeInteger(value))) throw new Error("Invalid resource");
+  return id;
 };
 
 const getReusableScans = (raw: RawScheduleScan, targets: ReuseTarget[]) =>
@@ -333,16 +342,6 @@ Deno.serve(async (req) => {
   }
 
   const requestId = req.headers.get("x-request-id") || crypto.randomUUID();
-  const rateLimit = await authorizeRateLimitedRequest(req, {
-    scope: "procesar-rol-juego",
-  });
-  if (!rateLimit.allowed) {
-    return jsonResponse(
-      { ...rateLimit.body, requestId },
-      rateLimit.status || 503,
-      { "X-Request-Id": requestId, ...rateLimit.headers },
-    );
-  }
   // Ambos documentos usan la misma configuración de modelos Gemini.
   const configuredModel = Deno.env.get("GEMINI_CEDULA_MODEL") || "";
   const model = selectGeminiModel(configuredModel);
@@ -372,7 +371,7 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "No se pudo leer la imagen enviada." }, 400);
     }
 
-    const { imageBase64, mimeType, inputBytes, scanContext, reuseTargets, clientOcr } =
+    const { imageBase64, mimeType, inputBytes, scanContext, reuseTargets, clientOcr, resource } =
       imageRequest;
     if (!ALLOWED_MIME_TYPES.has(mimeType)) {
       return jsonResponse({ error: "Formato de imagen no admitido." }, 400);
@@ -384,6 +383,35 @@ Deno.serve(async (req) => {
       return jsonResponse({
         error: "La imagen esta vacia o excede el tamano permitido.",
       }, 400);
+    }
+
+    let roleGameResource;
+    try {
+      const scope = resource as { tournamentId?: unknown; divisionId?: unknown; jornadaId?: unknown } | null;
+      const tournament = resourceId(scope?.tournamentId);
+      const division = resourceId(scope?.divisionId);
+      const jornada = resourceId(scope?.jornadaId);
+      if ((tournament === null) === (division === null) || (jornada && !tournament) || (reuseTargets.length && !jornada)) {
+        throw new Error("Invalid resource");
+      }
+      roleGameResource = {
+        p_tournament_id: tournament, p_division_id: division, p_jornada_id: jornada,
+        p_reuse_jornada_ids: reuseTargets.map(target => resourceId(target.jornadaId)!),
+      };
+    } catch {
+      return jsonResponse({
+        code: "SCAN_RESOURCE_REQUIRED", error: "Selecciona un torneo o una división válida para escanear.", requestId,
+      }, 400, { "X-Request-Id": requestId });
+    }
+    const rateLimit = await authorizeRateLimitedRequest(req, {
+      scope: "procesar-rol-juego",
+      roleGameResource,
+      fetcher: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(6_000) }),
+    });
+    if (!rateLimit.allowed) {
+      return jsonResponse({ ...rateLimit.body, requestId }, rateLimit.status || 503, {
+        "X-Request-Id": requestId, ...rateLimit.headers,
+      });
     }
 
     const normalizedClientOcr = normalizeClientOcr(clientOcr);
@@ -463,6 +491,7 @@ Deno.serve(async (req) => {
           model,
           fallbackModel,
           thinkingLevels: [model, fallbackModel].map(selectGeminiThinkingLevel),
+          resource: roleGameResource,
           extraction: reuseTargets.length ? [scanContext, reuseTargets] : undefined,
         }),
       );

@@ -1,17 +1,24 @@
 {
-  "version": 1,
   "skills": {
+    "competitive-analysis": {
+      "commit": "42241ae6e1f74a536a731923b4ea3ec24a3a6a43",
+      "computedHash": "8904a31fe8ede0f709e7aac94af4055ab5f0b8b60ec8d38b46f4ca2646836113",
+      "skillPath": "ux-strategy/skills/competitive-analysis/SKILL.md",
+      "source": "Owl-Listener/designer-skills",
+      "sourceType": "github"
+    },
     "design-taste-frontend": {
-      "source": "Leonxlnx/taste-skill",
-      "sourceType": "github",
+      "computedHash": "44f5bbbf437a1d5d08f2540a3db55c2e930395cbdc029276819e942dc158217b",
       "skillPath": "skills/taste-skill/SKILL.md",
-      "computedHash": "899b84384f74f540ea5284d9b2e9234e050998b42eacc805410b518d4226c0b3"
+      "source": "Leonxlnx/taste-skill",
+      "sourceType": "github"
     },
     "redesign-existing-projects": {
-      "source": "Leonxlnx/taste-skill",
-      "sourceType": "github",
+      "computedHash": "a462c359ad5d5d2d96d18f9c1d2abefdf08318a1ec78f7852660d51ae098be4f",
       "skillPath": "skills/redesign-skill/SKILL.md",
-      "computedHash": "47eced3e960a2c961d3cbee11fa1216264f589344b586a5cbd03967cd6b9c54b"
+      "source": "Leonxlnx/taste-skill",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

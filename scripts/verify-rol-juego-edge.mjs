@@ -4,7 +4,7 @@ import path from "node:path";
 const [imagePath, rawContext] = process.argv.slice(2);
 if (!imagePath || !rawContext) {
   console.error(
-    "Uso: node scripts/verify-rol-juego-edge.mjs <imagen> <scanContext JSON o base64:...>",
+    "Uso: node scripts/verify-rol-juego-edge.mjs <imagen|--smoke> <scanContext JSON o base64:... con tournamentId o divisionId>",
   );
   process.exit(2);
 }

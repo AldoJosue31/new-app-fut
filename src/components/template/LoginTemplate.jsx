@@ -1,524 +1,565 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
-import { RiArrowLeftLine, RiFingerprintLine } from 'react-icons/ri';
-import styled, { keyframes, css } from 'styled-components';
-import { Btnsave } from "../moleculas/Btnsave";
-import { BtnNormal } from "../moleculas/BtnNormal";
-import { InputText2 } from "../organismos/formularios/InputText2";
-import { Title } from "../atomos/Title";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { RiArrowLeftLine, RiFingerprintLine } from "react-icons/ri";
+import styled from "styled-components";
 import { BrandLogo } from "../atomos/BrandLogo.jsx";
-import { Footer } from "../organismos/Footer";
-import { v } from "../../styles/variables";
-import { Device } from "../../styles/breakpoints";
-import { useAuthStore } from "../../store/AuthStore";
-import {
-  ROUTES,
-  sanitizeInternalPath,
-} from "../../lib/navigation/routes.js";
-import { notify } from "../../lib/notifications/notify.js";
+import { LegalLinks } from "../organismos/auth/LegalLinks.jsx";
 import PasswordRecoveryRequest from "../organismos/auth/PasswordRecoveryRequest.jsx";
 import { getPasskeyErrorMessage, supportsPasskeys, usePasskeyOrigin } from "../../lib/auth/passkeys.js";
+import { APP_NAME } from "../../lib/brand.js";
+import { ROUTES, sanitizeInternalPath } from "../../lib/navigation/routes.js";
+import { notify } from "../../lib/notifications/notify.js";
+import { useAuthStore } from "../../store/AuthStore";
+import { v } from "../../styles/variables";
 
 const GoogleIcon = v.iconogoogle;
-const showLoginError = (message) => notify.error(message, { duration: 6000 });
 
-const getLoginErrorMessage = (error, usingPasskey) => {
-    const code = error?.code;
-    const message = String(error?.message || '').toLowerCase();
+const storedLoginErrors = {
+  unlinked_google: "Tu cuenta de Google no está vinculada. Usa el correo y la contraseña de tu cuenta.",
+  unauthorized_role: "No tienes permisos de acceso.",
+  profile_unavailable: "No fue posible validar tu perfil. Inténtalo de nuevo.",
+};
 
-    if (code === 'PROFILE_UNAVAILABLE') return 'No fue posible validar tu acceso. Inténtalo nuevamente.';
-    if (code === 'UNAUTHORIZED_ROLE') return 'No tienes permisos de acceso.';
-    if (code === 'ACCOUNT_SUSPENDED') return 'Esta cuenta se encuentra bloqueada temporalmente.';
-    if (usingPasskey) {
-        return getPasskeyErrorMessage(error, 'No se completó el acceso con llave. Puedes usar tu contraseña o Google.');
-    }
-    if (message.includes('invalid login credentials')) return 'Correo o contraseña incorrectos.';
-    if (message.includes('email not confirmed')) return 'Confirma tu correo antes de iniciar sesión.';
-    if (message.includes('too many requests') || message.includes('rate limit')) {
-        return 'Demasiados intentos. Espera unos minutos antes de volver a intentarlo.';
-    }
+const getReturnPath = () => sanitizeInternalPath(
+  new URLSearchParams(window.location.search).get("next"),
+  ROUTES.DASHBOARD,
+);
 
-    return 'No fue posible iniciar sesión. Inténtalo de nuevo.';
+const getLoginErrorMessage = (error, usingPasskey = false) => {
+  const code = error?.code;
+  const message = String(error?.message || "").toLowerCase();
+
+  if (code === "PROFILE_UNAVAILABLE") return "No fue posible validar tu acceso. Inténtalo de nuevo.";
+  if (code === "UNAUTHORIZED_ROLE") return "No tienes permisos de acceso.";
+  if (code === "ACCOUNT_SUSPENDED") return "Esta cuenta se encuentra bloqueada temporalmente.";
+  if (usingPasskey) {
+    return getPasskeyErrorMessage(error, "No se completó el acceso con llave. Puedes usar tu contraseña o Google.");
+  }
+  if (code === "invalid_credentials" || message.includes("invalid login credentials")) {
+    return "Correo o contraseña incorrectos.";
+  }
+  if (code === "email_not_confirmed" || message.includes("email not confirmed")) {
+    return "Confirma tu correo antes de iniciar sesión.";
+  }
+  if (error?.status === 429 || message.includes("too many requests") || message.includes("rate limit")) {
+    return "Demasiados intentos. Espera unos minutos antes de volver a intentarlo.";
+  }
+  if (error?.name === "AuthRetryableFetchError" || /fetch|network/.test(message)) {
+    return "No pudimos conectarnos. Revisa tu conexión e inténtalo de nuevo.";
+  }
+
+  return "No fue posible iniciar sesión. Inténtalo de nuevo.";
 };
 
 const getOAuthErrorMessage = (errorCode, errorDescription) => {
-    const description = String(errorDescription || '').toLowerCase();
+  const description = String(errorDescription || "").toLowerCase();
 
-    if (
-        description.includes('no se permite el registro directo') ||
-        description.includes('database error saving new user')
-    ) {
-        return 'Esta cuenta de Google no está registrada en el sistema. Solicita acceso a tu administrador.';
-    }
+  if (
+    description.includes("no se permite el registro directo") ||
+    description.includes("database error saving new user")
+  ) {
+    return "Esta cuenta de Google no está registrada. Usa tu cuenta registrada o solicita acceso a tu administrador.";
+  }
 
-    if (errorCode === 'access_denied') return 'Cancelaste el inicio de sesión con Google.';
-    return 'No fue posible iniciar sesión con Google. Inténtalo nuevamente.';
+  if (errorCode === "access_denied") {
+    return "Se canceló el inicio de sesión con Google. Puedes volver a intentarlo o usar tu contraseña.";
+  }
+  return "No fue posible iniciar sesión con Google. Inténtalo de nuevo.";
 };
 
 export function LoginTemplate({ initialRecovery = false }) {
-    const { loginWithEmail, loginWithPasskey, loginGoogle, authLoadingAction } = useAuthStore();
-    const canUsePasskeys = usePasskeyOrigin() && supportsPasskeys();
-    const emailRef = useRef(null);
-    const passRef = useRef(null);
-    const authActionInFlight = useRef(false);
-    const [returnPath, setReturnPath] = useState(ROUTES.DASHBOARD);
-    const [recoveringPassword, setRecoveringPassword] = useState(initialRecovery);
-    const [recoveryEmail, setRecoveryEmail] = useState("");
-    const [usingPasskey, setUsingPasskey] = useState(false);
-    const [passkeyError, setPasskeyError] = useState("");
+  const { loginWithEmail, loginWithPasskey, loginGoogle, authLoadingAction } = useAuthStore();
+  const canUsePasskeys = usePasskeyOrigin() && supportsPasskeys();
+  const emailRef = useRef(null);
+  const passwordRef = useRef(null);
+  const authActionInFlight = useRef(false);
+  const restoreEmailFocus = useRef(false);
+  const [recoveringPassword, setRecoveringPassword] = useState(initialRecovery);
+  const [recoveryEmail, setRecoveryEmail] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [pendingAction, setPendingAction] = useState(null);
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [authError, setAuthError] = useState(null);
+  const isBusy = Boolean(pendingAction || authLoadingAction);
 
-    useEffect(() => {
-        if (!recoveringPassword) emailRef.current?.focus();
-    }, [recoveringPassword]);
+  useEffect(() => {
+    if (!recoveringPassword && restoreEmailFocus.current) {
+      emailRef.current?.focus({ preventScroll: true });
+      restoreEmailFocus.current = false;
+    }
+  }, [recoveringPassword]);
 
-    useEffect(() => {
-        const queryParams = new URLSearchParams(window.location.search);
-        setReturnPath(
-            sanitizeInternalPath(
-                queryParams.get("next"),
-                ROUTES.DASHBOARD,
-            ),
-        );
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const url = new URL(window.location.href);
+      const errorDescription = url.searchParams.get("error_description");
+      const errorCode = url.searchParams.get("error");
+      const storedError = localStorage.getItem("auth_error");
 
-        // El callback PKCE devuelve errores como query params.
-        const errorDescription = queryParams.get('error_description');
-        const errorCode = queryParams.get('error');
+      if (errorDescription || errorCode) {
+        url.searchParams.delete("error");
+        url.searchParams.delete("error_description");
+        window.history.replaceState(null, "", url);
+        setAuthError({ method: "alternative", message: getOAuthErrorMessage(errorCode, errorDescription) });
+      } else if (storedError && Object.hasOwn(storedLoginErrors, storedError)) {
+        setAuthError({
+          method: storedError === "unlinked_google" ? "alternative" : "email",
+          message: storedLoginErrors[storedError],
+        });
+      }
 
-        if (errorDescription || errorCode) {
-            queryParams.delete('error');
-            queryParams.delete('error_description');
-            const remainingQuery = queryParams.toString();
-            window.history.replaceState(
-                null,
-                '',
-                `${window.location.pathname}${remainingQuery ? `?${remainingQuery}` : ''}`,
-            );
+      if (storedError) localStorage.removeItem("auth_error");
+    }, 0);
 
-            showLoginError(getOAuthErrorMessage(errorCode, errorDescription));
-        }
+    return () => window.clearTimeout(timer);
+  }, []);
 
-        // --- B. DETECCIÓN DE ERRORES LOCALES (AuthContext) ---
-        const localError = localStorage.getItem('auth_error');
-        if (localError) {
-            if (localError === 'unlinked_google') showLoginError("Cuenta no vinculada.");
-            else if (localError === 'unauthorized_role') showLoginError("No tienes permisos de acceso.");
-            else if (localError === 'profile_unavailable') showLoginError("No fue posible validar tu perfil.");
-            localStorage.removeItem('auth_error');
-        }
-        
-        if (emailRef.current) emailRef.current.focus();
-    }, []);
+  const beginAuthAction = (method) => {
+    if (authActionInFlight.current || isBusy) return false;
+    authActionInFlight.current = true;
+    setAuthError(null);
+    setFieldErrors({});
+    setPendingAction(method);
+    return true;
+  };
 
-    const beginAuthAction = () => {
-        if (authActionInFlight.current || authLoadingAction) return false;
-        authActionInFlight.current = true;
-        setPasskeyError("");
-        return true;
-    };
+  const finishFailedAction = (method, message) => {
+    authActionInFlight.current = false;
+    setPendingAction(null);
+    setAuthError({ method, message });
+  };
 
-    const handleSubmit = async (e) => {
-        e.preventDefault();
-        if (!beginAuthAction()) return;
+  const clearFieldError = (field) => {
+    if (fieldErrors[field]) setFieldErrors((previous) => ({ ...previous, [field]: undefined }));
+    if (authError?.method === "email") setAuthError(null);
+  };
 
-        const email = emailRef.current?.value?.trim().toLowerCase();
-        const password = passRef.current?.value;
-        
-        if (!email || !password) {
-            authActionInFlight.current = false;
-            return showLoginError('Ingresa correo y contraseña.');
-        }
-        
-        try {
-            await loginWithEmail(email, password);
-            window.location.replace(returnPath);
-        } catch (err) {
-            showLoginError(getLoginErrorMessage(err));
-        } finally {
-            authActionInFlight.current = false;
-        }
-    };
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (authActionInFlight.current || isBusy) return;
 
-    const handlePasskeyLogin = async () => {
-        if (!beginAuthAction()) return;
-        setUsingPasskey(true);
+    const emailInput = emailRef.current;
+    const passwordInput = passwordRef.current;
+    const email = emailInput.value.trim().toLowerCase();
+    const password = passwordInput.value;
+    const emailError = !email
+      ? "Ingresa tu correo electrónico."
+      : emailInput.validity.typeMismatch ? "Ingresa un correo electrónico válido." : undefined;
+    const passwordError = !password ? "Ingresa tu contraseña." : undefined;
 
-        try {
-            await loginWithPasskey();
-            window.location.replace(returnPath);
-        } catch (error) {
-            setPasskeyError(getLoginErrorMessage(error, true));
-        } finally {
-            setUsingPasskey(false);
-            authActionInFlight.current = false;
-        }
-    };
+    setShowPassword(false);
 
-    const handleGoogleLogin = async () => {
-        if (!beginAuthAction()) return;
+    if (emailError || passwordError) {
+      setAuthError(null);
+      setFieldErrors({ email: emailError, password: passwordError });
+      if (!email && !password) notify.error("Ingresa correo y contraseña.", { duration: 6000 });
+      window.requestAnimationFrame(() => (emailError ? emailRef : passwordRef).current?.focus());
+      return;
+    }
 
-        try {
-            await loginGoogle(returnPath);
-        } catch (err) {
-            console.error("Google Login Error:", err);
-            showLoginError('No se pudo iniciar la conexión con Google.');
-            authActionInFlight.current = false;
-        }
-    };
+    if (!beginAuthAction("email")) return;
 
-    if (recoveringPassword) return (
-        <PasswordRecoveryRequest initialEmail={recoveryEmail} onBack={(email) => {
-            setRecoveryEmail(email);
-            setRecoveringPassword(false);
-            const url = new URL(window.location.href);
-            url.searchParams.delete("recovery");
-            window.history.replaceState(null, "", `${url.pathname}${url.search}`);
-        }} />
-    );
+    try {
+      await loginWithEmail(email, password);
+      window.location.replace(getReturnPath());
+    } catch (error) {
+      finishFailedAction("email", getLoginErrorMessage(error));
+    }
+  };
 
-    return (
-        <Container>
-            <BackgroundLayer />
-            
-            <Card>
-                <HomeLink href={ROUTES.LANDING}>
-                    <RiArrowLeftLine aria-hidden="true" />
-                    <span>Volver al inicio</span>
-                </HomeLink>
+  const handlePasskeyLogin = async () => {
+    if (!beginAuthAction("passkey")) return;
+    setShowPassword(false);
 
-                <ContentLogo>
-                    <BrandLogo variant="stacked" />
-                </ContentLogo>
+    try {
+      await loginWithPasskey();
+      window.location.replace(getReturnPath());
+    } catch (error) {
+      finishFailedAction("alternative", getLoginErrorMessage(error, true));
+    }
+  };
 
-                <Title $paddingbottom="20px">Ingresar</Title>
+  const handleGoogleLogin = async () => {
+    if (!beginAuthAction("google")) return;
+    setShowPassword(false);
 
-                <Form onSubmit={handleSubmit}>
-                    <InputWrapper>
-                        <InputText2>
-                            <input
-                                ref={emailRef}
-                                defaultValue={recoveryEmail}
-                                className="form__field"
-                                placeholder="Correo electrónico"
-                                type="email"
-                                autoComplete="email"
-                                autoCapitalize="none"
-                                autoCorrect="off"
-                                spellCheck="false"
-                                inputMode="email"
-                                aria-label="Correo electrónico"
-                            />
-                        </InputText2>
-                    </InputWrapper>
+    try {
+      await loginGoogle(getReturnPath());
+    } catch {
+      finishFailedAction("alternative", "No se pudo conectar con Google. Inténtalo de nuevo o usa tu contraseña.");
+    }
+  };
 
-                    <InputWrapper>
-                        <InputText2>
-                            <input
-                                ref={passRef}
-                                className="form__field"
-                                placeholder="Contraseña"
-                                type="password"
-                                autoComplete="current-password"
-                                aria-label="Contraseña"
-                            />
-                        </InputText2>
-                    </InputWrapper>
+  const openRecovery = () => {
+    setRecoveryEmail(emailRef.current.value);
+    setFieldErrors({});
+    setAuthError(null);
+    setShowPassword(false);
+    setRecoveringPassword(true);
+  };
 
-                    <ForgotPasswordButton type="button" disabled={authLoadingAction}
-                        onClick={() => {
-                            setRecoveryEmail(emailRef.current?.value || "");
-                            setRecoveringPassword(true);
-                        }}>¿Olvidaste tu contraseña?</ForgotPasswordButton>
+  const closeRecovery = (email) => {
+    restoreEmailFocus.current = true;
+    setRecoveryEmail(email);
+    setRecoveringPassword(false);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("recovery")) {
+      url.searchParams.delete("recovery");
+      window.history.replaceState(null, "", url);
+    }
+  };
 
-                    <div className="actions">
-                        <Btnsave
-                            tipo="primary"
-                            titulo={authLoadingAction && !usingPasskey ? "Cargando..." : "Ingresar"}
-                            bgcolor="#1CB0F6"
-                            color="255, 255, 255"
-                            width="100%"
-                            disabled={authLoadingAction}
-                        />
-                    </div>
-                </Form>
+  if (recoveringPassword) {
+    return <PasswordRecoveryRequest initialEmail={recoveryEmail} onBack={closeRecovery} />;
+  }
 
-                <Divider aria-hidden="true">
-                    <span>o</span>
-                </Divider>
+  return (
+    <Page>
+      <Frame>
+        <HomeLink href={ROUTES.LANDING}>
+          <RiArrowLeftLine aria-hidden="true" />
+          Volver al inicio
+        </HomeLink>
 
-                {canUsePasskeys && (
-                    <>
-                        <AlternativeWrap>
-                            <BtnNormal
-                                funcion={handlePasskeyLogin}
-                                titulo={usingPasskey ? "Esperando confirmación…" : "Usar llave de acceso"}
-                                icono={<RiFingerprintLine aria-hidden="true" />}
-                                disabled={authLoadingAction}
-                            />
-                        </AlternativeWrap>
-                        {passkeyError && <PasskeyError role="alert">{passkeyError}</PasskeyError>}
-                    </>
-                )}
+        <Card aria-labelledby="login-heading">
+          <Header>
+            <BrandLogo priority />
+            <h1 id="login-heading">Ingresar</h1>
+            <p>Usa el correo asociado a tu cuenta.</p>
+          </Header>
 
-                <AlternativeWrap>
-                    <Btnsave
-                        funcion={handleGoogleLogin}
-                        titulo="Continuar con Google"
-                        icono={<GoogleIcon />}
-                        disabled={authLoadingAction}
-                    />
-                </AlternativeWrap>
+          <Form method="post" noValidate onSubmit={handleSubmit} aria-busy={pendingAction === "email" || undefined}>
+            <Field>
+              <label htmlFor="login-email">Correo electrónico</label>
+              <input
+                ref={emailRef}
+                id="login-email"
+                name="email"
+                defaultValue={recoveryEmail}
+                type="email"
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                inputMode="email"
+                required
+                readOnly={isBusy}
+                aria-invalid={Boolean(fieldErrors.email)}
+                aria-describedby={fieldErrors.email ? "login-email-error" : undefined}
+                onChange={() => clearFieldError("email")}
+              />
+              {fieldErrors.email && <FieldError id="login-email-error">{fieldErrors.email}</FieldError>}
+            </Field>
 
-                <Footer style={{ marginTop: 16 }} />
-            </Card>
-        </Container>
-    );
+            <Field>
+              <label htmlFor="login-password">Contraseña</label>
+              <PasswordInput>
+                <input
+                  ref={passwordRef}
+                  id="login-password"
+                  name="password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="current-password"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  required
+                  readOnly={isBusy}
+                  aria-invalid={Boolean(fieldErrors.password)}
+                  aria-describedby={fieldErrors.password ? "login-password-error" : undefined}
+                  onChange={() => clearFieldError("password")}
+                />
+                <TextButton
+                  type="button"
+                  aria-controls="login-password"
+                  aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
+                  disabled={isBusy}
+                  onClick={() => setShowPassword((visible) => !visible)}
+                >
+                  {showPassword ? "Ocultar" : "Mostrar"}
+                </TextButton>
+              </PasswordInput>
+              {fieldErrors.password && <FieldError id="login-password-error">{fieldErrors.password}</FieldError>}
+              <RecoveryButton type="button" disabled={isBusy} onClick={openRecovery}>
+                ¿Olvidaste tu contraseña?
+              </RecoveryButton>
+            </Field>
+
+            {authError?.method === "email" && <InlineError role="alert">{authError.message}</InlineError>}
+
+            <PrimaryButton type="submit" disabled={isBusy}>
+              {pendingAction === "email" ? "Ingresando…" : "Ingresar"}
+            </PrimaryButton>
+          </Form>
+
+          <Divider aria-hidden="true">o</Divider>
+
+          <Alternatives>
+            <ActionButton
+              type="button"
+              onClick={handleGoogleLogin}
+              disabled={isBusy}
+              aria-busy={pendingAction === "google" || undefined}
+            >
+              <GoogleIcon aria-hidden="true" />
+              {pendingAction === "google" ? "Conectando con Google…" : "Continuar con Google"}
+            </ActionButton>
+            {canUsePasskeys && (
+              <ActionButton
+                type="button"
+                onClick={handlePasskeyLogin}
+                disabled={isBusy}
+                aria-busy={pendingAction === "passkey" || undefined}
+              >
+                <RiFingerprintLine aria-hidden="true" />
+                {pendingAction === "passkey" ? "Esperando confirmación…" : "Usar llave de acceso"}
+              </ActionButton>
+            )}
+            {authError?.method === "alternative" && <InlineError role="alert">{authError.message}</InlineError>}
+          </Alternatives>
+
+          <InvitationNote>
+            Si recibiste una invitación, abre el enlace que te enviaron para completar el registro.
+          </InvitationNote>
+        </Card>
+        <LoginFooter>
+          <LegalLinks />
+          <p>© {new Date().getFullYear()} {APP_NAME}</p>
+        </LoginFooter>
+      </Frame>
+    </Page>
+  );
 }
 
 export default LoginTemplate;
 
-/* ---------------------- Styled components ---------------------- */
+const Page = styled.main`
+  --login-muted: ${({ theme }) => `rgba(${theme.textRgba}, 0.76)`};
+  --login-accent: ${({ theme }) => theme.body === "#202020" ? "#69ccfa" : "#08638f"};
+  --login-border: ${({ theme }) => theme.body === "#202020" ? "#617d89" : "#7c8b9a"};
+  --login-rule: ${({ theme }) => `rgba(${theme.textRgba}, 0.15)`};
+  --login-error: ${({ theme }) => theme.body === "#202020" ? "#ffa399" : "#a52620"};
 
-const fadeUp = keyframes`
-  from { opacity: 0; transform: translateY(12px); }
-  to   { opacity: 1; transform: translateY(0); }
-`;
-
-const floatY = keyframes`
-  0% { transform: translateY(0); }
-  50% { transform: translateY(-6px); }
-  100% { transform: translateY(0); }
-`;
-
-const scaleIn = keyframes`
-  from { opacity: 0; transform: scale(.98); }
-  to { opacity: 1; transform: scale(1); }
-`;
-
-const reducedMotion = css`
-  @media (prefers-reduced-motion: reduce) {
-    animation: none !important;
-    transition: none !important;
-  }
-`;
-
-const Container = styled.div`
+  display: grid;
+  align-items: center;
   min-height: 100vh;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  padding: 24px;
-  position: relative;
+  min-height: 100dvh;
+  padding: clamp(16px, 4.5vw, 40px);
+  background: radial-gradient(800px 400px at 10% 10%, ${({ theme }) => theme.primary}10, transparent 5%),
+    linear-gradient(135deg, ${({ theme }) => theme.primary}10, ${({ theme }) => theme.bgtotal});
   color: ${({ theme }) => theme.text};
-  overflow: hidden;
-`;
 
-const BackgroundLayer = styled.div`
-  position: absolute;
-  inset: 0;
-  /* Mantenemos el fondo sutil, pero ajustamos para que funcione en ambos modos si es necesario */
-  background: radial-gradient(800px 400px at 10% 10%, ${({theme})=>theme.primary}10, transparent 5%),
-              linear-gradient(135deg, ${({theme})=>theme.primary}10, ${({theme})=>theme.bgtotal});
-  z-index: 0;
-  pointer-events: none;
-`;
-
-const Card = styled.div`
-  position: relative;
-  z-index: 1;
-  width: 100%;
-  max-width: 420px;
-  margin: 20px;
-  padding: 28px;
-  border-radius: 16px;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  backdrop-filter: blur(8px);
-  
-  /* CORRECCIÓN: Usar variables del tema para el fondo */
-  background: ${({ theme }) => theme.bgcards};
-  box-shadow: ${({ theme }) => theme.boxshadowGray || '0 10px 30px rgba(0,0,0,0.1)'};
-  
-  transform-origin: center;
-  animation: ${fadeUp} 420ms ease-out, ${scaleIn} 380ms ease-out;
-  ${reducedMotion}
-
-  @media ${Device.tablet} {
-    padding: 36px;
+  :where(a, button, input):focus-visible {
+    outline: 2px solid var(--login-accent);
+    outline-offset: 3px;
   }
+`;
+
+const Frame = styled.div`
+  width: 100%;
+  max-width: 440px;
+  margin-inline: auto;
 `;
 
 const HomeLink = styled(Link)`
-  align-self: flex-start;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-height: 44px;
-  padding: 8px 12px;
-  border: 1px solid color-mix(in srgb, currentColor 60%, transparent);
-  border-radius: 10px;
-  background: ${({ theme }) => theme.bgcards};
-  color: ${({ theme }) => theme.text};
+  margin-bottom: 6px;
+  color: var(--login-muted);
   font-size: 14px;
   font-weight: 600;
   text-decoration: none;
-  transition: background-color .18s ease, border-color .18s ease;
 
-  svg {
-    width: 18px;
-    height: 18px;
-    flex-shrink: 0;
-  }
-
-  &:hover {
-    background: ${({ theme }) => theme.bg2};
-    border-color: currentColor;
-  }
-
-  &:active {
-    background: ${({ theme }) => theme.bg4};
-  }
-
-  &:focus-visible {
-    outline: 2px solid currentColor;
-    outline-offset: 4px;
-  }
-
-  ${reducedMotion}
+  &:hover { color: var(--login-accent); text-decoration: underline; }
+  svg { flex: none; width: 18px; height: 18px; }
 `;
 
-const ContentLogo = styled.section`
-  display: flex;
-  justify-content: center;
-  margin-bottom: 6px;
+const Card = styled.section`
+  padding: clamp(18px, 5.5vw, 32px);
+  border: 1px solid var(--login-rule);
+  border-radius: 18px;
+  background: ${({ theme }) => theme.bgcards};
+  box-shadow: 0 14px 42px ${({ theme }) => `rgba(${theme.textRgba}, 0.06)`};
+`;
 
-  img {
-    width: 116px;
-    max-width: 100%;
-    height: auto;
-    filter: drop-shadow(0 4px 16px rgba(16,20,40,0.06));
-    transform-origin: center;
-    animation: ${floatY} 3.6s ease-in-out infinite;
-    ${reducedMotion}
+const Header = styled.header`
+  img { display: block; width: 154px; max-width: 100%; height: auto; }
+
+  h1 {
+    margin: 16px 0 4px;
+    font-size: clamp(28px, 6vw, 34px);
+    font-weight: 700;
+    letter-spacing: -0.035em;
+    line-height: 1.2;
   }
+
+  p { margin: 0; color: var(--login-muted); font-size: 14px; line-height: 1.55; }
 `;
 
 const Form = styled.form`
-  display:flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 6px;
+  display: grid;
+  gap: 14px;
+  margin-top: 22px;
 `;
 
-const ForgotPasswordButton = styled.button`
-  align-self: flex-end;
+const Field = styled.div`
+  display: grid;
+  gap: 6px;
+
+  label { font-size: 14px; font-weight: 600; line-height: 1.5; }
+
+  input {
+    --field-highlight: var(--login-accent);
+    display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: 48px;
+    padding: 10px 12px;
+    border: 1px solid var(--login-border);
+    border-radius: 9px;
+    background: ${({ theme }) => theme.bgcards};
+    color: inherit;
+    font: inherit;
+    font-size: 16px;
+    transition: border-color 140ms ease-out, box-shadow 140ms ease-out;
+  }
+
+  input[aria-invalid="true"] {
+    --field-highlight: var(--login-error);
+    border-color: var(--field-highlight);
+  }
+
+  input:focus {
+    border-color: var(--field-highlight);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--field-highlight) 18%, transparent);
+  }
+
+  input:focus-visible { outline-color: var(--field-highlight); }
+
+  @media (prefers-reduced-motion: reduce) {
+    input { transition: none; }
+  }
+`;
+
+const PasswordInput = styled.div`
+  position: relative;
+
+  input { padding-inline-end: 90px; }
+
+  button {
+    position: absolute;
+    inset-block: 2px;
+    inset-inline-end: 3px;
+    padding-inline: 9px;
+  }
+`;
+
+const TextButton = styled.button`
   min-height: 44px;
-  margin-top: -4px;
-  padding: 8px 0;
   border: 0;
+  border-radius: 6px;
   background: transparent;
-  color: ${({ theme }) => theme.body === "#202020" ? "#69ccfa" : "#0874a8"};
+  color: var(--login-accent);
   font: inherit;
   font-size: 13px;
   font-weight: 600;
+  line-height: 1.4;
+  text-underline-offset: 3px;
   cursor: pointer;
-  text-underline-offset: 4px;
-  &:hover { text-decoration: underline; }
-  &:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; border-radius: 4px; }
+
+  &:hover:not(:disabled) { text-decoration: underline; }
   &:disabled { opacity: 0.7; cursor: wait; }
 `;
 
-const InputWrapper = styled.div`
-  .form__field {
-    width: 100%;
-    padding: 12px 14px;
-    border-radius: 10px;
-    
-    /* CORRECCIÓN: Colores dinámicos para el input */
-    border: 1px solid ${({ theme }) => theme.bg4};
-    background: ${({ theme }) => theme.bgtotal};
-    color: ${({ theme }) => theme.text};
-    
-    box-shadow: 0 1px 0 rgba(16,20,40,0.02) inset;
-    transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
-    font-size: 14px;
-    outline: none;
-    -webkit-appearance: none;
-    appearance: none;
-  }
+const RecoveryButton = styled(TextButton)`
+  justify-self: end;
+  margin-block: -2px -6px;
+  padding: 6px 0;
+`;
 
-  .form__field::placeholder {
-    color: ${({ theme }) => theme.text};
-    opacity: 0.5;
-  }
+const ActionButton = styled.button`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 48px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--login-border);
+  border-radius: 9px;
+  background: ${({ theme }) => theme.bgcards};
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
 
-  .form__field:focus {
-    transform: translateY(-2px);
-    border-color: ${({ theme }) => theme.primary || '#1CB0F6'};
-    box-shadow: 0 6px 18px rgba(28,176,246,0.12);
-  }
+  svg { width: 18px; height: 18px; flex: none; }
+  &:hover:not(:disabled) { background: ${({ theme }) => theme.bgtotal}; }
+  &:disabled { opacity: 0.7; cursor: wait; }
+`;
 
-  ${reducedMotion}
+const PrimaryButton = styled(ActionButton)`
+  border-color: transparent;
+  background: ${({ theme }) => theme.primary};
+  color: #062d43;
+
+  &:hover:not(:disabled) { background: #48bef8; }
 `;
 
 const Divider = styled.div`
-  display:flex;
-  align-items:center;
+  display: flex;
+  align-items: center;
   gap: 12px;
-  margin: 8px 0;
-  color: ${({ theme }) => theme.text};
-  opacity: 0.6;
+  margin-block: 14px;
+  color: var(--login-muted);
   font-size: 13px;
-  width: 100%;
 
-  &::before, &::after {
+  &::before,
+  &::after {
     content: "";
-    height: 1px;
     flex: 1;
-    /* CORRECCIÓN: Color de línea dinámico */
-    background: ${({ theme }) => theme.bg4};
-    border-radius: 2px;
-  }
-
-  span {
-    padding: 6px 8px;
-    border-radius: 999px;
-    /* CORRECCIÓN: Fondo y texto dinámico para el separador 'o' */
-    background: ${({ theme }) => theme.bgtotal};
-    box-shadow: 0 1px 0 rgba(16,20,40,0.02);
-    font-weight: 600;
-    color: ${({ theme }) => theme.text};
-    font-size: 12px;
+    height: 1px;
+    background: var(--login-rule);
   }
 `;
 
-const AlternativeWrap = styled.div`
-  display:flex;
-  justify-content: center;
-  margin-top: 6px;
-
-  button, 
-  .btn {
-    width: 100%;
-    max-width: 100%;
-    transition: transform .14s ease, box-shadow .14s ease;
-    border-radius: 10px;
-  }
-
-  button:hover,
-  .btn:hover {
-    transform: translateY(-3px) scale(1.01);
-    box-shadow: 0 8px 20px rgba(24,24,40,0.08);
-  }
-
-  ${reducedMotion}
+const Alternatives = styled.div`
+  display: grid;
+  gap: 8px;
 `;
 
-const PasskeyError = styled.p`
+const FieldError = styled.p`
   margin: 0;
-  font-size: 14px;
+  color: var(--login-error);
+  font-size: 13px;
   line-height: 1.5;
+`;
+
+const InlineError = styled(FieldError)`
+  padding: 9px 11px;
+  border-inline-start: 2px solid currentColor;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--login-error) 9%, transparent);
+`;
+
+const InvitationNote = styled.p`
+  margin: 18px 0 0;
+  color: var(--login-muted);
+  font-size: 13px;
+  line-height: 1.55;
+`;
+
+const LoginFooter = styled.footer`
+  margin-top: 12px;
+  color: var(--login-muted);
+  font-size: 12px;
+  text-align: center;
+
+  p { margin: 6px 0 0; }
 `;

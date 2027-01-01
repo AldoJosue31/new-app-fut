@@ -433,6 +433,8 @@ export function FixturePreviewModal({
     tournamentName = "",
     onSaveFixtureCriteria = null,
     sharedRoleTournament = null,
+    scanTournamentId = null,
+    scanDivisionId = null,
 }) {
     const { isConfirmationOpen, setScanActive, requestExit, continueScan, confirmExit, resetScanExit } =
         useScanExitConfirmation({ modalOpen: isOpen, onClose });
@@ -1539,6 +1541,10 @@ export function FixturePreviewModal({
                 {scanRoundIndex !== null && (
                     <RoundScanViewport>
                         <RolJuegoScanFlow
+                            scanResource={scanTournamentId ? {
+                                tournamentId: String(scanTournamentId),
+                                jornadaId: activeScanJornada?.id ? String(activeScanJornada.id) : null,
+                            } : { divisionId: scanDivisionId ? String(scanDivisionId) : null }}
                             roundTitle={getRoundTitle(scanRoundIndex)}
                             divisionName={divisionName}
                             tournamentName={tournamentName}

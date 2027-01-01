@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { buildAccessRequestMessage, buildWhatsAppUrl } from "../src/lib/brand.js";
 import { landingCopy } from "../src/views/landing/copy.js";
 import { buildLandingStructuredData } from "../src/lib/seo/landingStructuredData.js";
 
@@ -81,10 +82,14 @@ test("PricingSection consume landingCopy sin tarifas hardcodeadas y JSON-LD coin
   assert.equal(software.offers.offerCount, monthlyAmounts.length);
 });
 
-test("landing no contiene testimonios sin respaldo ni datos personales en LiveAppPreview", () => {
+test("landing no contiene testimonios sin respaldo, promesas no verificadas ni datos personales en demos", () => {
   assert.equal("testimonial" in landingCopy, false);
   assert.equal(
     fs.existsSync(path.join(REPO_ROOT, "src/components/landing/TestimonialSection.jsx")),
+    false,
+  );
+  assert.equal(
+    fs.existsSync(path.join(REPO_ROOT, "src/components/landing/HowItWorks.jsx")),
     false,
   );
   assert.ok(landingCopy.nav.links.some((link) => link.href === "#flujos"));
@@ -97,6 +102,10 @@ test("landing no contiene testimonios sin respaldo ni datos personales en LiveAp
     path.join(REPO_ROOT, "src/components/landing/LeagueWorkflowsSection.jsx"),
     "utf8",
   );
+  const demoSource = fs.readFileSync(
+    path.join(REPO_ROOT, "src/components/landing/MatchdayDemoSection.jsx"),
+    "utf8",
+  );
   const landingSource = fs.readFileSync(
     path.join(REPO_ROOT, "src/views/Landing.jsx"),
     "utf8",
@@ -105,10 +114,35 @@ test("landing no contiene testimonios sin respaldo ni datos personales en LiveAp
     path.join(REPO_ROOT, "src/components/landing/LandingFooter.jsx"),
     "utf8",
   );
+  const pricingSource = fs.readFileSync(
+    path.join(REPO_ROOT, "src/components/landing/PricingSection.jsx"),
+    "utf8",
+  );
+  const finalCtaSource = fs.readFileSync(
+    path.join(REPO_ROOT, "src/components/landing/FinalCTA.jsx"),
+    "utf8",
+  );
+  const faqSource = fs.readFileSync(
+    path.join(REPO_ROOT, "src/components/landing/faqData.js"),
+    "utf8",
+  );
+
   assert.equal(footerSource.includes("#testimonios"), false);
   assert.equal(/testimonios/i.test(footerSource), false);
+  assert.equal(footerSource.includes("#como-funciona"), false);
   assert.equal(footerSource.includes("#flujos"), true);
-  const combined = `${JSON.stringify(landingCopy)}\n${workflowsSource}\n${landingSource}\n${footerSource}`;
+  assert.equal(footerSource.includes("#solicitar-acceso"), true);
+
+  const combined = [
+    JSON.stringify(landingCopy),
+    workflowsSource,
+    demoSource,
+    landingSource,
+    footerSource,
+    pricingSource,
+    finalCtaSource,
+    faqSource,
+  ].join("\n");
 
   for (const forbidden of [
     "Felipe Gonzalez",
@@ -120,6 +154,10 @@ test("landing no contiene testimonios sin respaldo ni datos personales en LiveAp
     "RiStarFill",
     "Aldo García",
     "AFC Kravitt",
+    "Más elegido",
+    "en minutos",
+    "Soporte 24/7",
+    "Plantillas ilimitadas",
   ]) {
     assert.equal(
       combined.includes(forbidden),
@@ -129,7 +167,37 @@ test("landing no contiene testimonios sin respaldo ni datos personales en LiveAp
   }
 
   assert.match(workflowsSource, /Flujos reales de tu liga/);
-  assert.match(landingSource, /Equipo Demo Norte/);
-  assert.match(landingSource, /Delegado de ejemplo/);
-  assert.match(landingSource, /Ejemplo ilustrativo · Datos ficticios/);
+  assert.match(demoSource, /Equipo Demo Norte/);
+  assert.match(demoSource, /Delegado de ejemplo/);
+  assert.match(demoSource, /Ejemplo ilustrativo · Datos ficticios/);
+});
+
+test("helpers de contacto comercial arman mensajes limpios y respetan numero vacio", () => {
+  const genericMessage = buildAccessRequestMessage({
+    divisions: "3 Divisiones",
+    planName: "PROFESIONAL",
+    cycleLabel: "Semestral",
+  });
+  assert.equal(
+    genericMessage,
+    "Hola, me interesa Bracket Unity para una liga de 3 divisiones. Quisiera información sobre el plan PROFESIONAL (semestral).",
+  );
+
+  const leagueMessage = buildAccessRequestMessage({
+    divisions: "2 Divisiones",
+    planName: "INTERMEDIO",
+    cycleLabel: "Anualidad",
+    leagueName: "  Liga Centro  ",
+  });
+  assert.equal(
+    leagueMessage,
+    'Hola, me interesa Bracket Unity para mi liga "Liga Centro" (2 divisiones). Quisiera información sobre el plan INTERMEDIO (anualidad).',
+  );
+
+  assert.equal(buildWhatsAppUrl(genericMessage, ""), null);
+  assert.equal(buildWhatsAppUrl(genericMessage, null), null);
+  assert.equal(
+    buildWhatsAppUrl(genericMessage, "+52 1 55 1234 5678"),
+    `https://wa.me/5215512345678?text=${encodeURIComponent(genericMessage)}`,
+  );
 });

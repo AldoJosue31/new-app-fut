@@ -1,216 +1,151 @@
 import Link from "next/link";
-import React from "react";
-import { RiFootballLine } from "react-icons/ri";
+import styled from "styled-components";
 import { landingCopy } from "../../views/landing/copy";
 import { BrandLogo } from "../atomos/BrandLogo.jsx";
+import { LegalLinks } from "../organismos/auth/LegalLinks";
 
 const FOOTER_SECTIONS = [
   {
     title: "Producto",
     links: [
       { label: "Funcionalidades", href: "#producto" },
-      { label: "Cómo funciona", href: "#como-funciona" },
-      { label: "Vista de la app", href: "#preview" },
-      { label: "Planes", href: "#planes" },
+      { label: "Demo interactiva", href: "#preview" },
+      { label: "Flujos", href: "#flujos" },
+      { label: "Precios", href: "#planes" },
     ],
   },
   {
     title: "Plataforma",
     links: [
-      { label: "Iniciar sesión", href: "/login", isInternalRoute: true },
+      { label: "Solicitar acceso", href: "#solicitar-acceso" },
+      { label: "Iniciar sesión", href: "/login" },
       { label: "Ventajas", href: "#ventajas" },
-      { label: "Flujos", href: "#flujos" },
       { label: "Preguntas frecuentes", href: "#faq" },
     ],
   },
 ];
 
-const PLATFORM_HIGHLIGHTS = [
-  "Fútbol 7, rápido y 11",
-  "Rol de juegos y cédulas",
-  "Tablas públicas en tiempo real",
-];
-
 export default function LandingFooter({ initialMetrics = null }) {
-  const { footer } = landingCopy;
-  const year = 2026;
-  const hasRealMetrics =
-    initialMetrics &&
-    Object.values(initialMetrics).some((value) => Number.isFinite(value) && value > 0);
+  const { footer, hero } = landingCopy;
+  const metrics = hero.stats.filter(({ key }) => initialMetrics?.[key] > 0);
 
   return (
-    <footer className="lp-footer">
+    <Footer>
       <div className="lp-container">
-        <div className="lp-footer-grid">
-          <div className="lp-footer-brand">
-            <a href="#top" className="lp-footer-logo-link">
-              <BrandLogo className="lp-footer-logo" />
+        <FooterGrid>
+          <Brand>
+            <a href="#top">
+              <BrandLogo />
             </a>
-
-            <p className="lp-footer-tagline">{footer.tagline}</p>
-
-            {hasRealMetrics ? (
-              <ul className="lp-footer-stats" aria-label="Métricas de la plataforma">
-                {landingCopy.hero.stats.slice(0, 3).map((s) => (
-                  <li key={s.key}>
-                    <span className="val">
-                      {Number(initialMetrics[s.key] || 0).toLocaleString("es-MX")}
-                    </span>
-                    <span className="lbl">{s.label}</span>
+            <p>{footer.tagline}</p>
+            {metrics.length > 0 && (
+              <Metrics aria-label="Métricas de la plataforma">
+                {metrics.map(({ key, label }) => (
+                  <li key={key}>
+                    <strong>{initialMetrics[key].toLocaleString("es-MX")}</strong> {label.toLowerCase()}
                   </li>
                 ))}
-              </ul>
-            ) : (
-              <ul className="lp-footer-highlights" aria-label="Características principales">
-                {PLATFORM_HIGHLIGHTS.map((item) => (
-                  <li key={item}>{item}</li>
-                ))}
-              </ul>
+              </Metrics>
             )}
-          </div>
-
-          {FOOTER_SECTIONS.map((col) => (
-            <nav key={col.title} aria-label={`Sección ${col.title}`}>
-              <h3 className="lp-footer-col-title">{col.title}</h3>
-              <ul className="lp-footer-links">
-                {col.links.map((l) => (
-                  <li key={l.label}>
-                    {l.isInternalRoute ? (
-                      <Link href={l.href} className="footer-nav-link">
-                        {l.label}
-                      </Link>
-                    ) : (
-                      <a href={l.href} className="footer-nav-link">
-                        {l.label}
-                      </a>
-                    )}
+          </Brand>
+          {FOOTER_SECTIONS.map(({ title, links }) => (
+            <nav key={title} aria-label={`Sección ${title}`}>
+              <h3>{title}</h3>
+              <ul>
+                {links.map(({ label, href }) => (
+                  <li key={href}>
+                    {href.startsWith("#") ? <a href={href}>{label}</a> : <Link href={href}>{label}</Link>}
                   </li>
                 ))}
               </ul>
             </nav>
           ))}
-        </div>
-
-        <div className="lp-footer-bottom">
-          <span>{footer.copyright.replace("{year}", String(year))}</span>
-          <span className="lp-footer-credit">
-            <RiFootballLine aria-hidden="true" />
-            Hecho para el fútbol amateur en México
-          </span>
-        </div>
+        </FooterGrid>
+        <Bottom>
+          <span>{footer.copyright.replace("{year}", String(new Date().getFullYear()))}</span>
+          <LegalLinks />
+        </Bottom>
       </div>
-
-      <style>{`
-        .landing-scope .lp-footer {
-          background: var(--lp-surface);
-          border-top: 1px solid var(--lp-border);
-          padding: 64px 0 28px;
-        }
-        .landing-scope .lp-footer-grid {
-          display: grid;
-          grid-template-columns: 1.6fr 1fr 1fr;
-          gap: 40px;
-          padding-bottom: 40px;
-          border-bottom: 1px solid var(--lp-border);
-        }
-        .landing-scope .lp-footer-brand {
-          display: flex;
-          flex-direction: column;
-          gap: 16px;
-        }
-        .landing-scope .lp-footer-logo-link {
-          display: inline-flex;
-          width: fit-content;
-        }
-        .landing-scope .lp-footer-logo {
-          width: 148px;
-          height: auto;
-        }
-        .landing-scope .lp-footer-tagline {
-          margin: 0;
-          color: var(--lp-text-muted);
-          font-size: 14px;
-          line-height: 1.6;
-          max-width: 280px;
-        }
-        .landing-scope .lp-footer-stats,
-        .landing-scope .lp-footer-highlights {
-          list-style: none;
-          margin: 4px 0 0;
-          padding: 0;
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-          font-size: 13px;
-          color: var(--lp-text-muted);
-        }
-        .landing-scope .lp-footer-stats li {
-          display: flex;
-          align-items: baseline;
-          gap: 8px;
-        }
-        .landing-scope .lp-footer-stats .val {
-          color: var(--lp-text);
-          font-weight: 800;
-          font-size: 15px;
-          font-variant-numeric: tabular-nums;
-        }
-        .landing-scope .lp-footer-col-title {
-          margin: 0 0 16px;
-          color: var(--lp-text);
-          font-weight: 700;
-          font-size: 13px;
-          letter-spacing: 0.04em;
-          text-transform: uppercase;
-        }
-        .landing-scope .lp-footer-links {
-          list-style: none;
-          margin: 0;
-          padding: 0;
-          display: flex;
-          flex-direction: column;
-          gap: 10px;
-        }
-        .landing-scope .footer-nav-link {
-          color: var(--lp-text-muted);
-          font-size: 14px;
-          font-weight: 500;
-          text-decoration: none;
-          display: inline-block;
-          transition: color 180ms ease, transform 180ms ease;
-        }
-        .landing-scope .footer-nav-link:hover {
-          color: var(--lp-text);
-          transform: translateX(3px);
-        }
-        .landing-scope .footer-nav-link:focus-visible {
-          outline: 2px solid var(--lp-primary);
-          outline-offset: 2px;
-          border-radius: 4px;
-        }
-        .landing-scope .lp-footer-bottom {
-          display: flex;
-          flex-wrap: wrap;
-          align-items: center;
-          justify-content: space-between;
-          gap: 12px;
-          padding-top: 22px;
-          font-size: 13px;
-          color: var(--lp-text-muted);
-        }
-        .landing-scope .lp-footer-credit {
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-        }
-        @media (max-width: 767px) {
-          .landing-scope .lp-footer-grid { grid-template-columns: 1fr 1fr; }
-          .landing-scope .lp-footer-brand { grid-column: 1 / -1; }
-        }
-        @media (max-width: 480px) {
-          .landing-scope .lp-footer-grid { grid-template-columns: 1fr; }
-        }
-      `}</style>
-    </footer>
+    </Footer>
   );
 }
+
+const Footer = styled.footer`
+  padding: clamp(40px, 5vw, 68px) 0 26px;
+  background: var(--lp-surface);
+  color: var(--lp-text-muted);
+  font-size: 14px;
+
+  ul { list-style: none; margin: 0; padding: 0; }
+
+  a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    color: inherit;
+    text-decoration: none;
+    transition: color 140ms ease;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    a:hover {
+      color: var(--lp-accent);
+      text-decoration: underline;
+    }
+  }
+`;
+
+const FooterGrid = styled.div`
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: 32px;
+  padding-bottom: 32px;
+
+  h3 {
+    margin: 0 0 10px;
+    color: var(--lp-text);
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  @media (max-width: 760px) {
+    grid-template-columns: 1fr 1fr;
+    gap: 26px 16px;
+  }
+`;
+
+const Brand = styled.div`
+  img { display: block; width: 150px; height: auto; }
+  p { margin: 12px 0 0; max-width: 36ch; }
+  ul { margin-top: 16px; }
+
+  @media (max-width: 760px) {
+    grid-column: 1 / -1;
+  }
+`;
+
+const Metrics = styled.ul`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  max-width: 42ch;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  strong { color: var(--lp-text); font-weight: 600; }
+`;
+
+const Bottom = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 24px;
+  border-top: 1px solid var(--lp-border);
+  font-size: 13px;
+
+  @media (max-width: 760px) {
+    flex-direction: column-reverse;
+    text-align: center;
+  }
+`;

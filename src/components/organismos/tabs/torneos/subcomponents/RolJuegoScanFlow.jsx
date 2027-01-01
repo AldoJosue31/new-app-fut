@@ -169,6 +169,7 @@ const buildRolJuegoReview = (scan, teams) => {
 };
 
 export function RolJuegoScanFlow({
+    scanResource,
     roundTitle,
     divisionName = "",
     tournamentName = "",
@@ -372,7 +373,7 @@ export function RolJuegoScanFlow({
             if (!isCurrent()) return;
             const data = await invokeScanFunction(
                 image,
-                { ...scanContext, reuseTargets },
+                { ...scanContext, ...scanResource, reuseTargets },
                 localScan?.clientOcr || null,
             );
             if (!isCurrent()) return;

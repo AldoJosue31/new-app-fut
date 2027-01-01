@@ -21,6 +21,7 @@ import { InputText2 } from "../organismos/formularios/InputText2";
 import { Title } from "../atomos/Title";
 import { ToggleTema } from "../organismos/ToggleTema";
 import { Modal } from "../organismos/Modal";
+import { LegalLinks } from "../organismos/auth/LegalLinks.jsx";
 import { supabase } from "../../lib/supabase/browserClient.js";
 import {
   acceptDelegateInvitation,
@@ -283,6 +284,7 @@ export function RegisterDelegateTemplate({
             width="100%"
             disabled={isRegistering}
           />
+          <LegalLinks openInNewTab />
         </Form>
       </Card>
 
