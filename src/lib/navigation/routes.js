@@ -22,9 +22,12 @@ export const ROUTES = Object.freeze({
   RESET_PASSWORD: "/restablecer-contrasena",
   MANAGER_INVITATION_PATTERN: "/invitation/:token",
   MATCHES: "/partidos",
+  PRIVACY: "/privacidad",
   PUBLIC_STANDINGS_PATTERN: "/share/standings/:torneoId",
+  SUPPORT: "/soporte",
   TEAMS: "/equipos",
   TEAMS_PATTERN: "/equipos/:teamId?",
+  TERMS: "/terminos",
   TOURNAMENTS_PATTERN: "/torneos/:torneoOrTab?/:tab?/:jornadaId?/:view?",
 });
 

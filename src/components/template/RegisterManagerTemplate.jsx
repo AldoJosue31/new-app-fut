@@ -10,6 +10,7 @@ import { InputText2 } from "../organismos/formularios/InputText2";
 import { Title } from "../atomos/Title";
 import { ToggleTema } from "../organismos/ToggleTema";
 import { Modal } from "../organismos/Modal";
+import { LegalLinks } from "../organismos/auth/LegalLinks.jsx";
 import { BiErrorCircle, BiCheckCircle, BiTrophy, BiFootball } from "react-icons/bi";
 import { notify } from "../../lib/notifications/notify.js";
 
@@ -221,6 +222,8 @@ export function RegisterManagerTemplate({
            <ActionArea>
              <Btnsave titulo={isRegistering ? "Creando..." : "Registrar"} bgcolor={v.colorPrincipal} icono={<BiCheckCircle/>} width="100%" disabled={isRegistering} />
            </ActionArea>
+
+           <LegalLinks openInNewTab />
         </Form>
       </Card>
 
