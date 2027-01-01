@@ -1,32 +1,32 @@
 export const FAQ_ITEMS = [
   {
-    q: "¿Puedo ampliar mi plan si mi liga suma más divisiones?",
-    a: "Sí. Los planes escalan por número de divisiones, desde 1 hasta 8 divisiones. Si tu liga crece, puedes solicitar el ajuste al plan correspondiente para continuar operando sin perder tu historial.",
-    icon: "credit-card",
-  },
-  {
     q: "¿Cómo empiezo a usar Bracket Unity en mi liga?",
-    a: "Solicita o acepta tu acceso de manager, configura el nombre y divisiones de tu liga, registra tus equipos y jugadores, y genera el rol de juegos y las tablas desde el mismo panel.",
+    a: "Envía tu solicitud indicando cuántas divisiones operas y el periodo que prefieres. Te compartimos los pasos de activación y un enlace de invitación para configurar tu cuenta de manager, tus reglas y tus equipos.",
     icon: "gift",
   },
   {
-    q: "¿Puedo compartir la tabla con mi afición?",
-    a: "Sí. Cada torneo puede habilitar un enlace público único para compartir por WhatsApp o redes sociales. La tabla se actualiza en tiempo real sin que los visitantes necesiten cuenta.",
-    icon: "link",
+    q: "¿Qué pasa si una cédula arbitral está escrita a mano o tiene tachaduras?",
+    a: "El escáner propone marcador, goleadores y tarjetas comparándolos con el plantel registrado, y te muestra la foto de la cédula junto al formulario para que revises o ajustes cualquier dato antes de guardar.",
+    icon: "scan",
   },
   {
-    q: "¿Sirve para torneos de fútbol 7, fútbol rápido y fútbol 11?",
-    a: "Sí. Puedes configurar ligas municipales, empresariales o comunitarias en cualquier modalidad, con reglas de puntuación, liguilla y repechaje adaptadas a cada división.",
+    q: "¿Maneja punto extra en penales, repechaje y empate global por posición en tabla?",
+    a: "Sí. Puedes configurar por división el punto extra en penales o shootouts, torneos a una o dos vueltas, repechaje, resiembra de llaves, partido único o ida y vuelta, y desempate por mejor posición o penales.",
     icon: "group",
   },
   {
-    q: "¿Mis datos están seguros?",
-    a: "Sí. La plataforma opera con acceso controlado por roles, cifrado en tránsito y separación estricta de datos por liga para resguardar la información de equipos y jugadores.",
+    q: "¿Los delegados pueden modificar resultados o registrar jugadores sin mi permiso?",
+    a: "No. Cada delegado accede únicamente a su equipo mediante invitación o código QR, no edita resultados y sus solicitudes de alta o cambio pasan por tu bandeja de aprobación cuando así lo configuras.",
     icon: "lock",
   },
   {
-    q: "¿Funciona en teléfono móvil?",
-    a: "Sí, la plataforma está diseñada para ser 100% responsiva. Puedes gestionar rol de juegos, resultados, cédulas y tablas desde cualquier teléfono o tableta sin instalar aplicaciones.",
+    q: "¿Cómo funcionan las imágenes con patrocinadores y el enlace público?",
+    a: "Puedes cargar los logos de tus patrocinadores, ajustar barras superior o inferior y exportar la tabla general, goleo y horarios en PNG (Post o Historia). Además, cada torneo puede activar un enlace público sin cuenta para compartir por WhatsApp.",
+    icon: "link",
+  },
+  {
+    q: "¿Puedo ampliar mi plan o usarlo desde el celular en la cancha?",
+    a: "Sí. Los planes escalan de 1 a 8 divisiones para acompañar el crecimiento de tu liga sin perder el historial, y la plataforma es responsiva para capturar resultados, revisar cédulas y consultar tablas desde teléfono o tableta.",
     icon: "phone",
   },
 ];

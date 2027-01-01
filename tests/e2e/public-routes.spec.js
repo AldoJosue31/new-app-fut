@@ -234,6 +234,57 @@ test.describe("reduced motion", () => {
   });
 });
 
+test("landing lets visitors explore the league, sponsor strip, and 3-stage matchday demo", async ({ page }) => {
+  await page.goto("/landing");
+
+  const hero = page.locator("#top");
+  const board = hero.getByRole("tabpanel");
+  const standings = hero.getByRole("tab", { name: "Posiciones" });
+  await expect(standings).toHaveAttribute("aria-selected", "true");
+  await expect(board.getByRole("columnheader", { name: "PTS" })).toBeVisible();
+  await standings.press("ArrowRight");
+  await expect(hero.getByRole("tab", { name: "Goleadores" })).toBeFocused();
+  await expect(board.getByRole("columnheader", { name: "Goles" })).toBeVisible();
+  await hero.getByRole("tab", { name: "Resultados" }).click();
+  await expect(board.getByRole("columnheader", { name: "Marcador" })).toBeVisible();
+
+  const sponsorToggle = hero.getByRole("button", { name: "Vista con patrocinadores" });
+  await expect(sponsorToggle).toHaveAttribute("aria-pressed", "false");
+  await sponsorToggle.click();
+  await expect(sponsorToggle).toHaveAttribute("aria-pressed", "true");
+  await expect(hero.getByText("Deportes Central")).toBeVisible();
+
+  await hero.getByRole("link", { name: "Explorar la demo" }).click();
+  await expect(page).toHaveURL(/\/landing#preview$/);
+  const demo = page.locator("#preview");
+
+  // Stage 1: scan simulation
+  await demo.getByRole("button", { name: "Simular lectura de cédula" }).click();
+  await expect(demo.getByText("Foto de cédula archivada en el partido")).toBeVisible();
+  await demo.getByRole("button", { name: "Confirmar resultado" }).click();
+
+  // Stage 2: score adjustment, shootout extra point on tie, reset
+  const remove = demo.getByRole("button", { name: "Quitar gol a Equipo Demo Norte" });
+  const result = demo.getByRole("status");
+  await expect(result).toContainText("Norte gana");
+  await remove.click();
+  await expect(result).toContainText("Empate");
+  await demo.getByRole("button", { name: "Punto extra Norte" }).click();
+  await expect(result).toContainText("punto extra en penales para Norte");
+  await remove.click();
+  await expect(result).toContainText("Sur gana");
+  await expect(remove).toBeDisabled();
+  await demo.getByRole("button", { name: "Reiniciar" }).click();
+  await expect(result).toContainText("Norte gana");
+
+  // Stage 3: export format and sponsor bar toggle
+  await demo.getByRole("button", { name: "Ver publicación de la jornada" }).click();
+  await demo.getByRole("button", { name: "Historia" }).click();
+  await expect(demo.getByText("Historia 9:16")).toBeVisible();
+  await demo.getByRole("button", { name: "Ocultar barra de patrocinadores" }).click();
+  await expect(demo.getByRole("button", { name: "Mostrar barra de patrocinadores" })).toBeVisible();
+});
+
 for (const pathname of ["/", "/landing"]) {
   test(`${pathname} renders verified pricing, workflows tabs, and anonymized demo card`, async ({ page }) => {
     const response = await page.goto(pathname, { waitUntil: "domcontentloaded" });
@@ -251,12 +302,12 @@ for (const pathname of ["/", "/landing"]) {
     await page.keyboard.press("ArrowRight");
     await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
     await expect(
-      workflowsSection.getByText("Cédulas arbitrales, resultados y seguimiento de partidos"),
+      workflowsSection.getByText("Escanea la cédula arbitral y guarda la foto como respaldo"),
     ).toBeVisible();
     await tabs.nth(2).click();
     await expect(tabs.nth(2)).toHaveAttribute("aria-selected", "true");
     await expect(
-      workflowsSection.getByText("Tablas públicas, estadísticas y administración de delegados"),
+      workflowsSection.getByText("Publica tablas con patrocinadores y mantén informados a tus equipos"),
     ).toBeVisible();
 
     // Ausencia de testimonios retirados y valoraciones con estrellas
@@ -266,23 +317,37 @@ for (const pathname of ["/", "/landing"]) {
     }
     await expect(page.locator('[aria-label*="estrellas"]')).toHaveCount(0);
 
-    // LiveAppPreview anonimizado con etiqueta visible
+    // Demo anonimizada con etiqueta visible
     const preview = page.locator("#preview");
-    await expect(preview.getByText("Ejemplo ilustrativo · Datos ficticios")).toBeVisible();
-    await expect(preview.getByText("Equipo Demo Norte")).toBeVisible();
-    await expect(preview.getByText("Delegado de ejemplo")).toBeVisible();
+    const activeDemoPanel = preview.locator("#demo-panel-escanear");
+    await expect(preview.getByText("Ejemplo ilustrativo · Datos ficticios", { exact: true })).toBeVisible();
+    await expect(activeDemoPanel.getByText("Equipo Demo Norte", { exact: true })).toBeVisible();
+    await expect(activeDemoPanel.getByText("Delegado de ejemplo", { exact: true })).toBeVisible();
 
-    // Coherencia exacta de precios en Semestral y Anualidad
+    // Sin desbordamiento horizontal en escritorio ni móvil
+    const hasOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(hasOverflow).toBe(false);
+
+    // Selector por divisiones y coherencia exacta de precios en Semestral y Anualidad
     const pricing = page.locator("#planes");
     await pricing.getByRole("tab", { name: /Semestral/i }).click();
-    const intermedioCard = pricing.locator("article").filter({ hasText: "INTERMEDIO" });
-    await expect(intermedioCard.getByText("5,900")).toBeVisible();
-    await expect(intermedioCard.getByText("Ahorras $400 MXN · 6.3%")).toBeVisible();
+    await pricing.getByRole("tab", { name: /2 Divisiones/i }).click();
+    const selectedPanel = pricing.locator("#pricing-selected-plan");
+    await expect(selectedPanel.getByText("INTERMEDIO", { exact: true })).toBeVisible();
+    await expect(selectedPanel.getByText("5,900")).toBeVisible();
+    await expect(selectedPanel.getByText("Ahorras $400 MXN · 6.3%")).toBeVisible();
 
     await pricing.getByRole("tab", { name: /Anualidad/i }).click();
-    const eliteCard = pricing.locator("article").filter({ hasText: "ÉLITE" });
-    await expect(eliteCard.getByText("27,000")).toBeVisible();
-    await expect(eliteCard.getByText("Ahorras $4,200 MXN · 13.5%")).toBeVisible();
+    await pricing.getByRole("tab", { name: /6 a 8 Divisiones/i }).click();
+    await expect(selectedPanel.getByText("ÉLITE", { exact: true })).toBeVisible();
+    await expect(selectedPanel.getByText("27,000")).toBeVisible();
+    await expect(selectedPanel.getByText("Ahorras $4,200 MXN · 13.5%")).toBeVisible();
+
+    // Sincronización con el formulario de solicitud de acceso
+    const requestSection = page.locator("#solicitar-acceso");
+    await expect(requestSection.locator("#request-message-preview")).toHaveValue(/ÉLITE \(anualidad\)/i);
 
     // JSON-LD alineado con precios mensuales visibles solo en la raíz canónica (/)
     const ldJsonScripts = page.locator('script[type="application/ld+json"]');

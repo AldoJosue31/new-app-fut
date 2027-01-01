@@ -298,7 +298,7 @@ export const PublicStandings = ({
         <Footer>
             <p>
                 Gestionado con{" "}
-                <a href="https://bracketunity.com/" rel="noopener">
+                <a href="https://bracketunity.com/?utm_source=public_standings&utm_medium=referral" rel="noopener">
                     Bracket Unity
                 </a>
             </p>

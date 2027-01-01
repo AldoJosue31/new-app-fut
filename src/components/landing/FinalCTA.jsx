@@ -1,244 +1,307 @@
+import { useState } from "react";
 import Link from "next/link";
-import React from "react";
+import {
+  RiArrowRightLine,
+  RiCheckLine,
+  RiFileCopyLine,
+  RiMailLine,
+  RiWhatsappLine,
+} from "react-icons/ri";
 import styled from "styled-components";
-import { RiCheckLine, RiCloudLine, RiShieldCheckLine, RiSmartphoneLine } from "react-icons/ri";
+import {
+  buildAccessRequestMessage,
+  buildWhatsAppUrl,
+  PUBLIC_CONTACT_EMAIL,
+  PUBLIC_WHATSAPP_NUMBER,
+} from "../../lib/brand.js";
 import { landingCopy } from "../../views/landing/copy";
 
-const FEATURES_CHECKLIST = [
-  "Sin tarjeta de crédito para empezar",
-  "Rol de juegos y jornadas organizadas",
-  "Cédulas arbitrales listas para imprimir",
-  "Soporte en español",
-  "Tabla de posiciones y goleo en línea",
-  "Exportación de datos desde tu panel",
-];
+const { finalCta, pricing } = landingCopy;
+const cycles = Object.values(pricing.cycles);
 
-const CAPABILITY_TILES = [
-  { title: "Fútbol 7, rápido y 11", label: "Formatos soportados" },
-  { title: "Rol de juegos", label: "Calendario y jornadas" },
-  { title: "Cédulas arbitrales", label: "Registro y exportación" },
-  { title: "Liguilla y repechaje", label: "Tablas y cuadro" },
-];
+export default function FinalCTA({
+  selectedPlanId = "profesional",
+  onSelectPlan,
+  selectedCycle = "monthly",
+  onSelectCycle,
+}) {
+  const [leagueName, setLeagueName] = useState("");
+  const [copyStatus, setCopyStatus] = useState("");
 
-export default function FinalCTA({ initialMetrics = null }) {
-  const { finalCta } = landingCopy;
-  const hasRealMetrics =
-    initialMetrics &&
-    Object.values(initialMetrics).some((value) => Number.isFinite(value) && value > 0);
+  const activePlan =
+    pricing.plans.find((plan) => plan.id === selectedPlanId) || pricing.plans[0];
+  const activeCycle = pricing.cycles[selectedCycle] || cycles[0];
+  const requestMessage = buildAccessRequestMessage({
+    divisions: activePlan.divisions,
+    planName: activePlan.name,
+    cycleLabel: activeCycle.label,
+    leagueName,
+  });
+  const whatsappUrl = buildWhatsAppUrl(requestMessage, PUBLIC_WHATSAPP_NUMBER);
+  const mailtoUrl = PUBLIC_CONTACT_EMAIL
+    ? `mailto:${PUBLIC_CONTACT_EMAIL}?subject=${encodeURIComponent(`Solicitud de acceso · ${activePlan.name}`)}&body=${encodeURIComponent(requestMessage)}`
+    : null;
+
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(requestMessage);
+      setCopyStatus("Mensaje copiado al portapapeles.");
+    } catch {
+      setCopyStatus("No se pudo copiar automáticamente. Selecciona el texto y cópialo manualmente.");
+    }
+  }
 
   return (
-    <Section>
-      <div className="lp-container" style={{ position: "relative", zIndex: 1, width: "100%" }}>
-        <CTACard>
-          <CardBody>
-            <CTALeft>
-              <h2 className="cta-title">{finalCta.title}</h2>
-              <p className="cta-subtitle">{finalCta.subtitle}</p>
+    <Section id="solicitar-acceso" aria-labelledby="final-cta-heading">
+      <div className="lp-container">
+        <Intro>
+          <h2 className="lp-h2" id="final-cta-heading">{finalCta.title}</h2>
+          <p className="lp-lead">{finalCta.subtitle}</p>
+          <LoginRow>
+            <span>{finalCta.ctaLoginLabel}</span>
+            <Link href="/login">
+              {finalCta.ctaLoginAction}
+              <RiArrowRightLine aria-hidden="true" />
+            </Link>
+          </LoginRow>
+        </Intro>
 
-              <ChecklistGrid>
-                {FEATURES_CHECKLIST.map((f) => (
-                  <CheckItem key={f}>
-                    <CheckMark aria-hidden="true">
-                      <RiCheckLine size={13} />
-                    </CheckMark>
-                    {f}
-                  </CheckItem>
+        <RequestCard>
+          <div className="fields">
+            <label htmlFor="request-divisions">
+              Divisiones
+              <select
+                id="request-divisions"
+                value={activePlan.id}
+                onChange={(event) => onSelectPlan?.(event.target.value)}
+              >
+                {pricing.plans.map((plan) => (
+                  <option key={plan.id} value={plan.id}>
+                    {plan.divisions} ({plan.name})
+                  </option>
                 ))}
-              </ChecklistGrid>
+              </select>
+            </label>
 
-              <CTABtns>
-                <Link href="/login" className="lp-btn lp-btn-primary" id="final-cta-primary">
-                  {finalCta.ctaPrimary} →
-                </Link>
-                <a href="#planes" className="lp-btn lp-btn-ghost" id="final-cta-secondary">
-                  {finalCta.ctaSecondary}
+            <label htmlFor="request-cycle">
+              Periodo
+              <select
+                id="request-cycle"
+                value={activeCycle.key}
+                onChange={(event) => onSelectCycle?.(event.target.value)}
+              >
+                {cycles.map((cycle) => (
+                  <option key={cycle.key} value={cycle.key}>
+                    {cycle.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label htmlFor="request-league-name" className="full">
+              Nombre de tu liga (opcional)
+              <input
+                id="request-league-name"
+                type="text"
+                maxLength={80}
+                value={leagueName}
+                onChange={(event) => {
+                  setLeagueName(event.target.value);
+                  if (copyStatus) setCopyStatus("");
+                }}
+                placeholder="Ej. Liga Municipal del Norte"
+              />
+            </label>
+          </div>
+
+          <label htmlFor="request-message-preview" className="preview-label">
+            Mensaje prellenado
+            <textarea
+              id="request-message-preview"
+              readOnly
+              rows={3}
+              value={requestMessage}
+              onFocus={(event) => event.target.select()}
+            />
+          </label>
+
+          <Actions>
+            {whatsappUrl ? (
+              <>
+                <a
+                  href={whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="lp-btn primary-action"
+                  id="final-cta-primary"
+                >
+                  <RiWhatsappLine aria-hidden="true" />
+                  {finalCta.ctaWhatsapp}
                 </a>
-              </CTABtns>
+                <button
+                  type="button"
+                  className="lp-btn secondary-action"
+                  onClick={handleCopy}
+                >
+                  <RiFileCopyLine aria-hidden="true" />
+                  Copiar mensaje
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="lp-btn primary-action"
+                id="final-cta-primary"
+                onClick={handleCopy}
+              >
+                <RiFileCopyLine aria-hidden="true" />
+                {finalCta.ctaCopy}
+              </button>
+            )}
 
-              <TrustLine>
-                <TrustBadge><RiShieldCheckLine aria-hidden="true" /> Seguro</TrustBadge>
-                <TrustBadge><RiCloudLine aria-hidden="true" /> En la nube</TrustBadge>
-                <TrustBadge><RiSmartphoneLine aria-hidden="true" /> Móvil y escritorio</TrustBadge>
-              </TrustLine>
-            </CTALeft>
+            {mailtoUrl && (
+              <a href={mailtoUrl} className="lp-btn secondary-action">
+                <RiMailLine aria-hidden="true" />
+                {finalCta.ctaEmail}
+              </a>
+            )}
+          </Actions>
 
-            <CTARight>
-              <StatsPanel>
-                {hasRealMetrics
-                  ? landingCopy.hero.stats.map((s) => (
-                      <StatBig key={s.key}>
-                        <span className="sb-num">
-                          {Number(initialMetrics[s.key] || 0).toLocaleString("es-MX")}
-                        </span>
-                        <span className="sb-label">{s.label}</span>
-                      </StatBig>
-                    ))
-                  : CAPABILITY_TILES.map((tile) => (
-                      <StatBig key={tile.title}>
-                        <span className="sb-title">{tile.title}</span>
-                        <span className="sb-label">{tile.label}</span>
-                      </StatBig>
-                    ))}
-              </StatsPanel>
-            </CTARight>
-          </CardBody>
-        </CTACard>
+          {copyStatus && (
+            <p className="copy-feedback" role="status" aria-live="polite">
+              <RiCheckLine aria-hidden="true" />
+              {copyStatus}
+            </p>
+          )}
+        </RequestCard>
       </div>
     </Section>
   );
 }
 
 const Section = styled.section`
-  position: relative;
-  padding: clamp(56px, 8vh, 96px) 0;
-  background: var(--lp-bg);
-  overflow: hidden;
-  box-sizing: border-box;
-`;
+  --lp-text: #f3f9ff;
+  --lp-text-muted: #c3d9ee;
+  --lp-accent: #89daff;
+  background: #092944;
+  color: var(--lp-text);
+  padding-block: clamp(54px, 6.5vw, 94px);
 
-const CTACard = styled.div`
-  position: relative;
-  border-radius: 24px;
-  background: var(--lp-surface);
-  border: 1px solid var(--lp-border);
-  overflow: hidden;
-  box-shadow: var(--lp-shadow);
-`;
-
-const CardBody = styled.div`
-  display: grid;
-  grid-template-columns: 1.2fr 1fr;
-
-  @media (max-width: 900px) { grid-template-columns: 1fr; }
-`;
-
-const CTALeft = styled.div`
-  padding: 48px 44px;
-  border-right: 1px solid var(--lp-border);
-
-  .cta-title {
-    font-size: clamp(28px, 3.8vw, 44px);
-    font-weight: 900;
-    color: var(--lp-text);
-    margin: 0 0 14px;
-    line-height: 1.08;
-    letter-spacing: -0.02em;
-  }
-  .cta-subtitle {
-    font-size: 16px;
-    color: var(--lp-text-muted);
-    margin: 0 0 28px;
-    line-height: 1.6;
+  .lp-container {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    align-items: start;
+    gap: clamp(28px, 5vw, 72px);
   }
 
-  @media (max-width: 900px) {
-    padding: 32px 24px;
-    border-right: none;
-    border-bottom: 1px solid var(--lp-border);
+  @media (max-width: 960px) {
+    .lp-container { grid-template-columns: minmax(0, 1fr); gap: 28px; }
   }
 `;
 
-const ChecklistGrid = styled.div`
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px 20px;
-  margin-bottom: 28px;
-
-  @media (max-width: 560px) { grid-template-columns: 1fr; }
+const Intro = styled.div`
+  .lp-lead { max-width: 46ch; }
 `;
 
-const CheckItem = styled.div`
+const LoginRow = styled.p`
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 6px 12px;
+  margin: 24px 0 0;
   font-size: 14px;
-  font-weight: 600;
   color: var(--lp-text-muted);
-`;
 
-const CheckMark = styled.span`
-  color: #15803d;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: rgba(22, 163, 74, 0.14);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-
-  .landing-scope[data-theme="dark"] & {
-    color: #86efac;
-    background: rgba(22, 163, 74, 0.22);
-  }
-`;
-
-const CTABtns = styled.div`
-  display: flex;
-  gap: 14px;
-  margin-bottom: 24px;
-  flex-wrap: wrap;
-`;
-
-const TrustLine = styled.div`
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-`;
-
-const TrustBadge = styled.span`
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--lp-text-muted);
-  background: var(--lp-bg);
-  border: 1px solid var(--lp-border);
-  padding: 6px 12px;
-  border-radius: 999px;
-`;
-
-const CTARight = styled.div`
-  padding: 48px 36px;
-  display: flex;
-  align-items: center;
-
-  @media (max-width: 900px) { padding: 28px 24px; }
-`;
-
-const StatsPanel = styled.div`
-  width: 100%;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-
-  @media (max-width: 480px) { grid-template-columns: 1fr; }
-`;
-
-const StatBig = styled.div`
-  display: flex;
-  flex-direction: column;
-  padding: 20px;
-  background: var(--lp-bg);
-  border: 1px solid var(--lp-border);
-  border-radius: 16px;
-
-  .sb-num {
-    font-size: 28px;
-    font-weight: 900;
-    color: var(--lp-text);
-    font-variant-numeric: tabular-nums;
-  }
-  .sb-title {
-    font-size: 16px;
-    font-weight: 800;
-    color: var(--lp-text);
-  }
-  .sb-label {
-    font-size: 12px;
+  a {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 44px;
+    color: var(--lp-accent);
     font-weight: 600;
-    color: var(--lp-text-muted);
-    margin-top: 4px;
+    text-underline-offset: 3px;
+  }
+`;
+
+const RequestCard = styled.div`
+  display: grid;
+  gap: 16px;
+  padding: clamp(18px, 2.8vw, 28px);
+  border-radius: 18px;
+  background: rgb(255 255 255 / 7%);
+  border: 1px solid rgb(137 218 255 / 26%);
+
+  .fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  label {
+    display: grid;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--lp-text);
+  }
+
+  .full { grid-column: 1 / -1; }
+
+  select, input, textarea {
+    width: 100%;
+    min-width: 0;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid rgb(195 217 238 / 38%);
+    background: #0d3556;
+    color: #fff;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 400;
+  }
+
+  select, input { min-height: 44px; }
+  textarea { resize: none; line-height: 1.5; }
+  input::placeholder { color: #b2cde6; }
+
+  .copy-feedback {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: #9de8c4;
+  }
+
+  @media (max-width: 560px) {
+    .fields { grid-template-columns: minmax(0, 1fr); }
+  }
+`;
+
+const Actions = styled.div`
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+
+  .primary-action {
+    background: #60cdff;
+    color: #08233d;
+  }
+
+  .secondary-action {
+    background: transparent;
+    color: var(--lp-text);
+    border-color: #6a8da9;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .primary-action:hover { background: #8bdcff; }
+    .secondary-action:hover { background: #163e5e; }
+  }
+
+  @media (max-width: 480px) {
+    .lp-btn { width: 100%; }
   }
 `;

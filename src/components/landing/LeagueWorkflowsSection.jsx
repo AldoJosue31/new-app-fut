@@ -1,559 +1,353 @@
-import Link from "next/link";
-import React, { useRef, useState } from "react";
 import styled from "styled-components";
+import { RiArrowRightLine, RiCheckLine } from "react-icons/ri";
 import {
-  RiCalendarCheckLine,
-  RiCheckboxCircleLine,
-  RiFileTextLine,
-  RiShareLine,
-  RiShieldUserLine,
-  RiTableLine,
-} from "react-icons/ri";
-import { APP_NAME, PUBLIC_CONTACT_EMAIL } from "../../lib/brand.js";
+  MatchdayCedulaIcon,
+  PostMatchPublishIcon,
+  PreMatchScheduleIcon,
+} from "./LandingIcons.jsx";
+import { useLandingTabs } from "./useLandingTabs";
 
 const WORKFLOWS = [
   {
-    id: "torneos-roles",
-    tabLabel: "Torneos y rol de juegos",
-    shortDesc: "Divisiones, jornadas y cruces ordenados",
-    title: "Organización de torneos, jornadas y roles de juego",
+    id: "antes-partido",
+    tabLabel: "Antes del partido",
+    shortDesc: "Rol, delegados y pre-cédulas",
+    title: "Prepara el rol de juegos, planteles y cédulas en lote",
     description:
-      "Configura divisiones y formatos de competencia, genera el rol de juegos por jornada y programa horarios sin depender de hojas de cálculo separadas.",
-    icon: "calendar",
+      "Organiza la jornada desde el mismo panel: genera cruces sin empalmes, recibe altas de jugadores con aprobación y deja listas todas las hojas arbitrales para imprimir.",
+    Icon: PreMatchScheduleIcon,
     points: [
-      "Crea torneos de fútbol 7, rápido u 11 con reglas propias por división.",
-      "Genera jornadas, descansos y cruces automáticos listos para editar.",
-      "Consulta el estado de cada jornada desde un solo panel operativo.",
+      "Generación de rol a una o dos vueltas con descansos y alerta de empalmes.",
+      "Invitación por código QR a delegados con bandeja de aprobación para altas de jugadores.",
+      "Impresión masiva en A4 de todas las pre-cédulas con dorsales activos y árbitro asignado.",
     ],
-    previewTitle: "Ejemplo de jornada · Vista ilustrativa",
-    previewBadge: "Fútbol 7",
+    previewTitle: "Preparación de la jornada",
+    previewBadge: "Lote A4",
     previewRows: [
-      { left: "Jornada 1 · Grupo A", right: "Programado", tone: "info" },
-      { left: "Equipo Demo Norte vs. Equipo Demo Sur", right: "10:00 h", tone: "neutral" },
-      { left: "Equipo Demo Este vs. Equipo Demo Oeste", right: "11:15 h", tone: "neutral" },
+      { left: "Rol semanal · 12 partidos", right: "Sin empalmes", tone: "success" },
+      { left: "Altas enviadas por QR", right: "3 por aprobar", tone: "warning" },
+      { left: "Pre-cédulas A4 con dorsales", right: "Listas para imprimir", tone: "info" },
     ],
   },
   {
-    id: "cedulas-resultados",
-    tabLabel: "Cédulas y resultados",
-    shortDesc: "Seguimiento de partidos listo para imprimir",
-    title: "Cédulas arbitrales, resultados y seguimiento de partidos",
+    id: "durante-cierre",
+    tabLabel: "Durante y al cierre",
+    shortDesc: "Escaneo de cédulas e incidencias",
+    title: "Escanea la cédula arbitral y guarda la foto como respaldo",
     description:
-      "Prepara la cédula de cada partido antes del silbatazo inicial y registra marcadores, anotaciones e incidencias al cierre de la jornada.",
-    icon: "file",
+      "Sube la foto del acta al finalizar los partidos, revisa las coincidencias contra tus planteles y conserva el archivo en cada encuentro para resolver cualquier aclaración.",
+    Icon: MatchdayCedulaIcon,
     points: [
-      "Pre-cédulas y cédulas arbitrales listas para imprimir o exportar en PDF.",
-      "Captura centralizada de marcadores, goles y eventos disciplinarios.",
-      "Historial de resultados consultable por torneo, equipo o jornada.",
+      "Lectura asistida de marcador, goleadores, tarjetas y árbitro validada contra el plantel registrado.",
+      "Captura de punto extra en penales, default simple, doble W.O. y jornadas de reposición.",
+      "Foto de la cédula archivada en cada partido para aclarar dudas con delegados.",
     ],
-    previewTitle: "Flujo de cédula · Vista ilustrativa",
-    previewBadge: "PDF / Impresión",
+    previewTitle: "Estado del cierre",
+    previewBadge: "IA + Respaldo",
     previewRows: [
-      { left: "Paso 1 · Pre-cédula de partido", right: "Lista", tone: "success" },
-      { left: "Paso 2 · Registro de marcador e incidencias", right: "En captura", tone: "warning" },
-      { left: "Paso 3 · Cierre y publicación de resultado", right: "Sincronizado", tone: "info" },
+      { left: "Lectura de cédula", right: "En revisión", tone: "warning" },
+      { left: "Punto extra / W.O. / reposiciones", right: "Regla aplicada", tone: "info" },
+      { left: "Foto oficial del partido", right: "Archivada", tone: "success" },
     ],
   },
   {
-    id: "tablas-delegados",
-    tabLabel: "Tablas y delegados",
-    shortDesc: "Enlace público y control por roles",
-    title: "Tablas públicas, estadísticas y administración de delegados",
+    id: "despues-partido",
+    tabLabel: "Después del partido",
+    shortDesc: "Publicación, patrocinadores y pronósticos",
+    title: "Publica tablas con patrocinadores y mantén informados a tus equipos",
     description:
-      "Habilita un enlace público cuando quieras compartir posiciones, goleo y cuadro de liguilla, mientras cada delegado gestiona únicamente su equipo con permisos limitados.",
-    icon: "share",
+      "Comparte el avance de tu torneo con gráficos listos para redes sociales, enlace público sin cuenta y estadísticas para cada equipo desde su panel.",
+    Icon: PostMatchPublishIcon,
     points: [
-      "Enlace público opcional por torneo con tabla general y tabla de goleo.",
-      "Resguardo de acceso por roles: administrador, manager y delegado.",
-      "El organizador decide cuándo activar o desactivar la vista pública.",
+      "Exportación en PNG (Post o Historia) con los colores y patrocinadores de tu liga, además de resumen PDF del torneo.",
+      "Enlace público opcional por torneo con tabla, goleo y cuadro de liguilla sin cuenta.",
+      "Panel del delegado con rendimiento y pronósticos de clasificación.",
     ],
-    previewTitle: "Control de acceso · Vista ilustrativa",
-    previewBadge: "Por roles",
+    previewTitle: "Salida para equipos y afición",
+    previewBadge: "PNG / Enlace",
     previewRows: [
-      { left: "Tabla general y goleo", right: "Vista pública opcional", tone: "info" },
-      { left: "Cuadro de liguilla", right: "Solo lectura", tone: "neutral" },
-      { left: "Plantilla del equipo", right: "Delegado autorizado", tone: "success" },
+      { left: "Gráfico con patrocinadores", right: "Post / Historia", tone: "info" },
+      { left: "Tabla, goleo y liguilla", right: "Enlace público", tone: "success" },
+      { left: "Panel de delegado", right: "Pronósticos activos", tone: "neutral" },
     ],
   },
 ];
 
-const ICONS = {
-  calendar: RiCalendarCheckLine,
-  file: RiFileTextLine,
-  share: RiShareLine,
-};
-
 export default function LeagueWorkflowsSection() {
-  const [activeIndex, setActiveIndex] = useState(0);
-  const tabRefs = useRef([]);
-  const activeWorkflow = WORKFLOWS[activeIndex];
-  const ActiveIcon = ICONS[activeWorkflow.icon] || RiTableLine;
-
-  const focusTab = (nextIndex) => {
-    const wrapped = (nextIndex + WORKFLOWS.length) % WORKFLOWS.length;
-    setActiveIndex(wrapped);
-    tabRefs.current[wrapped]?.focus();
-  };
-
-  const handleKeyDown = (event, index) => {
-    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
-      event.preventDefault();
-      focusTab(index + 1);
-    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
-      event.preventDefault();
-      focusTab(index - 1);
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      focusTab(0);
-    } else if (event.key === "End") {
-      event.preventDefault();
-      focusTab(WORKFLOWS.length - 1);
-    }
-  };
+  const { activeIndex, tabProps } = useLandingTabs(WORKFLOWS.length);
 
   return (
     <Section id="flujos" aria-labelledby="flujos-heading">
-      <div className="lp-container" style={{ position: "relative", zIndex: 1 }}>
-        <SectionHeader>
-          <h2 id="flujos-heading" className="lp-h2">
-            Flujos reales de tu liga
-          </h2>
-          <SectionLead>
-            Demostraciones de los módulos que ya utiliza {APP_NAME} para organizar cada jornada.
-          </SectionLead>
-        </SectionHeader>
+      <div className="lp-container">
+        <h2 id="flujos-heading" className="lp-h2">
+          Flujos reales de tu liga
+        </h2>
+        <p className="lp-lead">
+          Cómo operas tu jornada completa en Bracket Unity: antes, durante y después de los partidos.
+        </p>
 
-        <WorkflowsLayout>
-          <MainWorkflowCard
+        <TabList role="tablist" aria-label="Demostraciones de flujos de liga" style={{ "--workflow": activeIndex }}>
+          {WORKFLOWS.map((workflow, index) => (
+            <button
+              key={workflow.id}
+              {...tabProps(index)}
+              className="lp-icon-host"
+              id={`workflow-tab-${workflow.id}`}
+              aria-controls={`workflow-panel-${workflow.id}`}
+            >
+              <workflow.Icon size={30} />
+              <span>
+                {workflow.tabLabel}
+                <small>{workflow.shortDesc}</small>
+              </span>
+            </button>
+          ))}
+        </TabList>
+
+        {WORKFLOWS.map((workflow, index) => (
+          <Panel
+            key={workflow.id}
+            id={`workflow-panel-${workflow.id}`}
+            aria-labelledby={`workflow-tab-${workflow.id}`}
             role="tabpanel"
-            id={`workflow-panel-${activeWorkflow.id}`}
-            aria-labelledby={`workflow-tab-${activeWorkflow.id}`}
+            tabIndex={0}
+            hidden={index !== activeIndex}
           >
-            <CardTop>
-              <IconFrame aria-hidden="true">
-                <ActiveIcon size={24} />
-              </IconFrame>
-              <DemoTag>Demostración funcional · Datos ficticios</DemoTag>
-            </CardTop>
-
-            <WorkflowTitle>{activeWorkflow.title}</WorkflowTitle>
-            <WorkflowDesc>{activeWorkflow.description}</WorkflowDesc>
-
-            <PointsList>
-              {activeWorkflow.points.map((point) => (
-                <li key={point}>
-                  <RiCheckboxCircleLine className="point-icon" aria-hidden="true" />
-                  <span>{point}</span>
-                </li>
-              ))}
-            </PointsList>
-
-            <PreviewBox aria-label={`Esquema ilustrativo de ${activeWorkflow.tabLabel}`}>
-              <PreviewHeader>
-                <span className="preview-title">{activeWorkflow.previewTitle}</span>
-                <span className="preview-pill">{activeWorkflow.previewBadge}</span>
-              </PreviewHeader>
-              <PreviewRows>
-                {activeWorkflow.previewRows.map((row) => (
-                  <li key={row.left}>
-                    <span className="row-left">{row.left}</span>
-                    <StatusPill $tone={row.tone}>{row.right}</StatusPill>
+            <div>
+              <h3>{workflow.title}</h3>
+              <p>{workflow.description}</p>
+              <ul>
+                {workflow.points.map((point) => (
+                  <li key={point}>
+                    <RiCheckLine size={18} aria-hidden="true" />
+                    {point}
                   </li>
                 ))}
-              </PreviewRows>
-            </PreviewBox>
-          </MainWorkflowCard>
-
-          <SideColumn>
-            <TabList role="tablist" aria-label="Demostraciones de flujos de liga">
-              {WORKFLOWS.map((item, i) => {
-                const isActive = activeIndex === i;
-                const TabIcon = ICONS[item.icon] || RiTableLine;
-                return (
-                  <WorkflowTab
-                    key={item.id}
-                    ref={(el) => {
-                      tabRefs.current[i] = el;
-                    }}
-                    id={`workflow-tab-${item.id}`}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    aria-controls={`workflow-panel-${item.id}`}
-                    tabIndex={isActive ? 0 : -1}
-                    $active={isActive}
-                    onClick={() => setActiveIndex(i)}
-                    onKeyDown={(event) => handleKeyDown(event, i)}
-                  >
-                    <TabIconWrap $active={isActive} aria-hidden="true">
-                      <TabIcon size={18} />
-                    </TabIconWrap>
-                    <TabInfo>
-                      <span className="tn">{item.tabLabel}</span>
-                      <span className="tr">{item.shortDesc}</span>
-                    </TabInfo>
-                  </WorkflowTab>
-                );
-              })}
-            </TabList>
-
-            <WorkflowCTA>
-              <div className="cta-title">
-                <RiShieldUserLine aria-hidden="true" />
-                <span>¿Listo para organizar tu liga?</span>
+              </ul>
+            </div>
+            <Preview>
+              <div className="preview-heading">
+                <strong>{workflow.previewTitle}</strong>
+                <span>{workflow.previewBadge}</span>
               </div>
-              {PUBLIC_CONTACT_EMAIL ? (
-                <a href={`mailto:${PUBLIC_CONTACT_EMAIL}`}>Solicitar información →</a>
-              ) : (
-                <Link href="/login">Ingresa a tu panel →</Link>
-              )}
-            </WorkflowCTA>
-          </SideColumn>
-        </WorkflowsLayout>
+              <dl>
+                {workflow.previewRows.map((row) => (
+                  <div key={row.left}>
+                    <dt>{row.left}</dt>
+                    <dd data-tone={row.tone}>{row.right}</dd>
+                  </div>
+                ))}
+              </dl>
+              <figcaption>Ejemplo con datos ficticios</figcaption>
+            </Preview>
+          </Panel>
+        ))}
+
+        <CallToAction>
+          <span>¿Quieres probar este flujo con tu liga?</span>
+          <a href="#solicitar-acceso">
+            Solicitar acceso <RiArrowRightLine aria-hidden="true" />
+          </a>
+        </CallToAction>
       </div>
     </Section>
   );
 }
 
 const Section = styled.section`
-  position: relative;
-  padding: clamp(56px, 8vh, 96px) 0;
+  padding-block: var(--lp-section-space);
   background: var(--lp-surface);
-  overflow: hidden;
-  box-sizing: border-box;
-  scroll-margin-top: 64px;
-`;
-
-const SectionHeader = styled.div`
-  text-align: center;
-  max-width: 720px;
-  margin: 0 auto clamp(32px, 5vh, 56px);
-`;
-
-const SectionLead = styled.p`
-  font-size: 17px;
-  color: var(--lp-text-muted);
-  line-height: 1.65;
-  margin: 12px auto 0;
-  max-width: 560px;
-`;
-
-const WorkflowsLayout = styled.div`
-  display: grid;
-  grid-template-columns: 1fr 320px;
-  gap: 24px;
-  align-items: start;
-
-  @media (max-width: 920px) {
-    grid-template-columns: 1fr;
-  }
-`;
-
-const MainWorkflowCard = styled.div`
-  background: var(--lp-bg);
-  border: 1px solid var(--lp-border);
-  border-radius: 24px;
-  padding: 36px;
-
-  @media (max-width: 600px) {
-    padding: 24px;
-  }
-`;
-
-const CardTop = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 20px;
-`;
-
-const IconFrame = styled.div`
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
-  background: #0c4a6e;
-  color: #ffffff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-`;
-
-const DemoTag = styled.span`
-  font-size: 12px;
-  font-weight: 700;
-  color: #0c4a6e;
-  background: #e0f2fe;
-  border: 1px solid #7dd3fc;
-  padding: 5px 12px;
-  border-radius: 999px;
-
-  .landing-scope[data-theme="dark"] & {
-    color: #e0f2fe;
-    background: #0c4a6e;
-    border-color: #38bdf8;
-  }
-`;
-
-const WorkflowTitle = styled.h3`
-  font-size: clamp(20px, 2.2vw, 24px);
-  font-weight: 800;
   color: var(--lp-text);
-  line-height: 1.3;
-  margin: 0 0 12px;
+
+  .lp-lead { margin: 0; }
 `;
 
-const WorkflowDesc = styled.p`
-  font-size: 16px;
-  color: var(--lp-text-muted);
-  line-height: 1.65;
-  margin: 0 0 22px;
-`;
+const TabList = styled.div`
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-block: clamp(24px, 3.5vw, 44px) clamp(24px, 3vw, 36px);
+  border-bottom: 1px solid var(--lp-border);
 
-const PointsList = styled.ul`
-  list-style: none;
-  padding: 0;
-  margin: 0 0 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-
-  li {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    font-size: 14px;
-    color: var(--lp-text);
-    line-height: 1.5;
+  &::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    bottom: -1px;
+    width: 33.3333%;
+    height: 3px;
+    background: var(--lp-accent);
+    transform: translateX(calc(var(--workflow) * 100%));
+    transition: transform 190ms var(--lp-ease);
+    pointer-events: none;
   }
 
-  .point-icon {
-    color: #157347;
-    flex-shrink: 0;
-    margin-top: 3px;
-    font-size: 17px;
+  button {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 12px 16px;
+    margin-bottom: -1px;
+    font: inherit;
+    font-size: clamp(14px, 1.3vw, 17px);
+    font-weight: 600;
+    text-align: left;
+    line-height: 1.4;
+    color: var(--lp-text-muted);
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+    transition: color 150ms ease;
+  }
 
-    .landing-scope[data-theme="dark"] & {
-      color: #86efac;
+  svg { flex: none; }
+  small {
+    display: block;
+    color: var(--lp-text-muted);
+    margin-top: 4px;
+    font-size: 13px;
+    font-weight: 400;
+  }
+
+  button[aria-selected="true"] {
+    color: var(--lp-accent);
+  }
+
+  button:focus-visible { outline: 2px solid var(--lp-accent); outline-offset: -2px; }
+
+  @media (hover: hover) and (pointer: fine) {
+    button:hover { color: var(--lp-accent); }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    button:not(:focus-visible) { transition: transform 140ms var(--lp-ease); }
+    button:active:not(:focus-visible) { transform: scale(0.97); }
+  }
+
+  @media (max-width: 970px) {
+    small { display: none; }
+  }
+
+  @media (max-width: 800px) {
+    button {
+      flex-direction: column;
+      gap: 8px;
+      padding: 12px 4px;
+      font-size: clamp(12px, 3.2vw, 14px);
+      text-align: center;
+      text-wrap: balance;
+      overflow-wrap: anywhere;
     }
   }
 `;
 
-const PreviewBox = styled.div`
-  background: var(--lp-surface);
-  border: 1px solid var(--lp-border);
-  border-radius: 16px;
-  overflow: hidden;
-`;
-
-const PreviewHeader = styled.div`
-  display: flex;
+const Panel = styled.div`
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: clamp(28px, 6vw, 88px);
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--lp-border);
-  background: var(--lp-bg);
 
-  .preview-title {
-    font-size: 12px;
-    font-weight: 700;
+  &[hidden] { display: none; }
+  &:not([hidden]) {
+    @media (prefers-reduced-motion: no-preference) {
+      animation: lp-tab-in 180ms var(--lp-ease) both;
+    }
+  }
+  &:focus-visible { outline: 2px solid var(--lp-accent); outline-offset: 6px; }
+  h3 {
+    font-size: clamp(22px, 2.2vw, 30px);
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.025em;
+    margin: 0;
+  }
+  p {
+    margin: 14px 0 20px;
     color: var(--lp-text-muted);
-    letter-spacing: 0.02em;
+    line-height: 1.65;
   }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    font-size: 14px;
+  }
+  li + li { margin-top: 10px; }
+  li svg { flex: none; margin-top: 2px; color: var(--lp-accent); }
 
-  .preview-pill {
-    font-size: 11px;
-    font-weight: 700;
-    color: var(--lp-text);
-    background: var(--lp-surface);
-    border: 1px solid var(--lp-border);
-    padding: 3px 9px;
-    border-radius: 999px;
-  }
+  @media (max-width: 800px) { grid-template-columns: minmax(0, 1fr); }
 `;
 
-const PreviewRows = styled.ul`
-  list-style: none;
-  padding: 0;
+const Preview = styled.figure`
   margin: 0;
+  padding: clamp(16px, 2.5vw, 32px);
+  border-radius: 16px;
+  background: var(--lp-bg);
+  font-size: 14px;
+  line-height: 1.5;
 
-  li {
+  .preview-heading, dl > div {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
+  }
+
+  .preview-heading {
     flex-wrap: wrap;
-    padding: 12px 16px;
-    font-size: 13px;
-    color: var(--lp-text);
-    border-bottom: 1px solid var(--lp-border);
-
-    &:last-child {
-      border-bottom: none;
-    }
+    font-size: 15px;
   }
-
-  .row-left {
+  .preview-heading span { color: var(--lp-accent); font-size: 13px; font-weight: 600; }
+  dl { margin: 18px 0 0; }
+  dl > div { padding: 15px 0; border-top: 1px solid var(--lp-border); }
+  dt { min-width: 0; }
+  dd {
+    margin: 0;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
     font-weight: 600;
+    color: var(--lp-accent);
+    flex: none;
+    max-width: 46%;
   }
-`;
-
-const StatusPill = styled.span`
-  font-size: 12px;
-  font-weight: 700;
-  padding: 3px 10px;
-  border-radius: 999px;
-  white-space: nowrap;
-
-  ${({ $tone }) => {
-    if ($tone === "success") {
-      return `
-        color: #14532d;
-        background: #dcfce7;
-        border: 1px solid #86efac;
-        .landing-scope[data-theme="dark"] & {
-          color: #dcfce7;
-          background: #14532d;
-          border-color: #4ade80;
-        }
-      `;
-    }
-    if ($tone === "warning") {
-      return `
-        color: #7c2d12;
-        background: #ffedd5;
-        border: 1px solid #fdba74;
-        .landing-scope[data-theme="dark"] & {
-          color: #ffedd5;
-          background: #7c2d12;
-          border-color: #fb923c;
-        }
-      `;
-    }
-    if ($tone === "info") {
-      return `
-        color: #0c4a6e;
-        background: #e0f2fe;
-        border: 1px solid #7dd3fc;
-        .landing-scope[data-theme="dark"] & {
-          color: #e0f2fe;
-          background: #0c4a6e;
-          border-color: #38bdf8;
-        }
-      `;
-    }
-    return `
-      color: var(--lp-text);
-      background: var(--lp-bg);
-      border: 1px solid var(--lp-border);
-    `;
-  }}
-`;
-
-const SideColumn = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-`;
-
-const TabList = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-`;
-
-const WorkflowTab = styled.button`
-  width: 100%;
-  text-align: left;
-  font-family: inherit;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
-  border-radius: 14px;
-  border: 2px solid ${({ $active }) => ($active ? "var(--lp-primary)" : "var(--lp-border)")};
-  background: ${({ $active }) => ($active ? "rgba(28, 176, 246, 0.1)" : "var(--lp-bg)")};
-  cursor: pointer;
-  transition: border-color 150ms ease, background-color 150ms ease;
-
-  &:hover {
-    border-color: var(--lp-primary);
+  dd[data-tone="neutral"] { color: var(--lp-text); }
+  dd[data-tone="success"] { color: #116541; }
+  dd[data-tone="warning"] { color: #8c450c; }
+  .landing-scope[data-theme="dark"] & {
+    dd[data-tone="success"] { color: #84e4b2; }
+    dd[data-tone="warning"] { color: #ffbe71; }
   }
 
-  &:focus-visible {
-    outline: 3px solid var(--lp-primary);
-    outline-offset: 2px;
-  }
-
-  .tn {
-    font-size: 14px;
-    font-weight: 700;
-    color: var(--lp-text);
-    display: block;
-  }
-
-  .tr {
-    font-size: 12px;
+  figcaption {
+    margin-top: 8px;
     color: var(--lp-text-muted);
-    display: block;
-    margin-top: 2px;
+    font-size: 12px;
+  }
+
+  @media (max-width: 480px) {
+    .preview-heading { gap: 4px; }
+    dl > div { flex-direction: column; align-items: start; gap: 4px; }
+    dd { max-width: none; text-align: left; }
   }
 `;
 
-const TabIconWrap = styled.div`
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  flex-shrink: 0;
-  background: ${({ $active }) => ($active ? "#0c4a6e" : "var(--lp-surface)")};
+const CallToAction = styled.div`
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  color: ${({ $active }) => ($active ? "#ffffff" : "var(--lp-text)")};
-  border: 1px solid ${({ $active }) => ($active ? "#0c4a6e" : "var(--lp-border)")};
-`;
+  gap: 0 14px;
+  margin-top: 22px;
+  font-size: 14px;
+  color: var(--lp-text-muted);
 
-const TabInfo = styled.div`
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-`;
-
-const WorkflowCTA = styled.div`
-  margin-top: 4px;
-  padding: 16px;
-  background: var(--lp-bg);
-  border: 1px dashed var(--lp-border);
-  border-radius: 14px;
-  text-align: center;
-
-  .cta-title {
+  a {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--lp-text);
-    margin: 0 0 8px;
-  }
-
-  a {
-    display: inline-block;
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--lp-text);
-    text-decoration: underline;
-    text-decoration-color: var(--lp-primary);
+    min-height: 44px;
+    color: var(--lp-accent);
     text-underline-offset: 3px;
-
-    &:focus-visible {
-      outline: 3px solid var(--lp-primary);
-      outline-offset: 2px;
-      border-radius: 4px;
-    }
+    font-weight: 600;
   }
 `;

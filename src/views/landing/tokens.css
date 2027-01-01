@@ -1,20 +1,59 @@
-/* src/views/landing/tokens.css */
-
-html {
+/* Keep the document as the scroll container for sticky navigation. */
+html:has(.landing-scope) {
   scroll-behavior: smooth;
 }
 
+html:has(.landing-scope), body:has(.landing-scope) {
+  overflow-x: clip;
+  scrollbar-gutter: auto;
+}
+
 .landing-scope {
-  color: var(--lp-text);
+  --lp-bg: #f1f6fb;
+  --lp-surface: #fff;
+  --lp-text: #0c243e;
+  --lp-text-muted: #485f74;
+  --lp-border: #d6e1eb;
+  --lp-tint: #e2f3ff;
+  --lp-accent: #006bb3;
+  --lp-hero-blue: #0678cd;
+  --lp-shadow: 0 28px 60px -24px rgb(23 73 124 / 28%), 0 5px 18px rgb(24 72 120 / 6%);
+  --lp-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --lp-section-space: clamp(60px, 7vw, 102px);
+  --lp-header-height: 80px;
+  --lp-gutter: clamp(20px, 5vw, 60px);
   background: var(--lp-bg);
+  color: var(--lp-text);
   font-family: var(--font-poppins), 'Poppins', system-ui, sans-serif;
   line-height: 1.55;
+  scrollbar-color: var(--lp-accent) var(--lp-bg);
+}
+
+.landing-scope[data-theme="dark"] {
+  color-scheme: dark;
+  --lp-bg: #101e2b;
+  --lp-surface: #152838;
+  --lp-text: #f3f9ff;
+  --lp-text-muted: #b3c7d9;
+  --lp-border: #324b60;
+  --lp-tint: #153c58;
+  --lp-accent: #69caff;
+  --lp-hero-blue: #48bdff;
+  --lp-shadow: 0 28px 54px -18px rgb(0 6 16 / 40%);
 }
 
 .landing-scope * { box-sizing: border-box; }
+.landing-scope ::selection { color: #082744; background: #a6e1ff; }
 .landing-scope :where(h1, h2, h3) { text-wrap: balance; }
 .landing-scope :where(p, li) { text-wrap: pretty; }
 .landing-scope :where(a, button) { -webkit-tap-highlight-color: transparent; }
+.landing-scope :where(button) { font: inherit; color: inherit; cursor: pointer; }
+.landing-scope :where(a) { text-underline-offset: 0.2em; }
+.landing-scope :where(a, button, summary, [tabindex]):focus-visible {
+  outline: 3px solid var(--lp-accent);
+  outline-offset: 3px;
+}
+.landing-scope :where(main, section)[id] { scroll-margin-top: var(--lp-header-height); }
 
 .landing-scope .lp-skip-link {
   position: fixed;
@@ -25,116 +64,371 @@ html {
   border-radius: 10px;
   background: var(--lp-surface);
   color: var(--lp-text);
-  border: 2px solid var(--lp-primary);
   font-weight: 700;
   font-size: 14px;
-  text-decoration: none;
   transform: translateY(-200%);
-  transition: transform 150ms ease;
 }
-.landing-scope .lp-skip-link:focus-visible {
-  transform: translateY(0);
-  outline: none;
-}
+
+.landing-scope .lp-skip-link:focus-visible { transform: none; }
 
 .landing-scope .lp-container {
-  width: 100%;
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 0 20px;
+  width: min(100% - 2 * var(--lp-gutter), 1224px);
+  margin-inline: auto;
 }
 
-@media (min-width: 768px) {
-  .landing-scope .lp-container { padding: 0 40px; }
-}
-
-/* Visible immediately in SSR, no-JS, and search crawlers (zero opacity-0 gating). */
-.landing-scope .lp-reveal {
-  opacity: 1;
-  transform: none;
-}
-
-.landing-scope .lp-below-fold {
-  content-visibility: auto;
-  contain-intrinsic-size: 720px;
-}
-
-/* BOTONES INTEGRADOS CON LA APP (WCAG AA >= 4.5:1) */
 .landing-scope .lp-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 14px 26px;
-  border-radius: 14px;
-  font-weight: 700;
+  gap: 9px;
+  min-height: 50px;
+  padding: 12px 22px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  font-weight: 600;
   font-size: 15px;
+  line-height: 1.4;
   cursor: pointer;
-  min-height: 48px;
-  transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease, color 180ms ease;
-  border: 2px solid transparent;
+  transition: transform 140ms var(--lp-ease), background-color 160ms ease, border-color 160ms ease;
   text-decoration: none;
 }
 
-.landing-scope .lp-btn:focus-visible {
-  outline: 3px solid var(--lp-primary);
-  outline-offset: 2px;
-}
-
+.landing-scope .lp-btn svg { flex: none; font-size: 19px; }
 .landing-scope .lp-btn-primary {
+  color: #fff;
+  background: #066fca;
+}
+.landing-scope[data-theme="dark"] .lp-btn-primary {
+  color: #071e30;
   background: var(--lp-primary);
-  color: #071a26;
-  box-shadow: 0 10px 24px -8px rgba(28, 176, 246, 0.45);
 }
-
-.landing-scope .lp-btn-primary:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 14px 28px -8px rgba(28, 176, 246, 0.6);
-}
-
 .landing-scope .lp-btn-ghost {
   background: var(--lp-surface);
   color: var(--lp-text);
   border-color: var(--lp-border);
 }
 
-.landing-scope .lp-btn-ghost:hover {
-  border-color: var(--lp-primary);
-  color: var(--lp-text);
-  transform: translateY(-2px);
+@media (hover: hover) and (pointer: fine) {
+  .landing-scope .lp-btn-primary:hover { background: #035eae; }
+  .landing-scope[data-theme="dark"] .lp-btn-primary:hover { background: #57c8ff; }
+  .landing-scope .lp-btn-ghost:hover { border-color: var(--lp-accent); }
 }
 
-.landing-scope .lp-btn:active {
-  transform: scale(0.98);
-}
-
-/* TIPOGRAFÍA */
-.landing-scope .lp-eyebrow {
-  display: none;
-}
+.landing-scope .lp-btn:active:not(:focus-visible) { transform: scale(0.97); }
 
 .landing-scope .lp-h2 {
-  font-size: clamp(30px, 4.5vw, 50px);
-  font-weight: 800;
+  font-size: clamp(30px, 3.6vw, 48px);
+  font-weight: 700;
   line-height: 1.12;
+  letter-spacing: -0.035em;
   color: var(--lp-text);
-  margin: 12px 0 18px;
+  margin: 0 0 16px;
 }
 
 .landing-scope .lp-lead {
-  font-size: 17px;
+  margin: 0;
+  font-size: clamp(16px, 1.3vw, 18px);
   color: var(--lp-text-muted);
-  max-width: 640px;
+  line-height: 1.65;
+  max-width: 62ch;
+}
+
+@media (max-width: 960px) {
+  .landing-scope { --lp-header-height: 68px; }
+}
+
+@media (max-width: 360px) {
+  .landing-scope { --lp-gutter: 16px; }
+}
+
+@keyframes lp-tab-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes lp-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes lp-section-in {
+  from {
+    opacity: 0.25;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .landing-scope main > section[data-reveal="enter"] > .lp-container {
+    animation: lp-section-in 280ms var(--lp-ease) both;
+  }
+
+  /* Custom SVG internal choreography on section/card/control hover & focus */
+  .landing-scope .lp-icon * {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  .landing-scope .lp-icon-publish .ic-pub-bar {
+    transform-origin: bottom;
+  }
+  .landing-scope .lp-icon-qr .ic-qr-check,
+  .landing-scope .lp-icon-schedule .ic-sched-check {
+    stroke-dasharray: 14;
+    stroke-dashoffset: 0;
+  }
+  .landing-scope .lp-icon-bracket .ic-bracket-win {
+    stroke-dasharray: 46;
+    stroke-dashoffset: 0;
+  }
+
+  /* 1. CedulaScanIcon */
+  @keyframes lp-ic-scan-sweep {
+    0% { transform: translateY(0); }
+    35% { transform: translateY(-9px); }
+    72% { transform: translateY(8px); }
+    100% { transform: translateY(0); }
+  }
+  @keyframes lp-ic-corner-lock {
+    0% { transform: scale(1); }
+    45% { transform: scale(1.07); }
+    100% { transform: scale(1); }
+  }
+  @keyframes lp-ic-dot-ping {
+    0% { transform: scale(0.75); opacity: 0.35; }
+    55% { transform: scale(1.28); opacity: 1; }
+    100% { transform: scale(1); opacity: 1; }
+  }
+
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-scan .ic-scan-beam,
+  .landing-scope .lp-icon-scan:hover .ic-scan-beam {
+    animation: lp-ic-scan-sweep 780ms var(--lp-ease);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-scan .ic-scan-corners,
+  .landing-scope .lp-icon-scan:hover .ic-scan-corners {
+    animation: lp-ic-corner-lock 520ms var(--lp-ease);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-scan .ic-d1,
+  .landing-scope .lp-icon-scan:hover .ic-d1 {
+    animation: lp-ic-dot-ping 460ms 60ms var(--lp-ease) both;
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-scan .ic-d2,
+  .landing-scope .lp-icon-scan:hover .ic-d2 {
+    animation: lp-ic-dot-ping 460ms 160ms var(--lp-ease) both;
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-scan .ic-d3,
+  .landing-scope .lp-icon-scan:hover .ic-d3 {
+    animation: lp-ic-dot-ping 460ms 260ms var(--lp-ease) both;
+  }
+
+  /* 2. SponsorExportIcon */
+  .landing-scope .lp-icon-export .ic-export-back,
+  .landing-scope .lp-icon-export .ic-export-front,
+  .landing-scope .lp-icon-export .ic-export-sponsors,
+  .landing-scope .lp-icon-export .ic-export-badge {
+    transition: transform 260ms var(--lp-ease);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-export .ic-export-back,
+  .landing-scope .lp-icon-export:hover .ic-export-back {
+    transform: translate(3px, -2px) rotate(6deg);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-export .ic-export-front,
+  .landing-scope .lp-icon-export:hover .ic-export-front {
+    transform: translate(-1px, -1.5px);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-export .ic-export-sponsors,
+  .landing-scope .lp-icon-export:hover .ic-export-sponsors {
+    transform: scale(1.05);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-export .ic-export-badge,
+  .landing-scope .lp-icon-export:hover .ic-export-badge {
+    transform: translate(1px, -1.5px) scale(1.14) rotate(-6deg);
+  }
+
+  /* 3. DelegateQrIcon */
+  @keyframes lp-ic-check-draw {
+    0% { stroke-dashoffset: 14; }
+    100% { stroke-dashoffset: 0; }
+  }
+  @keyframes lp-ic-qr-pulse {
+    0% { transform: scale(1); }
+    50% { transform: scale(1.09); }
+    100% { transform: scale(1); }
+  }
+  .landing-scope .lp-icon-qr .ic-qr-shield {
+    transition: transform 250ms var(--lp-ease);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-qr .ic-f1,
+  .landing-scope .lp-icon-qr:hover .ic-f1 {
+    animation: lp-ic-qr-pulse 380ms 0ms var(--lp-ease);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-qr .ic-f2,
+  .landing-scope .lp-icon-qr:hover .ic-f2 {
+    animation: lp-ic-qr-pulse 380ms 70ms var(--lp-ease);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-qr .ic-f3,
+  .landing-scope .lp-icon-qr:hover .ic-f3 {
+    animation: lp-ic-qr-pulse 380ms 140ms var(--lp-ease);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-qr .ic-qr-shield,
+  .landing-scope .lp-icon-qr:hover .ic-qr-shield {
+    transform: translate(1.5px, -2px) scale(1.08);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-qr .ic-qr-check,
+  .landing-scope .lp-icon-qr:hover .ic-qr-check {
+    animation: lp-ic-check-draw 380ms 80ms var(--lp-ease) both;
+  }
+
+  /* 4. BracketRulesIcon */
+  @keyframes lp-ic-bracket-trace {
+    0% { stroke-dashoffset: 46; }
+    100% { stroke-dashoffset: 0; }
+  }
+  @keyframes lp-ic-star-gleam {
+    0% { transform: scale(0.85) rotate(-14deg); }
+    60% { transform: scale(1.18) rotate(8deg); }
+    100% { transform: scale(1) rotate(0deg); }
+  }
+  .landing-scope .lp-icon-bracket .ic-bracket-crest {
+    transition: transform 250ms var(--lp-ease);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-bracket .ic-bracket-win,
+  .landing-scope .lp-icon-bracket:hover .ic-bracket-win {
+    animation: lp-ic-bracket-trace 480ms var(--lp-ease) both;
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-bracket .ic-bracket-crest,
+  .landing-scope .lp-icon-bracket:hover .ic-bracket-crest {
+    transform: translateY(-2px) scale(1.06);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-bracket .ic-bracket-star,
+  .landing-scope .lp-icon-bracket:hover .ic-bracket-star {
+    animation: lp-ic-star-gleam 480ms 120ms var(--lp-ease) both;
+  }
+
+  /* 5. Compact workflow, demo, masthead & sponsor icons */
+  @keyframes lp-ic-ced-mini-sweep {
+    0% { transform: translateY(0); }
+    38% { transform: translateY(-5px); }
+    75% { transform: translateY(5px); }
+    100% { transform: translateY(0); }
+  }
+  @keyframes lp-ic-podium-rise {
+    0% { transform: scaleY(0.74); }
+    65% { transform: scaleY(1.07); }
+    100% { transform: scaleY(1); }
+  }
+  @keyframes lp-ic-wave-ping {
+    0% { opacity: 0.25; transform: translate(-1px, 1px) scale(0.88); }
+    60% { opacity: 1; transform: translate(0.8px, -0.8px) scale(1.06); }
+    100% { opacity: 1; transform: translate(0, 0) scale(1); }
+  }
+
+  .landing-scope .lp-icon-schedule .ic-sched-badge,
+  .landing-scope .lp-icon-schedule .ic-sched-rows,
+  .landing-scope .lp-icon-crest .ic-crest-cup,
+  .landing-scope .lp-icon-crest .ic-crest-star,
+  .landing-scope .lp-icon-score .ic-score-left,
+  .landing-scope .lp-icon-score .ic-score-right {
+    transition: transform 220ms var(--lp-ease);
+  }
+
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-schedule .ic-sched-rows,
+  .landing-scope .lp-icon-schedule:hover .ic-sched-rows {
+    transform: translateX(1.2px);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-schedule .ic-sched-badge,
+  .landing-scope .lp-icon-schedule:hover .ic-sched-badge {
+    transform: scale(1.12);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-schedule .ic-sched-check,
+  .landing-scope .lp-icon-schedule:hover .ic-sched-check {
+    animation: lp-ic-check-draw 340ms 50ms var(--lp-ease) both;
+  }
+
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-cedula .ic-ced-beam,
+  .landing-scope .lp-icon-cedula:hover .ic-ced-beam {
+    animation: lp-ic-ced-mini-sweep 640ms var(--lp-ease);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-cedula .ic-ced-corners,
+  .landing-scope .lp-icon-cedula:hover .ic-ced-corners {
+    animation: lp-ic-corner-lock 440ms var(--lp-ease);
+  }
+
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-publish .ic-b1,
+  .landing-scope .lp-icon-publish:hover .ic-b1 {
+    animation: lp-ic-podium-rise 420ms 40ms var(--lp-ease);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-publish .ic-b2,
+  .landing-scope .lp-icon-publish:hover .ic-b2 {
+    animation: lp-ic-podium-rise 420ms 100ms var(--lp-ease);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-publish .ic-b3,
+  .landing-scope .lp-icon-publish:hover .ic-b3 {
+    animation: lp-ic-podium-rise 420ms 160ms var(--lp-ease);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-publish .ic-w1,
+  .landing-scope .lp-icon-publish:hover .ic-w1 {
+    animation: lp-ic-wave-ping 460ms 80ms var(--lp-ease);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-publish .ic-w2,
+  .landing-scope .lp-icon-publish:hover .ic-w2 {
+    animation: lp-ic-wave-ping 460ms 170ms var(--lp-ease);
+  }
+
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within, .lp-board-host:hover, .lp-board-host:focus-within) .lp-icon-crest .ic-crest-cup,
+  .landing-scope .lp-icon-crest:hover .ic-crest-cup {
+    transform: translateY(-1.5px) scale(1.05);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within, .lp-board-host:hover, .lp-board-host:focus-within) .lp-icon-crest .ic-crest-star,
+  .landing-scope .lp-icon-crest:hover .ic-crest-star {
+    transform: scale(1.32);
+  }
+
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-score .ic-score-left,
+  .landing-scope .lp-icon-score:hover .ic-score-left {
+    transform: translateY(-1px) scale(1.08);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-score .ic-score-right,
+  .landing-scope .lp-icon-score:hover .ic-score-right {
+    transform: translateY(1px) scale(1.08);
+  }
+
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-ribbon .ic-rib-1,
+  .landing-scope .lp-icon-ribbon:hover .ic-rib-1 {
+    animation: lp-ic-dot-ping 380ms 0ms var(--lp-ease);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-ribbon .ic-rib-2,
+  .landing-scope .lp-icon-ribbon:hover .ic-rib-2 {
+    animation: lp-ic-dot-ping 380ms 70ms var(--lp-ease);
+  }
+  .landing-scope :is(.lp-icon-host:hover, .lp-icon-host:focus-visible, .lp-icon-host:focus-within) .lp-icon-ribbon .ic-rib-3,
+  .landing-scope .lp-icon-ribbon:hover .ic-rib-3 {
+    animation: lp-ic-dot-ping 380ms 140ms var(--lp-ease);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
+  html:has(.landing-scope) {
+    scroll-behavior: auto !important;
   }
-  .landing-scope *, .landing-scope .lp-reveal {
+  .landing-scope *, .landing-scope *::before, .landing-scope *::after {
     animation: none !important;
     transition: none !important;
-    opacity: 1 !important;
-    transform: none !important;
   }
+  .landing-scope .lp-btn:active:not(:focus-visible) { transform: none; }
 }
