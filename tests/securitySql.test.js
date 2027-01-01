@@ -20,6 +20,47 @@ test("PostgreSQL aislado con las migraciones de seguridad y dos ligas", async (t
   await db.exec(migration("20260711211528"));
   const limiter = migration("20260731233143");
   await db.exec("begin;\n" + limiter.slice(limiter.indexOf("create table if not exists app_private.edge_rate_limit_windows")));
+  await db.exec(migration("20261230235428"));
+  await t.test("roles de juego autorizan el recurso antes de gastar cuota", async () => {
+    const scan = (tournament, division, jornada, targets = []) => db.query(
+      "select * from public.authorize_role_game_scan($1, $2, $3, $4)",
+      [tournament, division, jornada, targets],
+    );
+    const switchActor = suffix => db.exec(
+      `set role authenticated; set request.jwt.claim.sub='00000000-0000-4000-8000-00000000000${suffix}';`,
+    );
+    try {
+      await db.exec(`
+        insert into public.divisions(id, league_id, name) values (91,1,'Hermana');
+        insert into public.tournaments(id,division_id) values (91,91),(92,2);
+        insert into public.jornadas(id,tournament_id) values (91,91),(92,92);
+      `);
+      await switchActor(2);
+      await assert.rejects(scan(1, null, 1), { code: "42501" });
+      await switchActor(4);
+      await assert.rejects(scan(1, null, 1), { code: "42501" });
+      await switchActor(1);
+      await assert.rejects(scan(1, null, 92), { code: "42501" });
+      await assert.rejects(scan(1, null, 1, [92]), { code: "42501" });
+      await db.exec("reset role");
+      assert.equal((await db.query("select count(*) as n from app_private.edge_rate_limit_windows where scope='procesar-rol-juego'")).rows[0].n, 0);
+      await switchActor(1);
+      assert.equal((await scan(null, 1, null)).rows[0].allowed, true);
+      assert.equal((await scan(1, null, 1, [91])).rows[0].remaining, 8);
+      await db.exec("reset role; update profiles set is_suspended=true where id=auth.uid();");
+      await switchActor(1);
+      await assert.rejects(scan(null, 1, null), { code: "42501" });
+    } finally {
+      await db.exec(`
+        reset role;
+        update profiles set is_suspended=false where id='00000000-0000-4000-8000-000000000001';
+        delete from app_private.edge_rate_limit_windows where scope='procesar-rol-juego';
+        delete from public.jornadas where id in (91,92);
+        delete from public.tournaments where id in (91,92);
+        delete from public.divisions where id=91;
+      `);
+    }
+  });
   for (const version of ["20260801040740", "20260919205300", "20260927212647",
     "20261213004000", "20261215234233", "20261223090000", "20261226120000", "20261227215804"]) {
     await db.exec(migration(version));

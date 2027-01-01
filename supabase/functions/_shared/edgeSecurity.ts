@@ -66,6 +66,12 @@ type Fetcher = typeof fetch;
 
 type RateLimitOptions = {
   scope: RateLimitScope;
+  roleGameResource?: {
+    p_tournament_id: string | null;
+    p_division_id: string | null;
+    p_jornada_id: string | null;
+    p_reuse_jornada_ids: string[];
+  };
   getEnv?: EnvironmentReader;
   fetcher?: Fetcher;
 };
@@ -109,10 +115,12 @@ export const authorizeRateLimitedRequest = async (
     );
   }
 
+  const roleResource = options.roleGameResource;
+  const rpc = roleResource ? "authorize_role_game_scan" : "consume_edge_rate_limit";
   let response: Response;
   try {
     response = await (options.fetcher || fetch)(
-      `${supabaseUrl.replace(/\/$/, "")}/rest/v1/rpc/consume_edge_rate_limit`,
+      `${supabaseUrl.replace(/\/$/, "")}/rest/v1/rpc/${rpc}`,
       {
         method: "POST",
         headers: {
@@ -120,7 +128,7 @@ export const authorizeRateLimitedRequest = async (
           "Authorization": authorization,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ p_scope: options.scope }),
+        body: JSON.stringify(roleResource ?? { p_scope: options.scope }),
       },
     );
   } catch {

@@ -2211,6 +2211,7 @@ export function TorneoJornadasTab({
           onConfirm={handleConfirmFixtureUpdate}
           onSaveFixtureCriteria={handleSaveFixtureCriteria}
           sharedRoleTournament={tournamentLeagueId ? activeTournament : null}
+          scanTournamentId={activeTournament?.id}
           isLoading={loading}
           existingData={editorData}
         />
