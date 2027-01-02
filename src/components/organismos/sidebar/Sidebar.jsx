@@ -315,7 +315,7 @@ export function Sidebar({ state, setState, currentPath = "/" }) {
 
         <div className="sidebar-utilities">
           {hasResolvedRole && <Divider />}
-          <div style={{ display: "flex", justifyContent: "center", width: "100%" }}>
+          <div className="theme-toggle-row">
             <ToggleTema />
           </div>
 
@@ -513,6 +513,12 @@ const Container = styled.div`
   .sidebar-utilities {
     flex: none;
     margin-block-start: auto;
+  }
+
+  .theme-toggle-row {
+    display: flex;
+    justify-content: center;
+    width: 100%;
   }
 
   &[data-open="true"] {
@@ -799,6 +805,101 @@ const Container = styled.div`
     }
   }
 
+  @media not all and ${Device.tablet} {
+    width: min(${SIDEBAR_OPEN_WIDTH}px, calc(100vw - 48px));
+    scroll-padding-block-end: calc(clamp(56px, 8dvh, 68px) + env(safe-area-inset-bottom, 0px));
+
+    .Logocontent {
+      min-height: 0;
+      padding: max(clamp(10px, 1.8dvh, 18px), env(safe-area-inset-top, 0px)) 16px clamp(6px, 1.2dvh, 14px);
+
+      .logo-mark {
+        width: clamp(34px, 5dvh, 44px);
+        height: clamp(34px, 5dvh, 44px);
+      }
+
+      .logo-wordmark {
+        width: min(100%, 152px);
+        height: clamp(32px, 5dvh, 44px);
+      }
+    }
+
+    .LinkContainer {
+      margin: clamp(3px, 0.7dvh, 7px) 10px clamp(3px, 0.7dvh, 7px) 8px;
+    }
+
+    .Links {
+      height: clamp(44px, 6.4dvh, 52px);
+
+      .content {
+        gap: clamp(12px, 3vw, 16px);
+        padding-inline: 14px 12px;
+
+        .Linkicon {
+          font-size: clamp(22px, 3.4dvh, 28px);
+        }
+      }
+    }
+
+    .link-label {
+      font-size: clamp(0.84rem, 1.65dvh, 0.94rem);
+    }
+
+    .manager-navigation {
+      .LinkContainer + .LinkContainer {
+        margin-block-start: clamp(4px, 1.1dvh, 12px);
+      }
+    }
+
+    .theme-toggle-row {
+      .toggle {
+        width: clamp(40px, 5.6dvh, 44px);
+        height: clamp(40px, 5.6dvh, 44px);
+        margin-top: 0;
+      }
+
+      .icon svg {
+        width: clamp(24px, 3.6dvh, 28px);
+        height: clamp(24px, 3.6dvh, 28px);
+      }
+
+      .w-8 {
+        width: clamp(24px, 3.6dvh, 28px);
+      }
+    }
+
+    :is(.sidebar-settings, .account-panel) .Links .content {
+      gap: 12px;
+      padding-inline: 12px 6px;
+    }
+
+    .account-panel {
+      padding: 4px 10px max(6px, env(safe-area-inset-bottom, 0px)) 8px;
+
+      .Links {
+        height: clamp(48px, 7dvh, 56px);
+      }
+
+      .account-name {
+        margin-block-start: 1px;
+        font-size: clamp(0.7rem, 1.2dvh, 0.75rem);
+        line-height: 1.2;
+      }
+
+      .account-controls[data-combined="true"] {
+        grid-template-columns: minmax(0, 1fr) 44px;
+
+        .logoutButton {
+          height: clamp(40px, 6dvh, 44px);
+
+          .Linkicon {
+            font-size: clamp(22px, 3.4dvh, 26px);
+          }
+        }
+      }
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     transition: none;
 
@@ -821,6 +922,13 @@ const AccountInitial = styled.span`
   color: ${({ theme }) => theme.text};
   font-size: 1rem;
   font-weight: 700;
+
+  @media not all and ${Device.tablet} {
+    flex-basis: clamp(28px, 4.2dvh, 33px);
+    width: clamp(28px, 4.2dvh, 33px);
+    height: clamp(28px, 4.2dvh, 33px);
+    font-size: clamp(0.85rem, 1.55dvh, 1rem);
+  }
 `;
 
 const Divider = styled.div`
@@ -828,6 +936,10 @@ const Divider = styled.div`
   width: 100%;
   background: ${(props) => props.theme.bg4};
   margin: ${() => v.lgSpacing} 0;
+
+  @media not all and ${Device.tablet} {
+    margin: clamp(5px, 1.1dvh, 12px) 0;
+  }
 `;
 
 const MenuLabel = styled.span`

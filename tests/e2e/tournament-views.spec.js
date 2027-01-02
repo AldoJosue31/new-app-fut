@@ -1477,6 +1477,51 @@ test("el sidebar móvil llena la pantalla y mantiene el scroll de la página", a
   await expect.poll(scrollPage).toBeGreaterThan(80);
 });
 
+test("el sidebar móvil ajusta sus botones y opciones al 100% sin scroll", async ({ page, isMobile }, testInfo) => {
+  test.skip(!isMobile, "Verifica el ajuste responsivo del menú móvil");
+
+  await page.goto("/configuracion");
+  const sidebar = page.locator("#app-sidebar");
+  const trigger = page.getByRole("button", { name: "Abrir menú" });
+  await expect(trigger).toBeVisible();
+  await trigger.evaluate((button) => button.click());
+  await expect(sidebar).toHaveAttribute("data-open", "true");
+
+  for (const viewport of [
+    { width: 375, height: 560 },
+    { width: 360, height: 640 },
+    { width: 375, height: 667 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await expect.poll(() => sidebar.evaluate((panel) => ({
+      overflow: panel.scrollHeight - panel.clientHeight,
+      bottomGap: Math.abs(panel.getBoundingClientRect().bottom - window.visualViewport.height),
+    }))).toEqual({ overflow: 0, bottomGap: 0 });
+
+    const controls = [
+      sidebar.getByRole("link", { name: "Partidos" }),
+      sidebar.getByRole("link", { name: "Torneos" }),
+      sidebar.getByRole("link", { name: "Equipos" }),
+      sidebar.getByRole("link", { name: "Mi Liga" }),
+      sidebar.locator(".theme-toggle-row .toggle"),
+      sidebar.getByRole("combobox", { name: "División actual" }),
+      sidebar.getByRole("link", { name: "Configuración" }),
+      sidebar.getByRole("link", { name: "Mi cuenta" }),
+      sidebar.getByRole("button", { name: "Cerrar sesión" }),
+    ];
+
+    for (const control of controls) {
+      await expect(control).toBeVisible();
+      await expect(control).toBeInViewport({ ratio: 1 });
+    }
+
+    await page.screenshot({
+      path: testInfo.outputPath(`mobile-sidebar-${viewport.width}x${viewport.height}.png`),
+    });
+  }
+});
+
 test("grid sobrevive a recarga, cambio de jornada e historial", async ({ page }) => {
   await page.goto(roundPath(456, "grid"));
   await expectMode(page, "grid");

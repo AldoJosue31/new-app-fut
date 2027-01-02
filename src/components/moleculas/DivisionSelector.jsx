@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import styled, { css } from "styled-components";
 import { v } from "../../styles/variables";
+import { Device } from "../../styles/breakpoints";
 import { useAuthStore } from "../../store/AuthStore";
 import { useDivisionStore } from "../../store/DivisionStore";
 import { prefetchLeagueCapacity } from "../../services/leagueCapacity.js";
@@ -346,6 +347,11 @@ const MainContainer = styled.div`
   display: flex;
   align-items: center;
   justify-content: center;
+
+  @media not all and ${Device.tablet} {
+    margin: clamp(3px, 0.7dvh, 8px) 10px clamp(3px, 0.7dvh, 8px) 8px;
+    min-height: 0;
+  }
 `;
 
 const ViewStack = styled.div`
@@ -417,6 +423,20 @@ const FullView = styled.div`
       &:hover {
         opacity: 1;
         color: ${({ theme }) => theme.primary};
+      }
+    }
+  }
+
+  @media not all and ${Device.tablet} {
+    .header-row {
+      margin-bottom: clamp(2px, 0.5dvh, 5px);
+
+      .label {
+        font-size: clamp(0.64rem, 1.15dvh, 0.7rem);
+      }
+
+      .config-btn {
+        font-size: 0.95rem;
       }
     }
   }
@@ -520,6 +540,18 @@ const SelectWrapper = styled.div`
     cursor: pointer;
     font-weight: 700;
     text-align: center;
+  }
+
+  @media not all and ${Device.tablet} {
+    select {
+      padding: clamp(7px, 1.2dvh, 10px) 34px clamp(7px, 1.2dvh, 10px) 10px;
+      font-size: clamp(0.8rem, 1.4dvh, 0.85rem);
+    }
+
+    .no-data {
+      padding: clamp(8px, 1.2dvh, 11px);
+      font-size: clamp(0.8rem, 1.4dvh, 0.85rem);
+    }
   }
 
   .icon {
